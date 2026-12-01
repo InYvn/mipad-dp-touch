@@ -879,8 +879,20 @@ def perm_glyph(state):
 # ---------------------------------------------------------------- 控件小工具
 
 def _is_dark():
+    """当前外观。不要用全局 NSApp —— 它在模块里没导入，异常会被吞成"浅色"。"""
     try:
-        return "Dark" in str(NSApp.effectiveAppearance().name())
+        from AppKit import NSApplication
+        name = str(NSApplication.sharedApplication().effectiveAppearance().name())
+        if "Dark" in name:
+            return True
+        if "Aqua" in name or "Light" in name:
+            return False
+    except Exception:
+        pass
+    try:
+        from Foundation import NSUserDefaults
+        return (NSUserDefaults.standardUserDefaults().stringForKey_(
+            "AppleInterfaceStyle") or "") == "Dark"
     except Exception:
         return False
 
@@ -2452,6 +2464,8 @@ class SettingsWindow(_Pane):
             dark = "Dark" in str(NSApp.effectiveAppearance().name())
             NSApp.setAppearance_(NSAppearance.appearanceNamed_(
                 "NSAppearanceNameAqua" if dark else "NSAppearanceNameDarkAqua"))
+            # 底色是烘焙进 CALayer 的，切外观后必须整窗重建
+            self._relayout(animate=False)
             self.toast("已切换为%s外观" % ("浅色" if dark else "深色"))
         except Exception as e:
             self.app.log("切换外观失败: %r" % (e,))

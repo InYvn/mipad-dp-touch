@@ -55,6 +55,20 @@ import hid_bridge as HB
 
 APP_NAME = "Mipad DP Touch"
 APP_VERSION = "2.2.5"          # 发版时改这里 + build_app.sh 的 VER (两处要一致)
+
+
+def _sync_system_appearance():
+    """按系统设置固定 App 外观，避免构建期底色与绘制期文字颜色不一致。"""
+    try:
+        from AppKit import NSAppearance
+        from Foundation import NSUserDefaults
+        style = NSUserDefaults.standardUserDefaults().stringForKey_("AppleInterfaceStyle")
+        dark = (style or "") == "Dark"
+        NSApplication.sharedApplication().setAppearance_(
+            NSAppearance.appearanceNamed_(
+                "NSAppearanceNameDarkAqua" if dark else "NSAppearanceNameAqua"))
+    except Exception:
+        pass
 CFG_DIR = os.path.expanduser("~/Library/Application Support/MipadDPTouch")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 LOG_PATH = os.path.expanduser("~/Library/Logs/MipadDPTouch.log")
@@ -399,6 +413,9 @@ class DPApp(NSObject):
         self._build_status_item()
         self._build_menu()
         self._viz = None              # 触控可视化覆盖层 (懒建)
+        # 构建 UI 前先固定外观：init 阶段 NSApp 可能还没继承系统深色，
+        # 底色会按浅色烘焙，而文字用 labelColor 解析成白色 → 白底白字。
+        _sync_system_appearance()
         # 设置窗口: 菜单栏应用也有一个看得见的主界面(状态 / 分步权限引导 / 全部选项)
         self.win = UI.SettingsWindow.alloc().initWithApp_appName_version_(
             self, APP_NAME, APP_VERSION)
