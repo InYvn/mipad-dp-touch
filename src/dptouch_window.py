@@ -2241,8 +2241,9 @@ class SettingsWindow(_Pane):
 
             tx = x + 20 + 96 + 16
             tw = x + w - 20 - tx
-            _nw = min(self._text_width(tmeta["name"], 15.0, True), tw - 120)
-            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, _nw + 2, 20), size=15, bold=True))
+            _nw = self._text_width(tmeta["name"], 15.0, True) + 8.0
+            _nw = min(_nw, tw - 70)          # 给标签留位，但不截断标题
+            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, _nw, 20), size=15, bold=True))
             tag = self._tag_badge(tmeta.get("tag") or "")
             if tag is not None:
                 tag.setFrame_(self._r(tx + _nw + 8, y + 11, 56, 16))
