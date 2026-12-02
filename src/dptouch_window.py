@@ -2231,19 +2231,21 @@ class SettingsWindow(_Pane):
 
             _shot = tmeta.get("shot")
             icon = self._shot_button(_shot, tid, 96.0, 64.0) if _shot else None
-            iw = 96.0 if icon is not None else 64.0
             if icon is None:
                 icon = self._tool_icon(tid, 64.0) or self._symbol_icon(tmeta.get("symbol") or "display")
             if icon is not None:
-                icon.setFrame_(self._r(x + 20, y + 12, iw, 64))
+                # 图标槽固定 96pt：64pt 图标居中，保证所有工具卡的文字列对齐
+                ix = x + 20 if _shot else x + 20 + 16
+                icon.setFrame_(self._r(ix, y + 12, 96.0 if _shot else 64.0, 64))
                 v.addSubview_(icon)
 
-            tx = x + 20 + iw + 16
+            tx = x + 20 + 96 + 16
             tw = x + w - 20 - tx
-            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, 240, 20), size=15, bold=True))
+            _nw = min(self._text_width(tmeta["name"], 15.0, True), tw - 120)
+            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, _nw + 2, 20), size=15, bold=True))
             tag = self._tag_badge(tmeta.get("tag") or "")
             if tag is not None:
-                tag.setFrame_(self._r(tx + 248, y + 11, 56, 16))
+                tag.setFrame_(self._r(tx + _nw + 8, y + 11, 56, 16))
                 v.addSubview_(tag)
             # 官方说明是一整句, 长度随文案变; 按宽度折成两行, 免得被裁
             _f = NSFont.systemFontOfSize_(11.0)
@@ -2265,12 +2267,23 @@ class SettingsWindow(_Pane):
                 self.c["mk_%s_dl" % tid].setEnabled_(not tbusy)
                 v.addSubview_(self.c["mk_%s_dl" % tid])
 
-            _site_label = "项目主页 ↗" if _link_only else "官网 ↗"
-            _site_w = 110.0 if _link_only else 92.0
-            self.c["mk_%s_site" % tid] = _button(_site_label, self._r(x + w - 20 - _site_w, by, _site_w, 26),
-                                                self, "onToolOpen:")
-            self.c["mk_%s_site" % tid].setRepresentedObject_(tid)
-            v.addSubview_(self.c["mk_%s_site" % tid])
+            if _link_only:
+                # 链接型：主操作放左（与其它工具卡的「下载」同列），发行页放右
+                self.c["mk_%s_main" % tid] = _button(
+                    "项目主页 ↗", self._r(tx, by, 110, 26), self, "onToolOpen:")
+                self.c["mk_%s_main" % tid].setRepresentedObject_(tid)
+                v.addSubview_(self.c["mk_%s_main" % tid])
+                if tmeta.get("release"):
+                    self.c["mk_%s_rel" % tid] = _button(
+                        "发行页 ↗", self._r(x + w - 20 - 96, by, 96, 26),
+                        self, "onToolRelease:")
+                    self.c["mk_%s_rel" % tid].setRepresentedObject_(tid)
+                    v.addSubview_(self.c["mk_%s_rel" % tid])
+            else:
+                self.c["mk_%s_site" % tid] = _button(
+                    "官网 ↗", self._r(x + w - 20 - 92, by, 92, 26), self, "onToolOpen:")
+                self.c["mk_%s_site" % tid].setRepresentedObject_(tid)
+                v.addSubview_(self.c["mk_%s_site" % tid])
             y += card_h + 10
 
         return y + 10
@@ -2464,6 +2477,17 @@ class SettingsWindow(_Pane):
             return None
 
     @objc.python_method
+    @objc.python_method
+    def _text_width(self, text, size=15.0, bold=False):
+        try:
+            f = (NSFont.boldSystemFontOfSize_(size) if bold
+                 else NSFont.systemFontOfSize_(size))
+            s = NSAttributedString.alloc().initWithString_attributes_(
+                text, {NSFontAttributeName: f})
+            return float(s.size().width)
+        except Exception:
+            return len(text) * size * 0.6
+
     def _split_two(self, text, font, width):
         """按实际字宽折成最多两行; 两行还放不下就第二行省略号。"""
         text = str(text or "")
@@ -2508,6 +2532,9 @@ class SettingsWindow(_Pane):
 
     def onToolShot_(self, sender):
         self.app.actToolShot_(sender.representedObject())
+
+    def onToolRelease_(self, sender):
+        self.app.actToolRelease_(sender.representedObject())
 
     def onMarketOpenPid_(self, sender):
         import dptouch_plugin as PLUG

@@ -2841,6 +2841,17 @@ class DPApp(NSObject):
         meta = PLUG.tool(tid)
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(meta["page"]))
 
+    def actToolRelease_(self, tid):
+        """打开外部工具的发行页。"""
+        try:
+            from Foundation import NSURL
+            meta = PLUG.tool(tid)
+            url = meta.get("release") or ""
+            if url:
+                NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+        except Exception as e:
+            self.log("打开发行页失败: %r" % (e,))
+
     def actToolShot_(self, tid):
         """放大外部工具的运行截图（点击 / ESC 关闭）。"""
         try:

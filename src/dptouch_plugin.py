@@ -99,6 +99,7 @@ TOOLS = (
                  "安装后需在 LSPosed / Vector 启用 com.milink.service 作用域。",
         "url": "",
         "page": "https://github.com/582856/DpinWindow",
+        "release": "https://github.com/582856/DpinWindow/releases",
         "kind": "link",
         "author": "枫彡（@582856）",
         "shot": "assets/dpinwindow.jpg",
