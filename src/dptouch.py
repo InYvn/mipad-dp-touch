@@ -2841,6 +2841,14 @@ class DPApp(NSObject):
         meta = PLUG.tool(tid)
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(meta["page"]))
 
+    def actToolShot_(self, tid):
+        """放大外部工具的运行截图（点击 / ESC 关闭）。"""
+        try:
+            meta = PLUG.tool(tid)
+            UI.show_shot(meta.get("shot") or "")
+        except Exception as e:
+            self.log("放大预览失败: %r" % (e,))
+
     def actPluginCheck_(self, sender):
         """手动检查插件更新（市场页 / 菜单都走这里）。"""
         if self._plug_busy:

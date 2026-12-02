@@ -876,6 +876,76 @@ def perm_glyph(state):
     return {"done": "✓", "next": "●", "wait": "○"}.get(state, "○")
 
 
+# ---------------------------------------------------------------- 资源与放大预览
+
+def asset_path(rel):
+    """assets/ 下的资源路径：源码树与 PyInstaller bundle 都适用。"""
+    import sys as _sys
+    if getattr(_sys, "frozen", False):
+        base = getattr(_sys, "_MEIPASS", os.path.dirname(_sys.executable))
+    else:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+
+class _ShotView(NSImageView):
+    """放大预览：点一下或按 Esc 关闭。"""
+
+    def acceptsFirstResponder(self):
+        return True
+
+    def mouseDown_(self, event):
+        w = self.window()
+        if w is not None:
+            w.close()
+
+    def keyDown_(self, event):
+        if event.keyCode() == 53:
+            w = self.window()
+            if w is not None:
+                w.close()
+            return
+        objc.super(_ShotView, self).keyDown_(event)
+
+
+_SHOT_PANEL = None
+
+
+def show_shot(rel):
+    """把运行图放大到屏幕中央；点击 / ESC 关闭。"""
+    global _SHOT_PANEL
+    try:
+        img = NSImage.alloc().initWithContentsOfFile_(asset_path(rel))
+        if img is None:
+            return False
+        from AppKit import NSPanel, NSScreen, NSStatusWindowLevel, NSWindowStyleMaskBorderless
+        scr = NSScreen.mainScreen().frame()
+        iw, ih = img.size()
+        if iw <= 0 or ih <= 0:
+            return False
+        scale = min(scr.size.width * 0.86 / iw, scr.size.height * 0.86 / ih, 1.0)
+        w, h = iw * scale, ih * scale
+        rect = NSMakeRect(scr.origin.x + (scr.size.width - w) / 2.0,
+                          scr.origin.y + (scr.size.height - h) / 2.0, w, h)
+        panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            rect, NSWindowStyleMaskBorderless, NSBackingStoreBuffered, False)
+        panel.setLevel_(NSStatusWindowLevel + 1)
+        panel.setOpaque_(True)
+        panel.setBackgroundColor_(NSColor.blackColor())
+        panel.setReleasedWhenClosed_(False)
+        panel.setHasShadow_(True)
+        view = _ShotView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
+        view.setImage_(img)
+        view.setImageScaling_(3)
+        panel.setContentView_(view)
+        panel.makeKeyAndOrderFront_(None)
+        panel.makeFirstResponder_(view)
+        _SHOT_PANEL = panel
+        return True
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------- 控件小工具
 
 def _is_dark():
@@ -2160,7 +2230,7 @@ class SettingsWindow(_Pane):
             self._card(v, y, card_h, x, w)
 
             _shot = tmeta.get("shot")
-            icon = self._tool_shot(_shot, 96.0, 64.0) if _shot else None
+            icon = self._shot_button(_shot, tid, 96.0, 64.0) if _shot else None
             iw = 96.0 if icon is not None else 64.0
             if icon is None:
                 icon = self._tool_icon(tid, 64.0) or self._symbol_icon(tmeta.get("symbol") or "display")
@@ -2326,6 +2396,32 @@ class SettingsWindow(_Pane):
         return None
 
     @objc.python_method
+    def _shot_button(self, rel, tid, w=96.0, h=64.0):
+        """缩略图做成无边框按钮：点按放大。"""
+        try:
+            img = NSImage.alloc().initWithContentsOfFile_(asset_path(rel))
+            if img is None:
+                return None
+            b = NSButton.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
+            b.setBordered_(False)
+            b.setTitle_("")
+            b.setImage_(img)
+            b.setImageScaling_(3)
+            b.setTarget_(self)
+            b.setAction_("onToolShot:")
+            b.setRepresentedObject_(tid)
+            b.setToolTip_("点击放大")
+            b.setWantsLayer_(True)
+            try:
+                b.layer().setCornerRadius_(10.0)
+                b.layer().setMasksToBounds_(True)
+            except Exception:
+                pass
+            return b
+        except Exception:
+            return None
+
+    @objc.python_method
     def _tool_shot(self, rel, w=96.0, h=64.0):
         """外部工具运行截图：仓库 assets/ 下，打包后在 _MEIPASS/assets 下。"""
         try:
@@ -2409,6 +2505,9 @@ class SettingsWindow(_Pane):
 
     def onToolOpen_(self, sender):
         self.app.actToolOpen_(sender.representedObject())
+
+    def onToolShot_(self, sender):
+        self.app.actToolShot_(sender.representedObject())
 
     def onMarketOpenPid_(self, sender):
         import dptouch_plugin as PLUG
