@@ -609,7 +609,10 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
         arrangementRestored=RestoreArrangement(beforeAll);
         for (int i=0;i<10 && arrangementRestored && !SameConfiguration(beforeAll,Snapshot(),d);i++) usleep(100000);
     }
-    BOOL applied=geometryOK && SameConfigurationForApply(beforeAll,Snapshot(),d);
+    // 应用虚拟 EDID 后 macOS 会重排/重枚举显示：只要除排列外其余配置一致，
+    // 就不能把成功写入判成失败（否则 guard 会误报 apply-failed 并拒绝接管）。
+    BOOL applied=geometryOK && (SameConfigurationForApply(beforeAll,Snapshot(),d) ||
+                               OnlyArrangementChanged(beforeAll,Snapshot(),d));
     NSString *applyError=applied ? @"" : [NSString stringWithFormat:@"apply/readback/config verification failed (api=0x%x)",applyRC];
     PrintJSON(@{@"cmd":@"guard",@"rc":applied ? @0 : @1,@"stage":applied ? @"applied" : @"apply-failed",
       @"error":applyError,@"apiRC":@(applyRC),@"edidMatches":@([ReadEDID(av) isEqualToData:patched]),
