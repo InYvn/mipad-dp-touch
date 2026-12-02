@@ -2080,12 +2080,12 @@ class SettingsWindow(_Pane):
                 _pm = None
             shown = (self.page == "plugin:%s" % pid) if _pm else (
                 ctl is not None and bool(getattr(ctl, "is_visible", False)))
-            card_h = 100.0
+            card_h = 88.0
             self._card(v, y, card_h, x, w)
 
             icon = self._plugin_icon(pid, 96.0, 64.0)
             if icon is not None:
-                icon.setFrame_(self._r(x + 20, y + 20, 96, 64))
+                icon.setFrame_(self._r(x + 20, y + 12, 96, 64))
                 v.addSubview_(icon)
 
             tx = x + 20 + 96 + 16
@@ -2093,7 +2093,7 @@ class SettingsWindow(_Pane):
 
             local = meta.get("source") == "local"
             v.addSubview_(_label("%s · %s" % (meta["name"], meta["brand"]),
-                                 self._r(tx, y + 14, tw - 150, 20), size=15, bold=True))
+                                 self._r(tx, y + 8, tw - 150, 20), size=15, bold=True))
 
             if busy == "check":
                 st, col = "正在检查…", _color("secondaryLabelColor")
@@ -2103,18 +2103,18 @@ class SettingsWindow(_Pane):
                 st, col = "已安装 %s" % rec.get("version", "?"), _color("systemGreenColor")
             else:
                 st, col = "未安装", _color("secondaryLabelColor")
-            v.addSubview_(_label(st, self._r(x + w - 20 - 150, y + 16, 150, 18),
+            v.addSubview_(_label(st, self._r(x + w - 20 - 150, y + 10, 150, 18),
                                  size=12, color=col, right=True))
 
-            v.addSubview_(_label(meta["blurb"], self._r(tx, y + 38, tw, 16), size=11, dim=True))
+            v.addSubview_(_label(meta["blurb"], self._r(tx, y + 28, tw, 16), size=11, dim=True))
             if local:
                 v.addSubview_(_label("本地插件 · 由 AI 许愿工坊生成，代码在本机",
-                                     self._r(tx, y + 57, tw, 14), size=10, dim=True))
+                                     self._r(tx, y + 44, tw, 12), size=10, dim=True))
             else:
                 v.addSubview_(_label("来源 %s · 安装前校验发版正文里的 SHA256" % meta["repo"],
-                                     self._r(tx, y + 57, tw, 14), size=10, dim=True))
+                                     self._r(tx, y + 44, tw, 12), size=10, dim=True))
 
-            by = y + 72
+            by = y + 58
             if rec:
                 self.c["mk_%s_main" % pid] = _button(
                     "收起" if shown else "显示", self._r(tx, by, 84, 26), self, "onMarketTogglePid:",
@@ -2156,40 +2156,48 @@ class SettingsWindow(_Pane):
             tid = tmeta["id"]
             tbusy = getattr(self.app, "_tool_busy", "") == tid
             done, total = getattr(self.app, "_tool_progress", (0, 0))
-            card_h = 100.0
+            card_h = 88.0
             self._card(v, y, card_h, x, w)
 
-            icon = self._tool_icon(tid, 64.0) or self._symbol_icon(tmeta.get("symbol") or "display")
+            _shot = tmeta.get("shot")
+            icon = self._tool_shot(_shot, 96.0, 64.0) if _shot else None
+            iw = 96.0 if icon is not None else 64.0
+            if icon is None:
+                icon = self._tool_icon(tid, 64.0) or self._symbol_icon(tmeta.get("symbol") or "display")
             if icon is not None:
-                icon.setFrame_(self._r(x + 20, y + 20, 64, 64))
+                icon.setFrame_(self._r(x + 20, y + 12, iw, 64))
                 v.addSubview_(icon)
 
-            tx = x + 20 + 64 + 16
+            tx = x + 20 + iw + 16
             tw = x + w - 20 - tx
-            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 14, 96, 20), size=15, bold=True))
+            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, 240, 20), size=15, bold=True))
             tag = self._tag_badge(tmeta.get("tag") or "")
             if tag is not None:
-                tag.setFrame_(self._r(tx + 100, y + 17, 56, 16))
+                tag.setFrame_(self._r(tx + 248, y + 11, 56, 16))
                 v.addSubview_(tag)
             # 官方说明是一整句, 长度随文案变; 按宽度折成两行, 免得被裁
             _f = NSFont.systemFontOfSize_(11.0)
             for _i, _ln in enumerate(self._split_two(tmeta["blurb"], _f, tw)):
-                v.addSubview_(_label(_ln, self._r(tx, y + 36 + _i * 15, tw, 15), size=11, dim=True))
+                v.addSubview_(_label(_ln, self._r(tx, y + 30 + _i * 14, tw, 14), size=11, dim=True))
 
-            by = y + 74
-            if tbusy and total:
-                title = "下载中… %d%%" % int(done * 100 / total)
-            elif tbusy:
-                title = "下载中…"
-            else:
-                title = "下载"
-            self.c["mk_%s_dl" % tid] = _button(title, self._r(tx, by, 110, 26),
-                                              self, "onToolDownload:")
-            self.c["mk_%s_dl" % tid].setRepresentedObject_(tid)
-            self.c["mk_%s_dl" % tid].setEnabled_(not tbusy)
-            v.addSubview_(self.c["mk_%s_dl" % tid])
+            by = y + 58
+            _link_only = tmeta.get("kind") == "link"
+            if not _link_only:
+                if tbusy and total:
+                    title = "下载中… %d%%" % int(done * 100 / total)
+                elif tbusy:
+                    title = "下载中…"
+                else:
+                    title = "下载"
+                self.c["mk_%s_dl" % tid] = _button(title, self._r(tx, by, 110, 26),
+                                                  self, "onToolDownload:")
+                self.c["mk_%s_dl" % tid].setRepresentedObject_(tid)
+                self.c["mk_%s_dl" % tid].setEnabled_(not tbusy)
+                v.addSubview_(self.c["mk_%s_dl" % tid])
 
-            self.c["mk_%s_site" % tid] = _button("官网 ↗", self._r(x + w - 20 - 92, by, 92, 26),
+            _site_label = "项目主页 ↗" if _link_only else "官网 ↗"
+            _site_w = 110.0 if _link_only else 92.0
+            self.c["mk_%s_site" % tid] = _button(_site_label, self._r(x + w - 20 - _site_w, by, _site_w, 26),
                                                 self, "onToolOpen:")
             self.c["mk_%s_site" % tid].setRepresentedObject_(tid)
             v.addSubview_(self.c["mk_%s_site" % tid])
@@ -2316,6 +2324,32 @@ class SettingsWindow(_Pane):
         except Exception:
             pass
         return None
+
+    @objc.python_method
+    def _tool_shot(self, rel, w=96.0, h=64.0):
+        """外部工具运行截图：仓库 assets/ 下，打包后在 _MEIPASS/assets 下。"""
+        try:
+            import sys as _sys
+            if getattr(_sys, "frozen", False):
+                base = getattr(_sys, "_MEIPASS", os.path.dirname(_sys.executable))
+            else:
+                base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            path = os.path.join(base, rel)
+            img = NSImage.alloc().initWithContentsOfFile_(path)
+            if img is None:
+                return None
+            iv = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
+            iv.setImage_(img)
+            iv.setImageScaling_(3)
+            iv.setWantsLayer_(True)
+            try:
+                iv.layer().setCornerRadius_(10.0)
+                iv.layer().setMasksToBounds_(True)
+            except Exception:
+                pass
+            return iv
+        except Exception:
+            return None
 
     @objc.python_method
     def _symbol_icon(self, name, w=64.0, h=64.0):

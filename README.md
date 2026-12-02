@@ -145,6 +145,18 @@ macOS 27.3 原生模式下，手指输入由系统处理。「手势映射」页
 
 校验与兼容：发版正文没有该资产的 SHA256 就拒绝安装；`plugin.json` 里的 `id` / `api` / `min_host` 不匹配也拒绝。插件加载失败时菜单会给出错误，不会静默。
 
+## 可选工具：DP-in 窗口显示（DpinWindow）
+
+[DpinWindow](https://github.com/582856/DpinWindow) 是平板侧的 Android 应用：在平板上以小窗/全屏预览 DP-in 画面，同时保留平板的其他操作。原作者 **枫彡（[@582856](https://github.com/582856)）**，Apache-2.0。
+
+![DpinWindow 运行截图](docs/dpinwindow.jpg)
+
+1. 从 [Releases](https://github.com/582856/DpinWindow/releases) 下载 APK，传到平板安装；
+2. 在 LSPosed / Vector 中启用模块，作用域勾选 `com.milink.service`；
+3. 打开应用后连接 DP-in，点「开始预览」；双击画面可进入官方「屏幕扩展 pro」。
+
+「插件与工具」页只提供项目主页入口，不镜像、不打包、不静默安装。
+
 ## 从源码构建
 
 ```bash

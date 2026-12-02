@@ -147,6 +147,7 @@ echo "==> PyInstaller 打包"
   --hidden-import ssl --hidden-import _ssl --hidden-import _hashlib \
   --paths src \
   --add-data "$PWD/docs/logo.png:." \
+  --add-data "$PWD/assets/dpinwindow.jpg:assets" \
   --add-binary "$PWD/$NATIVE_OUT/vedid:." \
   --distpath dist-pyi --workpath build-pyi --specpath build-pyi \
   src/dptouch.py 2>&1 | tail -4

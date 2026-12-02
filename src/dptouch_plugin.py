@@ -91,6 +91,20 @@ TOOLS = (
         "symbol": "display",
         "min_host": "2.0.0",
     },
+    {
+        "id": "dpinwindow",
+        "name": "DP-in 窗口显示（DpinWindow）",
+        "tag": "Android",
+        "blurb": "平板侧小窗预览 DP-in 画面，保留其他操作。原作者 枫彡（@582856）· Apache-2.0；"
+                 "安装后需在 LSPosed / Vector 启用 com.milink.service 作用域。",
+        "url": "",
+        "page": "https://github.com/582856/DpinWindow",
+        "kind": "link",
+        "author": "枫彡（@582856）",
+        "shot": "assets/dpinwindow.jpg",
+        "symbol": "rectangle.on.rectangle",
+        "min_host": "2.2.7",
+    },
 )
 
 
