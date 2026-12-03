@@ -643,6 +643,11 @@ class Bridge(object):
         self.takeover = takeover
         self.src_touch = False     # 当前这串事件来自触摸屏接口（见 post(): 必须显式带坐标）
         self.drag_pen = drag_pen
+        # The system already owns the cursor when we could not seize the pen
+        # (shared touch+pen interface of the older tablet module). Synthesizing
+        # our own absolute position then fights the system's mapping and the
+        # stroke visibly jumps, so follow whatever position the system set.
+        self.follow_cursor = False
         self.scroll_flip = scroll_flip
         self.bind = dict(DEFAULT_BINDS)     # 手势 -> 动作 (表见文件顶部 BIND_GESTURES)
         self.hold_dt = (float(hold_ms) / 1000.0) if hold_ms else HOLD_DRAG_DT
@@ -740,6 +745,9 @@ class Bridge(object):
         参考点: 默认取按下瞬间的光标; 勾了「拖拽位置跟随笔尖」或这块屏接管了绝对坐标,
         就用笔尖自己的位置 (那时光标本来就跟着笔走)。
         """
+        if self.follow_cursor and not self.src_touch:
+            p = cg.CGEventGetLocation(cg.CGEventCreate(None))
+            return (p.x, p.y)
         px = self.ox + self.x * self.w
         py = self.oy + self.y * self.h
         if self.drag_pen:
@@ -751,7 +759,7 @@ class Bridge(object):
     def post(self, kind, use_pen=None, at=None):
         # 触摸和"接管了绝对坐标的笔"一样: 光标是我们自己带过去的, 发事件必须显式带坐标 ——
         # 「跟随光标」模式下若去读 CGEventGetLocation, 读到的可能是"瞬移"生效前的旧位置。
-        pen = (self.takeover or self.src_touch) if use_pen is None else use_pen
+        pen = (self.src_touch or (self.takeover and not self.follow_cursor)) if use_pen is None else use_pen
         if at is not None:                 # 显式给坐标 (拖拽走笔尖位移, 见 drag_pos)
             px, py = float(at[0]), float(at[1])
         elif pen:
@@ -958,7 +966,7 @@ class Bridge(object):
         else:
             p = cg.CGEventGetLocation(cg.CGEventCreate(None))
             self.tap_pos = (p.x, p.y)   # 落点取按下瞬间的光标, 免得抬手时的微小漂移把点击带偏
-        self.drag_root = self.drag_pen0 if (self.takeover or self.src_touch) else self.tap_pos
+        self.drag_root = self.drag_pen0 if (self.src_touch or (self.takeover and not self.follow_cursor)) else self.tap_pos
         if self.debug:
             self.dbg("按下: 落点@%.0f,%.0f | 笔尖/手指->屏 %.0f,%.0f | 差 %.0f,%.0f"
                      % (self.tap_pos[0], self.tap_pos[1],

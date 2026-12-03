@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mipad DP Touch</title>
+<style>
+:root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 36rem; margin: auto; padding: 24px; }
+h1 { margin: 0; font-size: 1.5rem; }
+p { line-height: 1.65; }
+button { font: inherit; min-height: 46px; padding: .55rem .9rem; border-radius: .65rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+#status { margin: 18px 0; padding: 12px; min-height: 3rem; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid GrayText; border-radius: .65rem; }
+</style>
+<script src="ui.js" defer></script>
+</head>
+<body><main>
+<h1>Mipad DP Touch</h1>
+<p>先拔掉平板的 USB‑C 线，再选择模式。看到「请接回 Mac」后再插线。不需要整机重启。</p>
+<div id="status" role="status" aria-live="polite">正在检查模块状态…</div>
+<div class="actions">
+<button id="split" type="button" disabled>启用双接口</button>
+<button id="compat" type="button" disabled>恢复兼容模式</button>
+<button id="status-button" type="button" disabled>检查状态</button>
+</div>
+</main></body>
+</html>

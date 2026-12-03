@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Build the KernelSU test ZIP from module_svid, a fresh DSO, and verified v2.2.5 fallback."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import stat
+import struct
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+BASE_SHA = '03aef66fff78f290250ad0cbc7b1d5a7aee5c14353e628a2799b5f7bb44c67be'
+PATCH_SHA = '6ad15e8129fcd9a98809b7bf31821c685be5aa8898ecdc51d65e73fa2dc6a613'
+LEGACY_SHA = '4a7eda77814e38c4fbd82cd414061049f5e84466c7bd614c26c9d163e920fc57'
+SOURCE = ('action.sh', 'activation.sh', 'bin/hal-patch', 'common.sh', 'customize.sh', 'interposer.sh',
+          'module.prop', 'profile.sh', 'service.sh', 'skip_mount', 'uninstall.sh',
+          'webroot/index.html', 'webroot/ui.js')
+INSTALL_ONLY = {'customize.sh'}  # KernelSU removes it after installation.
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def require_arm64_dso(data):
+    if (len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or
+            struct.unpack_from('<HH', data, 16) != (3, 183)):
+        raise ValueError('Expected an ELF64 AArch64 shared object')
+
+
+def package(base, dso, directory):
+    base_bytes = base.read_bytes()
+    if sha(base_bytes) != BASE_SHA:
+        raise ValueError('Wrong v2.2.5 rollback ZIP')
+    with zipfile.ZipFile(base) as archive:
+        legacy = archive.read('lib/fullsplit-v4.so')
+    if sha(legacy) != LEGACY_SHA:
+        raise ValueError('Unexpected legacy v4 DSO')
+    candidate = dso.read_bytes()
+    require_arm64_dso(candidate)
+    if candidate == legacy or b'MipadPenSplit\0' not in candidate:
+        raise ValueError('Candidate is not a split build')
+    contents = {name: (HERE / 'module_svid' / name).read_bytes() for name in SOURCE}
+    if sha(contents['bin/hal-patch']) != PATCH_SHA:
+        raise ValueError('Unexpected change to the v2.2.5 HAL patcher')
+    version = re.search(rb'^version=([0-9.]+-test[0-9]+)$', contents['module.prop'], re.M)
+    if not version:
+        raise ValueError('Expected an explicitly versioned test package')
+    contents['lib/fullsplit-v4.so'] = legacy
+    contents['lib/fullsplit-pen-split.so'] = candidate
+    contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
+                                      sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f'mipad-dp-touch-module-v{version[1].decode()}.zip'
+    with tempfile.NamedTemporaryFile(suffix='.zip', dir=directory, delete=False) as file:
+        staged = Path(file.name)
+    try:
+        with zipfile.ZipFile(staged, 'w') as archive:
+            for name, data in sorted(contents.items()):
+                entry = zipfile.ZipInfo(name, (2026, 12, 2, 0, 0, 0))
+                entry.create_system = 3
+                mode = 0o755 if name.endswith('.sh') or name == 'bin/hal-patch' else 0o644
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                archive.writestr(entry, data, zipfile.ZIP_DEFLATED, compresslevel=9)
+        with zipfile.ZipFile(staged) as archive:
+            if (archive.testzip() or archive.namelist() != sorted(contents) or
+                    any(archive.read(k) != v for k, v in contents.items())):
+                raise ValueError('ZIP round trip failed')
+        staged.chmod(0o644)
+        staged.replace(output)
+    finally:
+        staged.unlink(missing_ok=True)
+    print(f'{sha(output.read_bytes())}  {output}')
+    return output
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', type=Path, required=True)
+    parser.add_argument('--dso', type=Path, required=True)
+    parser.add_argument('--output-dir', type=Path, default=HERE / 'dist')
+    args = parser.parse_args()
+    package(args.base, args.dso, args.output_dir)

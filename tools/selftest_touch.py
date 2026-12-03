@@ -49,6 +49,7 @@ class FakeBridge(object):
         self.down = False
         self.dragging = False
         self.takeover = False
+        self.follow_cursor = False
         self.events = []
         self.posts = []            # [(kind, use_pen, at)] —— 记录坐标来源, 见下面那条断言
         self.n = self.ns = self.nd = self.nclk = 0

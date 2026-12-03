@@ -1,0 +1,322 @@
+#!/system/bin/sh
+# Sourced by action.sh. Tests substitute only the device operations below.
+ACT_NAME=vendor.usb.dp.hal
+ACT_EXE=vendor.xiaomi.usb.dp-service
+ACT_STOCK=af5506dc0d460b71309488c02257c432889151b318b5625cc0ec7c587d2a17fe
+ACT_PATCHED=fead499830babf94765a81c3706ea6c55c592bba7c4e8000d8cb7f6a23551c22
+ACT_STOCK_LIB=64fcbe4d6cbc173b171107172b69000c79d7b2a934c5368a8c923d762c5e9c27
+ACT_GADGET=/config/usb_gadget/g1
+ACT_TYPEC=/sys/class/typec
+
+act_msg() { printf 'Mipad DP Touch：%s\n' "$*"; }
+act_dso() {
+ case "$1" in
+  split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so";;
+  compat) printf '%s\n' "$MODDIR/lib/fullsplit-v4.so";;
+  *) return 1;;
+ esac
+}
+
+act_status() {
+ act_preflight || return 1
+ if act_loaded split; then
+  act_msg '双接口模块已加载；请在 Mac 验证接口和触控。'
+ elif act_prepared split; then
+  act_msg '双接口已准备，请接回 Mac。'
+ elif act_prepared compat; then
+  act_msg '兼容模式已准备，请接回 Mac。'
+ elif act_loaded compat; then
+  act_msg '兼容模块已加载；可以拔线后启用双接口。'
+ else
+  act_msg '未确认模块已加载；拔线后可选择模式。'
+ fi
+}
+
+act_preflight() {
+ [ "$MODDIR" = /data/adb/modules/mipad_dptouch_fullsplit_local ] &&
+ [ ! -L "$MODDIR" ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] && [ ! -e "$MODDIR/update" ] &&
+ [ ! -d /data/adb/modules_update/mipad_dptouch_fullsplit_local ] || {
+  act_msg '请确认模块已启用，新包已切进当前模块目录；若仍待更新，先按现有方式热重启。'; return 1;
+ }
+ [ "$(id -u)" = 0 ] && [ "$(id -Z)" = u:r:ksu:s0 ] &&
+ [ "$(getenforce)" = Enforcing ] && [ "$(getprop sys.boot_completed)" = 1 ] &&
+ global_check && pen_split_profile_check || { act_msg '系统环境或固件不匹配，未修改。'; return 1; }
+ [ -x "$PATCH" ] && (cd "$MODDIR" && sha256sum -c files.sha256 >/dev/null) || {
+  act_msg '模块文件校验未通过，未修改。'; return 1;
+ }
+ local svid
+ svid=$(entry) && [ ! -e "$STATE/off" ] && { [ -z "$svid" ] || owned; } || {
+  act_msg '未确认本模块的手指触控配置，未修改。'; return 1;
+ }
+}
+
+act_disconnected() {
+ local entries udc
+ entries=$(ls -1 "$ACT_TYPEC" 2>/dev/null) || return 1
+ # The audited tablet has one Type-C port. Unknown topology is not "unplugged".
+ [ "$entries" = port0 ] && [ -d "$ACT_TYPEC/port0" ] || return 1
+ udc=$(cat "$ACT_GADGET/UDC" 2>/dev/null) || return 1
+ [ -z "$udc" ] || return 1
+ # Do not overwrite USB configuration or tear down a leftover split gadget
+ # from shell. Factory HAL must have completed its own disconnect cleanup.
+ [ -d "$ACT_GADGET/configs/b.1" ] && [ -d "$ACT_GADGET/functions" ] &&
+ [ ! -e "$ACT_GADGET/configs/b.1/function3" ] && [ ! -L "$ACT_GADGET/configs/b.1/function3" ] &&
+ [ ! -e "$ACT_GADGET/functions/hid.mipad_pen" ] && [ ! -L "$ACT_GADGET/functions/hid.mipad_pen" ]
+}
+
+# A state property by itself is not proof of identity or process exit.
+act_snapshot() {
+ local p started exe svc
+ svc=$(getprop "init.svc.$ACT_NAME") || return 1
+ p=$(pidof "$ACT_EXE" 2>/dev/null) || p=
+ case "$svc:$p" in stopped:) printf '%s\n' stopped; return 0;; esac
+ [ "$svc" = running ] || return 1
+ case "$p" in ''|*[!0-9]*) return 1;; esac
+ started=$(awk '{sub(/^.*\) /, ""); print $20}' "/proc/$p/stat" 2>/dev/null) || return 1
+ case "$started" in ''|*[!0-9]*) return 1;; esac
+ exe=$(_i_sha "/proc/$p/exe")
+ case "$exe" in "$ACT_STOCK"|"$ACT_PATCHED") ;; *) return 1;; esac
+ printf '%s:%s\n' "$p" "$started"
+}
+
+act_loaded() {
+ local snapshot p digest span
+ snapshot=$(act_snapshot) || return 1
+ [ "$snapshot" != stopped ] || return 1
+ p=${snapshot%%:*}
+ digest=$(_i_sha "$(act_dso "$1")")
+ [ -n "$digest" ] || return 1
+ for span in $(awk '$2~/x/ && ($6=="/" || $6=="/odm/lib64/libanc_supermoon.so") {print $1; if (++n==12) exit}' "/proc/$p/maps" 2>/dev/null); do
+  if [ "$(_i_sha "/proc/$p/map_files/$span")" = "$digest" ]; then
+   [ "$(act_snapshot)" = "$snapshot" ]; return
+  fi
+ done
+ return 1
+}
+
+act_mode_ready() {
+ local digest
+ digest=$(_i_sha "$(act_dso "$1")")
+ [ -n "$digest" ] &&
+ owned &&
+ [ "$(cat "$STATE/pen-mode" 2>/dev/null)" = "$1" ] &&
+ [ -n "$(act_mount_root "$HAL")" ] &&
+ [ -n "$(act_mount_root "$DSO_TARGET")" ] &&
+ [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] &&
+ [ "$(_i_sha "$DSO_TARGET")" = "$digest" ]
+}
+
+act_prepared() {
+ [ "$(act_snapshot)" = stopped ] && act_mode_ready "$1"
+}
+
+# Only recognize a single bind from our tmpfs and verify its backing inode.
+# The empty string means a positively identified unmounted target.
+act_mount_root() {
+ local info root ident
+ info=$(awk -v t="$1" '$5==t {if (++n>1) exit 1; for(i=1;i<NF;i++) if($i=="-"){print $(i+1), $4; break}}' /proc/self/mountinfo) || return 1
+ [ -n "$info" ] || return 0
+ case "$info:$1" in
+  "tmpfs /dso.so:$DSO_TARGET"|"tmpfs /act."*"/dso.so:$DSO_TARGET"|\
+  "tmpfs /hal-patched:$HAL"|"tmpfs /act."*"/hal-patched:$HAL") ;;
+  *) return 1;;
+ esac
+ root=${info#tmpfs }
+ case "$root" in *[!a-zA-Z0-9/._-]*|*..*) return 1;; esac
+ ident=$(_i_ident "$LIBDIR$root") && [ -n "$ident" ] &&
+ [ -f "$LIBDIR$root" ] && [ ! -L "$LIBDIR$root" ] &&
+ [ "$ident" = "$(_i_ident "$1")" ] || return 1
+ printf '%s\n' "$LIBDIR$root"
+}
+
+act_stage() {
+ local src digest legacy new
+ src=$(act_dso "$1") || return 1
+ ACT_OLD_LIB=$(act_mount_root "$DSO_TARGET") && ACT_OLD_HAL=$(act_mount_root "$HAL") || return 1
+ digest=$(_i_sha "$DSO_TARGET")
+ legacy=$(_i_sha "$(act_dso compat)"); new=$(_i_sha "$(act_dso split)")
+ [ -n "$legacy" ] && [ -n "$new" ] || return 1
+ if [ -n "$ACT_OLD_LIB" ]; then
+  case "$digest" in "$legacy"|"$new") ;; *) return 1;; esac
+ else
+  [ "$digest" = "$ACT_STOCK_LIB" ] && ! _i_maps_original || return 1
+ fi
+ if [ -n "$ACT_OLD_HAL" ]; then
+  [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] || return 1
+ else
+  [ "$(_i_sha "$HAL")" = "$ACT_STOCK" ] || return 1
+ fi
+ [ ! -L "$LIBDIR" ] && mkdir -p "$LIBDIR" || return 1
+ if mountpoint -q "$LIBDIR"; then
+  [ "$(stat -f -c %T "$LIBDIR")" = tmpfs ] || return 1
+ else
+  mount -t tmpfs -o size=16m,mode=0755 tmpfs "$LIBDIR" || return 1
+  ACT_OWN_TMPFS=1
+  chcon u:object_r:mnt_vendor_file:s0 "$LIBDIR" || return 1
+ fi
+ # Unique, never overwrite a file that any process has mapped.
+ ACT_STAGE=$(mktemp -d "$LIBDIR/act.XXXXXXXX") || return 1
+ chmod 755 "$ACT_STAGE" && chcon u:object_r:mnt_vendor_file:s0 "$ACT_STAGE" &&
+ cp "$src" "$ACT_STAGE/dso.so" && chmod 644 "$ACT_STAGE/dso.so" &&
+ chcon u:object_r:vendor_file:s0 "$ACT_STAGE/dso.so" && _i_ours "$src" "$ACT_STAGE/dso.so" || return 1
+ if [ -z "$ACT_OLD_HAL" ]; then
+  "$PATCH" "$HAL" "$ACT_STAGE/hal-patched" "$DSO_TARGET" &&
+  [ "$(_i_sha "$ACT_STAGE/hal-patched")" = "$ACT_PATCHED" ] &&
+  chmod 755 "$ACT_STAGE/hal-patched" &&
+  chcon u:object_r:hal_usb_dp_relay_default_exec:s0 "$ACT_STAGE/hal-patched" || return 1
+ fi
+}
+
+act_stop() {
+ local i=0 state
+ act_disconnected && [ "$(act_snapshot)" = "$1" ] || return 1
+ [ "$1" != stopped ] || return 0
+ "$MIPAD_PLATFORM_BUSYBOX" timeout 3 /system/bin/setprop ctl.stop "$ACT_NAME" || return 1
+ while [ "$i" -lt 35 ]; do
+  act_disconnected || return 1
+  state=$(act_snapshot) || state=
+  [ "$state" != stopped ] || return 0
+  [ -z "$state" ] || [ "$state" = "$1" ] || return 1
+  sleep 0.2
+  i=$((i+1))
+ done
+ return 1
+}
+
+act_install() {
+ local svid hal_source
+ act_disconnected && [ "$(act_snapshot)" = stopped ] &&
+ [ "$(act_mount_root "$HAL" && printf .)" = "$ACT_OLD_HAL$(printf .)" ] &&
+ [ "$(act_mount_root "$DSO_TARGET" && printf .)" = "$ACT_OLD_LIB$(printf .)" ] || return 1
+ svid=$(entry) || return 1
+ if [ -z "$svid" ]; then
+  ACT_TOUCHED_SVID=1
+  run_locked apply && owned || return 1
+ else
+  owned || return 1
+ fi
+ act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
+ # Remove the patched entry point before changing its companion library.
+ # A new factory start in the middle must not see a mismatched patched pair.
+ hal_source=$ACT_STAGE/hal-patched
+ if [ -n "$ACT_OLD_HAL" ]; then
+  umount "$HAL" || return 1
+  ACT_REMOVED_HAL=1
+  hal_source=$ACT_OLD_HAL
+ fi
+ [ "$(_i_sha "$HAL")" = "$ACT_STOCK" ] && act_disconnected &&
+ [ "$(act_snapshot)" = stopped ] || return 1
+ if [ -n "$ACT_OLD_LIB" ]; then
+  umount "$DSO_TARGET" || return 1
+  ACT_REMOVED_LIB=1
+ fi
+ [ "$(_i_sha "$DSO_TARGET")" = "$ACT_STOCK_LIB" ] && act_disconnected &&
+ [ "$(act_snapshot)" = stopped ] && ! _i_maps_original || return 1
+ mount --bind "$ACT_STAGE/dso.so" "$DSO_TARGET" || return 1
+ ACT_NEW_LIB=1
+ act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
+ mount --bind "$hal_source" "$HAL" || return 1
+ ACT_NEW_HAL=$hal_source
+ act_disconnected && [ "$(act_snapshot)" = stopped ] &&
+ [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] && _i_ours "$DSO_TARGET" "$ACT_STAGE/dso.so"
+}
+
+act_restore() {
+ # A replug may have caused init to launch already. Never claim restoration
+ # by swapping files under an unverified running service.
+ [ -n "${ACT_NEW_HAL:-}" ] ||
+ [ "${ACT_NEW_LIB:-0}${ACT_REMOVED_HAL:-0}${ACT_REMOVED_LIB:-0}${ACT_TOUCHED_SVID:-0}" != 0000 ] || return 0
+ act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
+ if [ -n "${ACT_NEW_HAL:-}" ]; then
+  [ "$(act_mount_root "$HAL")" = "$ACT_NEW_HAL" ] && umount "$HAL" || return 1
+  ACT_NEW_HAL=
+ fi
+ if [ "${ACT_NEW_LIB:-0}" = 1 ]; then
+  [ "$(act_mount_root "$DSO_TARGET")" = "$ACT_STAGE/dso.so" ] && umount "$DSO_TARGET" || return 1
+  ACT_NEW_LIB=0
+ fi
+ if [ "${ACT_REMOVED_LIB:-0}" = 1 ]; then
+  [ "$(act_mount_root "$DSO_TARGET" && printf .)" = . ] &&
+  [ "$(_i_sha "$DSO_TARGET")" = "$ACT_STOCK_LIB" ] &&
+  mount --bind "$ACT_OLD_LIB" "$DSO_TARGET" || return 1
+  ACT_REMOVED_LIB=0
+ fi
+ if [ "${ACT_REMOVED_HAL:-0}" = 1 ]; then
+  [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
+  [ "$(_i_sha "$HAL")" = "$ACT_STOCK" ] &&
+  mount --bind "$ACT_OLD_HAL" "$HAL" || return 1
+  ACT_REMOVED_HAL=0
+ fi
+ if [ "${ACT_TOUCHED_SVID:-0}" = 1 ]; then
+  run_locked restore-none || return 1
+  ACT_TOUCHED_SVID=0
+ fi
+ [ "$(act_mount_root "$HAL" && printf .)" = "$ACT_OLD_HAL$(printf .)" ] &&
+ [ "$(act_mount_root "$DSO_TARGET" && printf .)" = "$ACT_OLD_LIB$(printf .)" ]
+}
+
+act_save_mode() {
+ local tmp
+ tmp=$(mktemp "$STATE/.pen-mode.XXXXXXXX") || return 1
+ if printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$STATE/pen-mode"; then return 0; fi
+ rm -f "$tmp"
+ return 1
+}
+
+act_cleanup() {
+ local old dir
+ if [ -n "${ACT_STAGE:-}" ] && [ -z "${ACT_NEW_HAL:-}" ] && [ "${ACT_NEW_LIB:-0}" = 0 ]; then
+  rm -f "$ACT_STAGE/dso.so" "$ACT_STAGE/hal-patched" "$ACT_STAGE/hal-patched.tmp"
+  rmdir "$ACT_STAGE" 2>/dev/null || :
+ fi
+ if [ "${ACT_OWN_TMPFS:-0}" = 1 ] && [ -z "${ACT_NEW_HAL:-}" ] && [ "${ACT_NEW_LIB:-0}" = 0 ]; then
+  umount "$LIBDIR" 2>/dev/null || :
+ fi
+ if [ "${ACT_COMMITTED:-0}" = 1 ] && [ "${ACT_REMOVED_LIB:-0}" = 1 ]; then
+  old=$ACT_OLD_LIB
+  case "$old" in
+   "$LIBDIR"/act.*/dso.so)
+    # An older HAL path in that generation may still be bound.
+    dir=${old%/*}
+    rm -f "$old" && rmdir "$dir" 2>/dev/null || :;;
+  esac
+ fi
+}
+
+act_interrupted() {
+ if [ "${ACT_COMMITTED:-0}" != 1 ]; then
+  if act_restore; then act_msg '操作中断，未保留本轮的切换。';
+  else act_msg '操作中断，回退未确认。请保持拔线。'; fi
+ fi
+ act_cleanup
+ exit 1
+}
+
+activate() {
+ local mode="$1" previous
+ case "$mode" in split|compat) ;; *) return 64;; esac
+ act_preflight || return 1
+ if act_loaded "$mode" && act_mode_ready "$mode"; then
+  act_msg '已加载请求的模块；接口与触控请在 Mac 上确认。'; return 0
+ fi
+ act_disconnected || { act_msg '请拔掉平板 USB‑C 线；如果已拔线，等待 DP‑in 退出后再试。未修改。'; return 1; }
+ if act_prepared "$mode"; then act_msg '已准备，请接回 Mac。'; return 0; fi
+ previous=$(act_snapshot) || { act_msg '无法确认 DP‑in 服务状态，未修改。'; return 1; }
+ trap act_interrupted HUP INT TERM
+ if ! act_stage "$mode"; then act_cleanup; act_msg '准备或挂载归属检查失败，未停止服务。'; return 1; fi
+ # Staging can take time; immediately recheck the cable and process.
+ if ! act_stop "$previous" || ! act_disconnected; then
+  act_cleanup; act_msg '未确认服务已退出或线已重新接入，未切换模块。'; return 1
+ fi
+ if act_install "$mode" && act_disconnected && act_save_mode "$mode"; then
+  ACT_COMMITTED=1
+  act_cleanup; act_msg '已准备，请接回 Mac。此时尚未确认已加载。'; return 0
+ fi
+ if act_restore; then
+  act_msg '切换失败，已恢复本轮改动前的覆盖；可接回 Mac 检查。'
+ else
+  act_msg '切换失败，回退未确认。请保持拔线，不要整机重启或重复操作。'
+ fi
+ act_cleanup
+ return 1
+}

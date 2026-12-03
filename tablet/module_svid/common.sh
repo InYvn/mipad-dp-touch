@@ -10,6 +10,16 @@ ns() { readlink /proc/self/ns/mnt; }
 boot() { cat /proc/sys/kernel/random/boot_id; }
 entry() { awk -v t="$TARGET" '$5==t {print $1}' /proc/self/mountinfo; }
 identity() { stat -c '%d:%i:%u:%g:%a' "$1"; }
+# Keep one lock inode for all boot, action and uninstall writers.
+with_activation_lock() (
+ umask 077
+ [ ! -L "$STATE" ] && mkdir -p "$STATE" &&
+ [ "$(stat -c '%u:%g:%a' "$STATE")" = 0:0:700 ] || return 1
+ [ ! -L "$STATE/activation.lock" ] || return 1
+ exec 9>>"$STATE/activation.lock" || return 1
+ "$MIPAD_PLATFORM_BUSYBOX" flock -x -n 9 || { fail '已有模块操作正在运行'; return 1; }
+ "$@"
+)
 # Require global init namespace; never fall back to an invisible private mount.
 global_check() {
  [ "$(ns)" = "$(readlink /proc/1/ns/mnt)" ] || return 1
@@ -93,6 +103,7 @@ run_locked() (
  trap 'exit 1' HUP INT TERM
  case "$1" in
  apply) apply;;
+ restore-none) remove_owned;;
  disable|uninstall) touch "$STATE/off" && remove_owned;;
  enable) rm -f "$STATE/off" && apply;;
  status) if owned; then echo owned; else echo inactive-or-foreign; return 1; fi;;

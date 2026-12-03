@@ -1,4 +1,4 @@
-/* v3 interposer: one rewrite per input report, no multi-frame split. */
+/* v4 interposer: stable touch slots; optional pen-only gadget interface. */
 #define _GNU_SOURCE
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -25,6 +25,10 @@ static int64_t now_ms(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+
+#ifdef MIPAD_PEN_SPLIT
+#include "pen-split-gadget.c"
+#endif
 
 /* A gadget endpoint that is being (re)enumerated is transient: retry the whole
  * report inside a short bounded window. A failed whole-report write leaves no
@@ -70,8 +74,28 @@ ssize_t write(int fd, const void *b, size_t n) {
     struct stat s;
     int saved = errno;
     if (entered) return syscall(SYS_write, fd, b, n);
-    if (!target_fd(fd, &s)) { errno = saved; return syscall(SYS_write, fd, b, n); }
+    if (!target_fd(fd, &s)) {
+#ifdef MIPAD_PEN_SPLIT
+        if (udc_fd(fd, n)) {
+            entered = 1;
+            errno = saved;
+            ssize_t r = split_udc_write(fd, b, n);
+            entered = 0;
+            return r;
+        }
+#endif
+        errno = saved;
+        return syscall(SYS_write, fd, b, n);
+    }
     entered = 1;
+#ifdef MIPAD_PEN_SPLIT
+    ssize_t pen_result;
+    errno = saved;
+    if (route_split_pen(b, n, &pen_result)) {
+        entered = 0;
+        return pen_result;
+    }
+#endif
     if (owner_fd != fd || device != s.st_dev || inode != s.st_ino || rdevice != s.st_rdev) {
         reset("target-generation", fd);
         owner_fd = fd;

@@ -9,18 +9,41 @@ if [ "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]; then
  export MIPAD_NS_ENTERED=1
  exec "$MIPAD_PLATFORM_BUSYBOX" nsenter --mount=/proc/1/ns/mnt -- "$MIPAD_PLATFORM_BUSYBOX" sh -o standalone "$0" "$@"
 fi
-# interposer 的两个 bind 先撤，再撤 SVID。
-# HAL 可能正映射着 DSO（普通 umount 会 EBUSY），用 lazy umount：挂载从命名空间摘掉，
-# 已运行进程保留自己的 inode，重装/卸载都能从干净状态开始。
-umount -l /odm/bin/vendor.xiaomi.usb.dp-service 2>/dev/null || umount /odm/bin/vendor.xiaomi.usb.dp-service 2>/dev/null || true
-umount -l /odm/lib64/libanc_supermoon.so 2>/dev/null || umount /odm/lib64/libanc_supermoon.so 2>/dev/null || true
-umount -l /mnt/vendor/mipad_lib 2>/dev/null || umount /mnt/vendor/mipad_lib 2>/dev/null || true
 . "$MODDIR/common.sh"
-run_locked uninstall || true
-# 卸载必须自己清干净：普通用户没有 adb，不会手动删残留。
-# 只有 SVID 确实已不在（或本来就没挂）时才删状态目录，
-# 避免把未完成的恢复记录（owner / mount-intent）一起丢掉。
-if [ -z "$(entry)" ]; then
- rm -rf "$STATE"
-fi
-exit 0
+. "$MODDIR/interposer.sh"
+. "$MODDIR/activation.sh"
+
+remove_overlays() {
+ local hal dso
+ global_check && act_disconnected || {
+  fail '未确认 USB 已断开；不改动运行时。兼容模式请从模块页面切换。'; return 1;
+ }
+ hal=$(act_mount_root "$HAL") && dso=$(act_mount_root "$DSO_TARGET") || {
+  fail '覆盖归属不明，保留现场'; return 1;
+ }
+ # Detach the patched executable first. If the library is busy, detach only
+ # the same verified bind, while still unplugged. Existing mappings keep
+ # their inode; future opens see the stock pair.
+ if [ -n "$hal" ]; then umount "$HAL" || return 1; fi
+ if [ -n "$dso" ] && ! umount "$DSO_TARGET"; then
+  if ! { act_disconnected &&
+         [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
+         [ "$(act_mount_root "$DSO_TARGET")" = "$dso" ] &&
+         umount -l "$DSO_TARGET"; }; then
+   # If this was an owned pair and the library is still in place, restore
+   # the executable rather than leave a mismatched pair after uninstall.
+   if [ -n "$hal" ] && act_disconnected &&
+      [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
+      [ "$(act_mount_root "$DSO_TARGET")" = "$dso" ] &&
+      mount --bind "$hal" "$HAL" && [ "$(act_mount_root "$HAL")" = "$hal" ]; then
+    fail '撤除库失败，已恢复原挂载组合；保留恢复记录。'; return 1
+   fi
+   fail '撤除库失败，无法确认恢复；保留恢复记录。'; return 1
+  fi
+ fi
+ [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
+ [ "$(act_mount_root "$DSO_TARGET" && printf .)" = . ] &&
+ run_locked restore-none || return 1
+ rm -f "$STATE/pen-mode" "$STATE/off"
+}
+with_activation_lock remove_overlays

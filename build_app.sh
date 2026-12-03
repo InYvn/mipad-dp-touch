@@ -15,7 +15,7 @@ APP_NAME="Mipad DP Touch"
 # bundle id 保持稳定 (改名字不改 id): TCC 的输入监控/辅助功能授权是按 id 匹配的,
 # 换了 id 用户就得重新授权一遍。
 BUNDLE_ID="io.github.inyvn.xiaomi-dptouch"
-VER="2.2.7"
+VER="2.3.0"
 ICON="AppIcon.icns"
 
 if [ ! -x "$VENV/bin/python" ]; then
@@ -56,7 +56,7 @@ esac
 echo "    构建解释器: Python $PYV"
 
 echo "==> 语法检查"
-"$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_display.py \
+"$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
 
 # 原生 EDID 助手: 必须编译成功且自检通过, 否则直接失败 —— 不能静默吞掉。

@@ -24,6 +24,7 @@ import threading
 import time
 
 import dptouch_display as DP
+import dptouch_pro_pen as PP
 import hid_bridge as H
 
 KCFSTRING_UTF8 = 0x08000100
@@ -88,7 +89,10 @@ GAINS = [(0.5, "慢"), (0.75, "偏慢"), (1.0, "标准"), (1.5, "快"), (2.0, "�
 # --------------------------------------------------------------------------
 
 DEVICE_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int,
-                             ctypes.c_void_p, ctypes.c_void_p)
+                              ctypes.c_void_p, ctypes.c_void_p)
+REPORT_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+                              ctypes.c_int, ctypes.c_uint32,
+                              ctypes.POINTER(ctypes.c_uint8), ctypes.c_long)
 CF_AB = lambda: ctypes.addressof(ctypes.c_char.in_dll(H.cf, "kCFTypeArrayCallBacks"))
 
 
@@ -119,6 +123,8 @@ def _init_ctypes():
     io.IOHIDManagerRegisterDeviceMatchingCallback.argtypes = [ctypes.c_void_p, DEVICE_CB, ctypes.c_void_p]
     io.IOHIDManagerRegisterDeviceRemovalCallback.restype = None
     io.IOHIDManagerRegisterDeviceRemovalCallback.argtypes = [ctypes.c_void_p, DEVICE_CB, ctypes.c_void_p]
+    io.IOHIDManagerRegisterInputReportCallback.restype = None
+    io.IOHIDManagerRegisterInputReportCallback.argtypes = [ctypes.c_void_p, REPORT_CB, ctypes.c_void_p]
     io.IOHIDManagerClose.restype = None
     io.IOHIDManagerClose.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     io.IOHIDManagerUnscheduleFromRunLoop.restype = None
@@ -130,6 +136,8 @@ def _init_ctypes():
     io.IOHIDElementGetCookie.argtypes = [ctypes.c_void_p]
     io.IOHIDElementGetReportID.restype = ctypes.c_uint32
     io.IOHIDElementGetReportID.argtypes = [ctypes.c_void_p]
+    io.IOHIDElementGetDevice.restype = ctypes.c_void_p
+    io.IOHIDElementGetDevice.argtypes = [ctypes.c_void_p]
     cf.CFArrayGetCount.restype = ctypes.c_long
     cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
     cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
@@ -378,6 +386,7 @@ class Engine(object):
             "gain": 1.0,              # 滚动增益
             "target_display": DP.TARGET_AUTO,   # 光标基准屏: auto | tablet | "<displayID>"
             "drag_pen": False,        # 拖拽位置源改用笔坐标
+            "pro_pen": False,         # 独立数位笔路径，不使用手势绑定
             "allow_unknown": False,   # 允许未验证设备
             "input_mode": "auto",      # auto | pen | touch —— 认哪种 HID 接口（见 H.INPUT_MODES）
                                        # 默认 auto = 0x02 笔 / 0x04 触摸+笔 两种都认:
@@ -408,6 +417,7 @@ class Engine(object):
         self._stop_flag = False
         self._ready = threading.Event()
         self._err_logged = set()      # 记过日志的异常, 免得每帧刷屏
+        self._pro_pen = PP.ProPen()
         self.reset_counters()
         self._want_down = False
         self._touch_cookies = set()   # 「触摸+笔」接口里第 1 根手指的元素 cookie
@@ -444,6 +454,8 @@ class Engine(object):
         self._mode = self._resolve_mode()
         self.target = {}              # 光标基准屏 (笔的绝对坐标铺到哪块屏上)
         self._tgt_key = None
+        # Must exist before _new_bridge() -> _apply(), which reads it.
+        self._pro_devices = set()     # known devices on an exclusive pen manager
         self.b = None
         self._new_bridge()
         self.mgr = None
@@ -469,6 +481,10 @@ class Engine(object):
     def _apply(self):
         binds = H.binds_from_cfg(self.cfg)
         self.b.debug = bool(self.debug)
+        # Default before input arrives. The navigation path picks the cursor
+        # owner for the device sending each pen report.
+        if not self.b.down:
+            self.b.follow_cursor = not self._pro_devices
         self._sync_target()
         self.b.drag_pen = bool(self.cfg["drag_pen"])
         self.b.set_binds(binds)
@@ -493,7 +509,7 @@ class Engine(object):
         """
         td = self.cfg.get("target_display")
         seized = self._pen_seized()
-        if seized and str(td or "auto") == "auto":
+        if (seized or self._pro_devices) and str(td or "auto") == "auto":
             # 笔接口被独占后系统不再驱动光标（原生数位板映射被切断），
             # 「跟随光标」就不再成立：必须由 App 绝对映射，否则光标完全不动。
             td = "tablet"
@@ -512,6 +528,7 @@ class Engine(object):
                 r["note"] = "笔接口已独占：系统不再驱动光标，改由 App 绝对映射"
         self.target = r
         if self.target_changed(r):
+            self._end_pro_pen()
             self.log("光标基准屏 -> %s%s" % (
                 r["label"], ("  (接管坐标: 绝对的, 笔到哪光标到哪)" if r["takeover"] else "")))
             if r.get("note"):
@@ -576,7 +593,8 @@ class Engine(object):
     def update(self, **kw):
         """运行时改配置, 立即生效 (无需重启桥接)"""
         with self._lk:
-            return self._update_locked(kw)
+            restart = self._update_locked(kw)
+        return self.restart() if restart else 0
 
     def _resolve_mode(self):
         from dptouch_mode import resolve
@@ -602,6 +620,7 @@ class Engine(object):
     def _update_locked(self, kw):
         before_mode = self._mode["selected_mode"]
         before_seize = self._seize_wanted()
+        before_pro = self.cfg.get("pro_pen") is True
         if "debug_log" in kw:
             self.debug = bool(kw["debug_log"])
         before = (tuple(sorted(H.binds_from_cfg(self.cfg).items())),
@@ -609,6 +628,14 @@ class Engine(object):
                   self.cfg.get("input_mode", "auto"),
                   self._mode["native_touch"])
         self.cfg.update(kw)
+        if before_pro != (self.cfg.get("pro_pen") is True):
+            self._end_pro_pen()
+            self.pres_cur = 0
+            if not self.b.src_touch:
+                if self.b.dragging:
+                    self.b.post(H.LUP, at=self.b.drag_pos())
+                self._want_down = False
+                self.b.reset_state()
         self._mode = self._resolve_mode()
         self.cfg["native_touch"] = self._mode["native_touch"]
         self._apply()
@@ -639,8 +666,8 @@ class Engine(object):
             self.b.reset_state()      # 绑定变了: 残留不能带到下一笔
         if (after[1] != before[1] or after[3] != before[3] or
                 self._seize_wanted() != before_seize) and (self.mgr is not None or self.mgr_pen is not None):
-            return self.restart()      # 匹配条件或独占方式变了, 必须重建 manager
-        return 0
+            return True                # stop/join 必须在释放 _lk 后进行
+        return False
 
     def set_debug(self, on):
         """详细日志开关 (给菜单用)"""
@@ -654,6 +681,7 @@ class Engine(object):
         """清零。桥接的计数也要一起清 —— 主线程和 HID 线程抢的是同一批字段。"""
         with self._lk:
             self.reset_counters()
+            self._pro_pen.sent = 0
             b = self.b
             b.n = b.ns = b.nd = b.nclk = b.nrc = 0
 
@@ -733,7 +761,7 @@ class Engine(object):
         这样 AppKit 的菜单跟踪 / 模态框 / 拖拽都不会影响笔。
         """
         if self._th is not None and self._th.is_alive():
-            return self.rc
+            return -1 if self._stop_flag else self.rc
         self.last_error = ""
         self._stop_flag = False
         self._ready.clear()
@@ -751,30 +779,37 @@ class Engine(object):
             self.mgr = None
             self.mgr_pen = None
             self.rc = 0
-            self._cb = self._value_cb()
-            self._dev_cb = self._device_cb(True)
-            self._rm_cb = self._device_cb(False)
-            H.KEEP.extend([self._cb, self._dev_cb, self._rm_cb])
+            value_cb = self._value_cb()
+            touch_seized = self._seize_wanted()
+            pen_dev_cb = self._device_cb(True, exclusive=True)
+            touch_dev_cb = self._device_cb(True, exclusive=touch_seized)
+            rm_cb = self._device_cb(False)
+            # Keep callbacks alive until both managers are closed.
+            pen_report_cb = self._report_cb(exclusive=True)
+            touch_report_cb = self._report_cb(exclusive=touch_seized)
             # 触摸接口单独一个 manager（0x04）；笔接口（0x02）用另一个 manager 独占，
             # 这样 macOS 27.3 的原生数位板处理不会和 App 合成叠加成两个落点，
             # 又不会像以前那样把触摸一起 seize 掉。
             if touch_usages:
                 self.mgr = H.iokit.IOHIDManagerCreate(None, 0)
                 H.iokit.IOHIDManagerSetDeviceMatchingMultiple(self.mgr, self._match(touch_usages))
-                H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr, self._cb, None)
-                H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr, self._dev_cb, None)
-                H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr, self._rm_cb, None)
+                H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr, value_cb, None)
+                if touch_seized:
+                    H.iokit.IOHIDManagerRegisterInputReportCallback(self.mgr, touch_report_cb, None)
+                H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr, touch_dev_cb, None)
+                H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr, rm_cb, None)
             if pen_usages and not self.cfg["allow_unknown"]:
                 self.mgr_pen = H.iokit.IOHIDManagerCreate(None, 0)
                 H.iokit.IOHIDManagerSetDeviceMatchingMultiple(self.mgr_pen, self._match([PEN_USAGE]))
-                H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr_pen, self._cb, None)
-                H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr_pen, self._dev_cb, None)
-                H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr_pen, self._rm_cb, None)
+                H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr_pen, value_cb, None)
+                H.iokit.IOHIDManagerRegisterInputReportCallback(self.mgr_pen, pen_report_cb, None)
+                H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr_pen, pen_dev_cb, None)
+                H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr_pen, rm_cb, None)
             self._rl = H.cf.CFRunLoopGetCurrent()
             self._mode_str = H.cfstr(H.DEFAULT_MODE)
             if self.mgr is not None:
                 H.iokit.IOHIDManagerScheduleWithRunLoop(self.mgr, self._rl, self._mode_str)
-                _opts = 1 if self._seize_wanted() else 0   # 1 = kIOHIDOptionsTypeSeizeDevice
+                _opts = 1 if touch_seized else 0   # 1 = kIOHIDOptionsTypeSeizeDevice
                 self.rc = H.iokit.IOHIDManagerOpen(self.mgr, _opts)
                 if _opts:
                     self.log("HID 独占模式 (seize) rc=%d" % self.rc)
@@ -814,6 +849,9 @@ class Engine(object):
                     except Exception as e:
                         self._log_err_once("HID 收尾异常", e)
             finally:
+                with self._lk:
+                    self._end_pro_pen()
+                    self._pro_devices.clear()
                 self.mgr = None
                 self.mgr_pen = None
                 self.running = False
@@ -826,12 +864,16 @@ class Engine(object):
                 H.cf.CFRunLoopStop(self._rl)      # 立刻打断 RunInMode, 不用等 0.2s 超时
             except Exception:
                 pass
-        th, self._th = self._th, None
+        th = self._th
         if th is not None and th.is_alive():
             th.join(3.0)
+            if not th.is_alive():
+                self._th = None
         with self._lk:
+            self._end_pro_pen()
             self.devices = []
             self._device_records.clear()
+            self._pro_devices.clear()
             self._touch_devices.clear()
             self.touch_iface = False
             self._touch_cookies.clear()
@@ -864,18 +906,28 @@ class Engine(object):
 
     # ---------------- 回调 ----------------
 
-    def _device_cb(self, added):
+    def _device_cb(self, added, exclusive=False):
         eng = self
 
         @DEVICE_CB
         def cb(ctx, result, sender, device):
+            if not device or (added and result):
+                return
             try:
+                if not added:
+                    with eng._lk:
+                        eng._end_pro_pen(int(device))
+                        eng._pro_devices.discard(int(device))
                 raw, vid, pid = device_info(device)
                 name = friendly_name(vid, pid, raw)
                 known = is_tablet(vid, pid, raw)
                 if added:
                     with eng._lk:
                         eng._device_records[int(device)] = (name, vid, pid, known)
+                        if known and exclusive:
+                            eng._pro_devices.add(int(device))
+                            if not eng.b.down:
+                                eng.b.follow_cursor = False
                         eng.devices = list(dict.fromkeys(eng._device_records.values()))
                     eng.log("设备接入: %s" % name)
                     ck = first_finger_cookies(device)
@@ -919,6 +971,47 @@ class Engine(object):
                 eng._log_err_once("设备回调异常", e)
         return cb
 
+    def _end_pro_pen(self, device=None):
+        if self._pro_pen.device is None:
+            return
+        try:
+            self._pro_pen.end(device)
+        except Exception as e:
+            self.last_error = "专业笔收尾异常: %r" % (e,)
+            self._log_err_once("专业笔收尾异常", e)
+        finally:
+            if self._pro_pen.device is None:
+                self.pres_cur = 0
+
+    def _report_cb(self, exclusive):
+        @REPORT_CB
+        def cb(ctx, result, sender, kind, rid, buf, length):
+            if (not exclusive or result or not sender or kind != 0 or
+                    rid != PEN_REPORT_ID or length not in (9, 10) or not buf):
+                return
+            try:
+                with self._lk:
+                    record = self._device_records.get(int(sender))
+                    if (self._stop_flag or self.cfg.get("pro_pen") is not True or
+                            int(sender) not in self._pro_devices or not record or not record[3]):
+                        return
+                    sample = PP.decode(rid, bytes(buf[:length]))
+                    if sample is None:
+                        return
+                    b = self.b
+                    # Do not overwrite the shared navigation/finger coordinates.
+                    px = b.ox + sample.x / PP.XY_MAX * max(0., b.w - 1)
+                    py = b.oy + sample.y / PP.XY_MAX * max(0., b.h - 1)
+                    self._pro_pen.feed(int(sender), sample, (px, py))
+                    self.seen["ev"] += 1
+                    if self._pro_pen.device in (None, int(sender)):
+                        self.pres_cur = sample.pressure
+                        self.pres_peak = max(self.pres_peak, sample.pressure)
+            except Exception as e:
+                self.last_error = "专业笔回调异常: %r" % (e,)
+                self._log_err_once("专业笔回调异常", e)
+        return cb
+
     def _value_cb(self):
         eng = self
 
@@ -939,22 +1032,23 @@ class Engine(object):
         el = H.iokit.IOHIDValueGetElement(value)
         if not el:
             return
+        rid = H.iokit.IOHIDElementGetReportID(el)
+        device = H.iokit.IOHIDElementGetDevice(el) if rid == PEN_REPORT_ID else None
         self.feed(H.iokit.IOHIDElementGetUsagePage(el),
                   H.iokit.IOHIDElementGetUsage(el),
                   H.iokit.IOHIDValueGetIntegerValue(value),
                   H.iokit.IOHIDElementGetLogicalMin(el),
                   H.iokit.IOHIDElementGetLogicalMax(el),
-                  H.iokit.IOHIDElementGetReportID(el),
-                  H.iokit.IOHIDElementGetCookie(el))
+                  rid, H.iokit.IOHIDElementGetCookie(el), device=device)
 
-    def feed(self, page, usage, v, lo, hi, rid=PEN_REPORT_ID, cookie=0):
+    def feed(self, page, usage, v, lo, hi, rid=PEN_REPORT_ID, cookie=0, device=None):
         """一个 HID 元素的值变化。与 IOHID 解析解耦, 便于离线单测。
 
         rid/cookie 只在「触摸+笔」接口上有意义：纯笔接口全部是 report ID 3，
         传默认值即可（单测里也只传前 5 个参数）。
         """
         with self._lk:
-            self._feed_locked(page, usage, v, lo, hi, rid, cookie)
+            self._feed_locked(page, usage, v, lo, hi, rid, cookie, device)
 
     # ---- 触摸坐标缓冲 ----------------------------------------------------
     # 实测（2026-10-14, 914B「触摸+笔」接口）固件的一笔事件顺序是:
@@ -1164,13 +1258,18 @@ class Engine(object):
         self._two_pend = [0.0, 0.0]
         b.scroll_px(px, py)
 
-    def _feed_locked(self, page, usage, v, lo, hi, rid=PEN_REPORT_ID, cookie=0):
+    def _feed_locked(self, page, usage, v, lo, hi, rid=PEN_REPORT_ID, cookie=0, device=None):
         if self._live_on:
             try:
                 self._live_feed(page, usage, v, lo, hi, rid, cookie)
             except Exception as e:
                 # 可视化只是旁路：它出错绝不能吞掉这一帧的真实输入处理
                 self._log_err_once("触控可视化", e)
+        if rid == PEN_REPORT_ID and device is not None:
+            seized = device in self._pro_devices
+            if seized and self.cfg.get("pro_pen") is True:
+                return  # This device's raw report supplies the professional path.
+            self.b.follow_cursor = not seized
         # A report is positive interface evidence too. Resolve BEFORE even its
         # first coordinate, never wait for the UI timer or synthesize then switch.
         if rid == TOUCH_REPORT_ID and not self.touch_iface:
@@ -1253,7 +1352,7 @@ class Engine(object):
                     b.x = nrm
                 else:
                     b.y = nrm
-                if b.takeover and not b.down:
+                if b.takeover and not b.follow_cursor and not b.down:
                     # 接管了绝对坐标: 笔就是鼠标, 悬停也得把光标挪过去
                     b.post(H.MOVED)
                 elif b.down:
@@ -1397,12 +1496,13 @@ class Engine(object):
             "devices": list(self.devices),
             "events": self.seen["ev"],
             "touch_iface": self.touch_iface,
-            "fwd": self.b.n if self.b else 0,
+            "fwd": (self.b.n if self.b else 0) + self._pro_pen.sent,
             "scroll": self.b.ns if self.b else 0,
             "click": self.b.nclk if self.b else 0,
             "drag": self.b.nd if self.b else 0,
             "rclick": self.b.nrc if self.b else 0,
-            "down": bool(self.b.down) if self.b else False,
+            "down": bool((self.b and self.b.down) or
+                         (self._pro_pen.last and self._pro_pen.last.down)),
             # 手势 -> 动作: 状态行按它决定报「滚动」还是「拖拽」
             "binds": H.binds_from_cfg(self.cfg),
             "target": self.target.get("label", ""),     # 光标基准屏
@@ -1410,6 +1510,7 @@ class Engine(object):
             **self._mode,
             "flip": bool(self.b.scroll_flip) if self.b else False,
             "error": self.last_error,
+            "pro_pen_ready": bool(self._pro_devices),
         }
 
     def status_line(self):
@@ -1429,6 +1530,8 @@ class Engine(object):
         st = self.status()
         if not st["running"]:
             return "已暂停" if st["rc"] >= 0 else "未运行 · 缺少输入监控权限"
+        if self.cfg.get("pro_pen") is True and st["devices"] and not st["pro_pen_ready"]:
+            return "专业笔未接管 · 已回落到笔手势（需更新平板模块）"
         if not st["devices"]:
             return "已开启 · 等平板上线"
         names = "、".join(d[0] for d in st["devices"])

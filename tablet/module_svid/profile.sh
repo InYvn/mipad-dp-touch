@@ -21,3 +21,20 @@ profile_check() {
  esac
  [ "$(sha256sum /odm/etc/init/vendor.xiaomi.usb.dp-service.rc | cut -d ' ' -f1)" = 24c8b3714ae98e813017b8944483fafdb2fa398cc46003efac8c3295480dcd0a ] || return 1
 }
+
+# Only this firmware's exact desktop-gadget bind and pen-write paths have
+# been audited for the split. Other HALs stay on the previous v4 DSO.
+pen_split_profile_check() {
+ [ "$(getprop ro.product.device)" = yingtian ] &&
+ [ "$(getprop ro.product.model)" = M367FC ] &&
+ [ "$(getprop ro.product.board)" = O3 ] &&
+ [ "$(getprop ro.hardware)" = xring_o3_asic ] || return 1
+ [ "$(sha256sum /odm/etc/init/vendor.xiaomi.usb.dp-service.rc | cut -d ' ' -f1)" = 24c8b3714ae98e813017b8944483fafdb2fa398cc46003efac8c3295480dcd0a ] || return 1
+ local digest
+ digest=$(sha256sum /odm/bin/vendor.xiaomi.usb.dp-service | cut -d ' ' -f1) || return 1
+ case "$digest" in
+ af5506dc0d460b71309488c02257c432889151b318b5625cc0ec7c587d2a17fe|\
+ fead499830babf94765a81c3706ea6c55c592bba7c4e8000d8cb7f6a23551c22) return 0 ;;
+ *) return 1 ;;
+ esac
+}

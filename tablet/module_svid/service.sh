@@ -30,19 +30,25 @@ diag_fail() {
   echo "rc=$(sha256sum /odm/etc/init/vendor.xiaomi.usb.dp-service.rc 2>/dev/null | cut -d ' ' -f1)"
  } >> "$S/last-error.log" 2>/dev/null || true
 }
-# 契约失败不再阻止 SVID（只影响注入），记一行便于排查。
-profile_check || diag_fail
+# 只有两种运行时契约都不匹配才留下诊断；不阻止 SVID。
+profile_check || pen_split_profile_check || diag_fail
 . "$MODDIR/common.sh"
 n=0
 while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 60 ]; do sleep 1; n=$((n+1)); done
-run_locked enable || exit 1
-
 . "$MODDIR/interposer.sh"
-interposer_reconcile
-rc=$?
+. "$MODDIR/activation.sh"
+boot_apply() {
+ [ ! -e "$MODDIR/update" ] && [ ! -e "$MODDIR/remove" ] && [ ! -e "$MODDIR/disable" ] &&
+ [ ! -d /data/adb/modules_update/mipad_dptouch_fullsplit_local ] &&
+ (cd "$MODDIR" && sha256sum -c files.sha256 >/dev/null) || return 1
+ run_locked enable || return 1
+ interposer_reconcile
+}
+rc=0
+with_activation_lock boot_apply || rc=$?
 case "$rc" in
  0) echo "interposer: 已生效" ;;
- 2) echo "interposer: 已布置，等待 HAL 自然重载（拔插 DP）" ;;
+ 2) echo "interposer: 尚未确认加载，如需切换请拔线后打开模块页面" ;;
  3) echo "interposer: 原厂库正被映射，等 HAL 退出后再应用" ;;
  *) echo "interposer: 布置失败"; exit 1 ;;
 esac

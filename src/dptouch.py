@@ -54,7 +54,7 @@ import dptouch_window as UI
 import hid_bridge as HB
 
 APP_NAME = "Mipad DP Touch"
-APP_VERSION = "2.2.7"          # 发版时改这里 + build_app.sh 的 VER (两处要一致)
+APP_VERSION = "2.3.0"          # 发版时改这里 + build_app.sh 的 VER (两处要一致)
 
 
 def _sync_system_appearance():
@@ -97,6 +97,7 @@ DEFAULTS = {
     "target_display": DP.TARGET_AUTO,
     # 拖拽位置源改用笔的绝对坐标 (高级选项; 用系统光标拖不动时才需要)
     "drag_pen": False,
+    "pro_pen": False,
     # 独占笔设备（kIOHIDOptionsTypeSeizeDevice）：macOS 27.3 起系统自己也会把笔当数位板
     # 处理（移动光标 + 点击），与 App 的合成事件叠加会导致一次点击触发多次、拖拽时
     # 同时出现系统自己的选择框。开启后系统不再收到这支笔，全部由 App 处理。
@@ -220,6 +221,7 @@ def load_cfg():
         cfg["target_display"] = _clean_target(cfg.get("target_display"))
     from dptouch_mode import migrate
     cfg["touch_mode"] = migrate(raw)
+    cfg["pro_pen"] = cfg.get("pro_pen") is True
     cfg.pop("native_touch", None)
     if "native_touch" in raw and "touch_mode" not in raw:
         log("触控模式迁移: 旧布尔值无手动来源标记，不能区分手动与版本默认 -> 自动；如需手动模式请重新选择")
@@ -1665,6 +1667,7 @@ class DPApp(NSObject):
         self.mi_status = self._mk(m, "正在启动…")
         self.mi_grant = self._mk(m, "完成授权…", "actOpenWindow:")   # 权限不齐时才露面
         self.mi_enable = self._mk(m, "启用笔桥接", "actToggleEnable:", check=self.enabled)
+        self.mi_pro_pen = self._mk(m, "触控笔专业模式（绘画）", "actToggleProPen:")
         # 增强模式 = 连触摸屏接口一起认（手指触控）。默认开: 没解锁的平板只给笔那一路,
         # 行为与 1.1 相同; 关掉它 = 只认笔接口（排查用）。
         self.mi_enhanced = self._mk(m, "增强模式（手指触控）", "actToggleEnhanced:")
@@ -1717,6 +1720,7 @@ class DPApp(NSObject):
     def _reflect(self):
         """状态 -> 菜单。**只动菜单里真有的项** —— 设置项都在窗口里, 窗口自己刷。"""
         self.mi_enable.setState_(1 if self.enabled else 0)
+        self.mi_pro_pen.setState_(1 if self.cfg.get("pro_pen") is True else 0)
         if getattr(self, "mi_viz", None) is not None:
             _v = getattr(self, "_viz", None)
             self.mi_viz.setState_(1 if (_v is not None and _v.is_on) else 0)
@@ -2046,6 +2050,11 @@ class DPApp(NSObject):
                                      "actOpenDisplaySettings:"))
 
     # ---------------- 动作 ----------------
+
+    def actToggleProPen_(self, sender):
+        on = self.cfg.get("pro_pen") is not True
+        self._apply(pro_pen=on)
+        log("触控笔专业模式 -> %s" % ("开" if on else "关"))
 
     def actToggleEnhanced_(self, sender):
         """增强模式: 开 = 连触摸屏接口一起认（手指触控）, 关 = 只认笔接口（1.1 行为）。
