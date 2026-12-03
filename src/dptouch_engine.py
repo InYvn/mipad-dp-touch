@@ -24,6 +24,7 @@ import threading
 import time
 
 import dptouch_display as DP
+import dptouch_canvas_touch as CT
 import dptouch_pro_pen as PP
 import hid_bridge as H
 
@@ -964,6 +965,7 @@ class Engine(object):
                             eng._cookie2finger.clear()
                             eng._finger_map = []
                             eng._fstate = []
+                            CT.mailbox().remove(None)
                         eng._update_locked({})
                     eng.log("设备移除: %s" % name)
             except Exception as e:
@@ -1275,6 +1277,14 @@ class Engine(object):
         if rid == TOUCH_REPORT_ID and not self.touch_iface:
             self.touch_iface = True
             self._update_locked({})
+        # A plugin window may need the raw contacts (e.g. its own canvas). The
+        # mailbox only accepts data while a window has asked for the focus, and
+        # it is fed before the native-touch shortcut below returns.
+        if rid == TOUCH_REPORT_ID and CT.mailbox().interested():
+            if CT.apply_contact(self._fstate, self._cookie2finger, cookie,
+                                (v - lo) / float(hi - lo) if hi > lo and page == 0x01
+                                else v):
+                CT.mailbox().post(None, CT.snapshot(self._fstate))
         b = self.b
         # ★原生触控模式: 触摸接口 (report ID 1) 的一切手指事件 —— 点击/滚动/捏合 ——
         #   都由 macOS 系统直接处理, 桥接只计数、绝不合成, 否则与系统双发。

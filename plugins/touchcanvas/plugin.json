@@ -1,0 +1,12 @@
+{
+  "id": "touchcanvas",
+  "name": "TouchCanvas",
+  "brand": "InYvn",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.2.7",
+  "entry": "touchcanvas_plugin",
+  "symbol": "square.and.pencil",
+  "blurb": "手写笔记：压感笔、四种纸张、多页、自动保存与 PNG/PDF 导出。",
+  "description": "TouchCanvas 是 Mipad DP Touch 的笔记插件：笔书写、手指或触控板导航，支持压感、倾斜、荧光笔与橡皮，笔记本地保存。"
+}

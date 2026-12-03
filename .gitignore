@@ -6,7 +6,7 @@ dist-pyi/
 *.spec
 *.egg-info/
 .build-venv/
-.venv/
+.venv
 
 # Python
 __pycache__/
@@ -28,3 +28,5 @@ tablet/dist/
 
 # 截图导出的 PDF
 docs/window.png.pdf
+
+.venv
