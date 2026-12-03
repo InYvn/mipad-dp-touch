@@ -35,6 +35,78 @@ _HEX_COLOR = re.compile(r'#[0-9a-fA-F]{6}')
 _ID = re.compile(r'[0-9a-f]{32}')
 
 
+def _resample(samples, step):
+    """Walk the polyline at a fixed arc-length step so smoothing sees uniform spacing."""
+    out = [samples[0]]
+    for a, b in zip(samples, samples[1:]):
+        distance = math.hypot(b.x - a.x, b.y - a.y)
+        count = max(1, int(distance / step))
+        for index in range(1, count + 1):
+            t = index / count
+            out.append(Sample(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                              a.pressure + (b.pressure - a.pressure) * t,
+                              a.tx + (b.tx - a.tx) * t, a.ty + (b.ty - a.ty) * t))
+    return out
+
+
+def _blur(samples, sigma):
+    """Gaussian blur along the stroke: a quantized staircase becomes a line."""
+    radius = max(1, int(sigma * 3))
+    kernel = [math.exp(-0.5 * (offset / sigma) ** 2) for offset in range(-radius, radius + 1)]
+    total = sum(kernel)
+    last = len(samples) - 1
+    out = []
+    for index in range(len(samples)):
+        x = y = pressure = tx = ty = 0.0
+        for offset, weight in zip(range(-radius, radius + 1), kernel):
+            k = min(last, max(0, index + offset))     # clamp keeps the ends anchored
+            sample = samples[k]
+            x += sample.x * weight
+            y += sample.y * weight
+            pressure += sample.pressure * weight
+            tx += sample.tx * weight
+            ty += sample.ty * weight
+        out.append(Sample(x / total, y / total,
+                          max(0.0, min(1.0, pressure / total)),
+                          max(-1.0, min(1.0, tx / total)),
+                          max(-1.0, min(1.0, ty / total))))
+    return out
+
+
+def estimate_step(samples):
+    """Rough sample spacing in page units: the panel's grid shows up here."""
+    gaps = sorted(math.hypot(b.x - a.x, b.y - a.y) for a, b in zip(samples, samples[1:]))
+    gaps = [gap for gap in gaps if gap > 0.01]
+    if not gaps:
+        return 0.0
+    return gaps[len(gaps) // 2]
+
+
+def smooth_samples(samples, sigma=7.0, spacing=1.2, step=1.0):
+    """Turn a quantized touch polyline into a stroke that reads as a curve.
+
+    Touch panels report coordinates on a coarse grid, so a captured drag is a
+    staircase. Resampling at a fixed step, then blurring along the stroke,
+    averages the steps into a diagonal; decimation keeps the point count (and
+    the file) small. Endpoints stay put so the ink starts and ends where the
+    finger did.
+    """
+    samples = list(samples)
+    if len(samples) < 3:
+        return samples
+    points = _resample(samples, max(0.5, step))
+    if sigma > 0 and len(points) > 3:
+        points = _blur(points, sigma)
+    kept = [points[0]]
+    for sample in points[1:-1]:
+        last = kept[-1]
+        if math.hypot(sample.x - last.x, sample.y - last.y) >= spacing:
+            kept.append(sample)
+    if len(kept) > 1 and points[-1] is not kept[-1]:
+        kept.append(points[-1])
+    return kept
+
+
 class LibraryFormatError(ValueError):
     """A stored library cannot be safely interpreted as TouchCanvas data."""
 
@@ -61,9 +133,12 @@ class Stroke:
     color: str
     width: float
     points: Sequence[Sample]
+    smooth: bool = False          # drawn as a spline (finger strokes)
 
     def __post_init__(self):
         _choice(self.tool, BRUSHES[:-1], 'ink tool')
+        if not isinstance(self.smooth, bool):
+            raise ValueError('smooth must be a boolean')
         if not isinstance(self.color, str) or not _HEX_COLOR.fullmatch(self.color):
             raise ValueError('color must be #RRGGBB')
         _number(self.width, 0, _MAX_COORD, 'width')
@@ -222,6 +297,7 @@ def _note_data(note):
             {'id': page.id, 'paper': page.paper, 'size': page.size,
              'view': list(page.view), 'strokes': [
                  {'tool': s.tool, 'color': s.color, 'width': s.width,
+                  **({'smooth': True} if s.smooth else {}),
                   'points': [_point_data(point) for point in s.points]}
                  for s in page.strokes]}
             for page in note.pages],
@@ -236,7 +312,8 @@ def _read_note(data, ids):
         for stroke in _array(raw['strokes'], 0, _MAX_STROKES, 'strokes'):
             points = [Sample(*_array(point, 5, 5, 'sample'))
                       for point in _array(stroke['points'], 1, _MAX_POINTS, 'samples')]
-            strokes.append(Stroke(stroke['tool'], stroke['color'], stroke['width'], points))
+            strokes.append(Stroke(stroke['tool'], stroke['color'], stroke['width'], points,
+                                  bool(stroke.get('smooth', False))))
         pages.append(Page(_id(raw['id'], ids), _choice(raw['paper'], PAPERS, 'paper'),
                           _choice(raw['size'], SIZES, 'size'), strokes,
                           _view(*_array(raw['view'], 3, 3, 'view'))))

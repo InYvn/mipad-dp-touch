@@ -2,6 +2,7 @@
 
 import os
 import time
+import time
 
 import AppKit as A
 import objc
@@ -123,12 +124,6 @@ class WindowDelegate(NSObject):
     def windowWillClose_(self, notification):
         self.controller.closed()
 
-    def windowDidBecomeKey_(self, notification):
-        self.controller.focus(True)
-
-    def windowDidResignKey_(self, notification):
-        self.controller.focus(False)
-
     def windowDidResize_(self, notification):
         self.controller.layout()
 
@@ -150,6 +145,7 @@ class TouchController:
         self._poll = None
         self._search = ''
         self._closing = False
+        self._last_drain_log = 0.0
 
     @staticmethod
     def _data_root():
@@ -171,6 +167,7 @@ class TouchController:
             self.build()
         if self.win.isVisible():
             self.win.orderOut_(None)
+            self.focus(False)
             if callable(self.on_hide):
                 self.on_hide()
         else:
@@ -181,10 +178,14 @@ class TouchController:
             self.build()
         self.win.makeKeyAndOrderFront_(None)
         A.NSApp.activateIgnoringOtherApps_(True)
+        # Keep tablet contacts pointed at the canvas while it is on screen: a
+        # stray system click on another window must not silently stop the ink.
+        self.focus(True)
         self.view.setNeedsDisplay_(True)
 
     def close(self):
         self.save()
+        self.focus(False)
         self._drop_observer()
         if self._poll is not None:
             self._poll.invalidate()
@@ -197,6 +198,7 @@ class TouchController:
 
     def closed(self):
         self.save()
+        self.focus(False)
         self._drop_observer()
         if self._poll is not None:
             self._poll.invalidate()
@@ -215,7 +217,9 @@ class TouchController:
         """Publish this window's interest in the tablet's finger contacts."""
         try:
             import dptouch_canvas_touch as CT
-            CT.mailbox().set_focus(id(self), bool(active))
+            ok = CT.mailbox().set_focus(id(self), bool(active))
+            self.log('画布焦点 -> %s (%s)' % ('有' if active else '无',
+                                            '已接管' if ok else '被占用'))
         except Exception as exc:
             self.log('触点总线不可用: %r' % (exc,))
 
@@ -309,6 +313,7 @@ class TouchController:
         self.canvas.setAutoresizingMask_(A.NSViewWidthSizable | A.NSViewHeightSizable)
         self.content.addSubview_(self.canvas)
         self.view = self.canvas
+        self.canvas.set_logger(self.log)
 
         self._build_bar()
         self._build_brush_bar()
@@ -333,8 +338,14 @@ class TouchController:
             queue = CT.mailbox()
         except Exception:
             return
-        for frame in queue.drain(id(self)):
-            self.view.receive_touch(frame)
+        frames = queue.drain(id(self))
+        if frames:
+            if time.monotonic() - self._last_drain_log > 1.0:
+                self._last_drain_log = time.monotonic()
+                self.log('触点帧: %d 帧, 最新 %d 个触点'
+                         % (len(frames), len(frames[-1].get('contacts', ()))))
+            for frame in frames:
+                self.view.receive_touch(frame)
 
     def _build_bar(self):
         x = 12
@@ -408,7 +419,7 @@ class TouchController:
 
     def _build_brush_bar(self):
         self.brush_bar = A.NSVisualEffectView.alloc().initWithFrame_(
-            A.NSMakeRect(0, 0, 540, BRUSH_BAR))
+            A.NSMakeRect(0, 0, 620, BRUSH_BAR))
         self.brush_bar.setMaterial_(A.NSVisualEffectMaterialHUDWindow)
         self.brush_bar.setBlendingMode_(A.NSVisualEffectBlendingModeWithinWindow)
         self.brush_bar.setState_(A.NSVisualEffectStateActive)
@@ -476,6 +487,17 @@ class TouchController:
         self.redo_button.setFrame_(A.NSMakeRect(x + 32, 13, 28, 30))
         self.redo_button.setKeyEquivalent_('Z')
         self.brush_bar.addSubview_(self.redo_button)
+        x += 76
+        self.finger_ink = A.NSButton.alloc().initWithFrame_(A.NSMakeRect(x, 16, 104, 22))
+        self.finger_ink.setButtonType_(A.NSButtonTypeSwitch)
+        self.finger_ink.setTitle_('手指书写')
+        self.finger_ink.setToolTip_('关闭时手指只平移/缩放画布，书写请用笔')
+        self.finger_ink.setTarget_(self)
+        self.finger_ink.setAction_('onFingerInk:')
+        self.finger_ink.setState_(A.NSControlStateValueOn if self._finger_ink_saved()
+                                  else A.NSControlStateValueOff)
+        self.brush_bar.addSubview_(self.finger_ink)
+        self.view.set_finger_ink(self._finger_ink_saved())
         self.status = _label('', 10.5, color=A.NSColor.secondaryLabelColor())
         self.status.setFrame_(A.NSMakeRect(12, 6, SIDEBAR - 24, 30))
         self.status.setLineBreakMode_(A.NSLineBreakByWordWrapping)
@@ -489,7 +511,7 @@ class TouchController:
             return
         size = self.win.contentView().bounds().size
         sand = 18
-        width = min(540, max(360, size.width - SIDEBAR - 2 * sand))
+        width = min(620, max(420, size.width - SIDEBAR - 2 * sand))
         x = SIDEBAR + (size.width - SIDEBAR - width) / 2
         self.brush_bar.setFrame_(A.NSMakeRect(x - SIDEBAR, sand, width, BRUSH_BAR))
         self.view.setNeedsDisplay_(True)
@@ -568,6 +590,8 @@ class TouchController:
                 hint = '未检测到数位笔 · 可切换手指或鼠标模式'
             elif self.view.mode == 'finger' and not self._touch_ready():
                 hint = '手指模式需要平板触点 · 鼠标模式可直接用'
+            elif self.view.mode == 'finger' and not self.view.arbiter.finger_ink:
+                hint = '手指模式：单指/双指拖动平移，捏合缩放 · 书写请用笔'
             self.status.setStringValue_(self.error or hint)
             self.status.setTextColor_(A.NSColor.systemRedColor() if self.error
                                       else A.NSColor.secondaryLabelColor())
@@ -591,6 +615,18 @@ class TouchController:
 
     def onSearch_(self, sender):
         self._search = sender.stringValue()
+        self.refresh()
+
+    @staticmethod
+    def _finger_ink_saved():
+        defaults = A.NSUserDefaults.standardUserDefaults()
+        return bool(defaults.boolForKey_('touchcanvas.fingerInk'))
+
+    def onFingerInk_(self, sender):
+        enabled = sender.state() == A.NSControlStateValueOn
+        self.view.set_finger_ink(enabled)
+        A.NSUserDefaults.standardUserDefaults().setBool_forKey_(
+            enabled, 'touchcanvas.fingerInk')
         self.refresh()
 
     def onMode_(self, sender):

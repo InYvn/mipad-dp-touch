@@ -18,6 +18,7 @@ MODES = ('pen', 'finger', 'mouse')
 
 class PointerArbiter:
     def __init__(self):
+        self.finger_ink = False     # writing with a fingertip is opt-in
         self.reset()
 
     def reset(self):
@@ -54,8 +55,12 @@ class PointerArbiter:
             self.panning = False
             return actions
         if mode == 'finger' and not self.panning:
-            self.finger_stroke = True
-            actions.append(('ink', next(iter(self.contacts.values()))))
+            point = next(iter(self.contacts.values()))
+            if self.finger_ink:
+                self.finger_stroke = True
+                actions.append(('ink', point))
+            else:
+                actions.append(('pan', point))       # one finger moves the page
         return actions
 
     def can_start_ink(self, mode, source):

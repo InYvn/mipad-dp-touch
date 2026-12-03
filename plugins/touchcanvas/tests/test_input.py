@@ -8,6 +8,7 @@ from touchcanvas_plugin.input import PointerArbiter
 class ArbiterTest(unittest.TestCase):
     def setUp(self):
         self.a = PointerArbiter()
+        self.a.finger_ink = True      # drawing with a finger is opt-in now
 
     def test_mode_decides_who_may_ink(self):
         pen, mouse, finger = ('stylus', 'mouse', 'finger')
@@ -44,6 +45,11 @@ class ArbiterTest(unittest.TestCase):
         self.a.reset()
         self.a.panning = True
         self.assertEqual(self.a.touch(((1, 10, 10),), 'finger'), [])
+
+    def test_without_finger_ink_a_single_contact_pans(self):
+        arbiter = PointerArbiter()
+        self.assertEqual(arbiter.touch(((1, 10, 10),), 'finger'), [('pan', (10, 10))])
+        self.assertEqual(arbiter.touch(((1, 30, 10),), 'finger'), [('pan', (30, 10))])
 
     def test_leaving_the_canvas_ends_an_open_stroke(self):
         self.a.touch(((1, 10, 10),), 'finger')

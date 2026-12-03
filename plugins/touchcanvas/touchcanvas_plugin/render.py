@@ -66,9 +66,33 @@ def _ribbon(points, radii):
     return path
 
 
+def _spline(points):
+    """Catmull-Rom through the samples, emitted as cubic Beziers."""
+    path = Q.CGPathCreateMutable()
+    count = len(points)
+    Q.CGPathMoveToPoint(path, None, points[0].x, points[0].y)
+    for index in range(count - 1):
+        p0 = points[max(0, index - 1)]
+        p1, p2 = points[index], points[index + 1]
+        p3 = points[min(count - 1, index + 2)]
+        Q.CGPathAddCurveToPoint(
+            path, None,
+            p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0,
+            p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0,
+            p2.x, p2.y)
+    return path
+
+
 def _layers(stroke):
     points, radius = stroke.points, stroke.width / 2
     rgb = tuple(int(stroke.color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    if getattr(stroke, 'smooth', False) and stroke.tool != 'pencil' and len(points) > 2:
+        # A quantized finger trace: follow a spline and stroke it, so the ink
+        # reads as a curve instead of a staircase.
+        outline = Q.CGPathCreateCopyByStrokingPath(
+            _spline(points), None, 2 * radius,
+            Q.kCGLineCapRound, Q.kCGLineJoinRound, 1)
+        return [(outline, (*rgb, .34 if stroke.tool == 'highlighter' else 1))]
     if stroke.tool == 'highlighter':
         path = Q.CGPathCreateMutable()
         start = points[0]

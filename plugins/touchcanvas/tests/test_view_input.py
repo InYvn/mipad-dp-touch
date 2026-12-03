@@ -64,12 +64,19 @@ class ViewTest(unittest.TestCase):
     def test_pen_mode_inks_only_with_the_stylus(self):
         self.view.set_mode('pen')
         self.view.set_brush('fountain', '#111111', 3)
-        self.drag([(60, 60), (160, 60)], subtype=2, pressure=.4, device=0x4D50)
+        self.drag([(60, 60), (160, 60)], subtype=1, pressure=.4, device=0x4D50)
         self.assertEqual(len(self.lib.page.strokes), 1)
         self.assertEqual(self.lib.page.strokes[0].points[0].pressure, .4)
         self.assertTrue(self.view.has_tablet())
         self.drag([(60, 80), (160, 80)])
         self.assertEqual(len(self.lib.page.strokes), 1)     # mouse ignored in pen mode
+
+    def test_tablet_proximity_subtype_is_not_a_pen_point(self):
+        # NSTabletPointEventSubtype is 1; 2 is proximity and never draws.
+        self.view.set_mode('pen')
+        self.drag([(50, 50), (90, 50)], subtype=2, pressure=.5, device=0x4D50)
+        self.assertEqual(self.lib.page.strokes, [])
+        self.assertFalse(self.view.has_tablet())
 
     def test_mouse_mode_inks_with_a_plain_drag(self):
         self.view.set_mode('mouse')
@@ -88,6 +95,7 @@ class ViewTest(unittest.TestCase):
 
     def test_finger_mode_inks_from_touch_and_two_fingers_zoom(self):
         self.view.set_mode('finger')
+        self.view.set_finger_ink(True)
         self.view.set_brush('fountain', '#111111', 3)
         self.view.arbiter.reset()
         # Contacts are mapped 1:1 here so the test is about policy, not screens.
@@ -106,8 +114,32 @@ class ViewTest(unittest.TestCase):
                                  'cancelled': False})
         self.assertGreater(self.lib.view[0], zoom)
 
+    def test_first_contact_frame_inside_can_start_a_stroke(self):
+        # The bridge may deliver the first frame already pressed: it must ink
+        # without waiting for a neutral frame.
+        self.view.set_mode('finger')
+        self.view.set_finger_ink(True)
+        self.view._contact_point = lambda nx, ny: A.NSPoint(nx, ny)
+        self.view.receive_touch({'contacts': [(1, 60, 90)], 'cancelled': False})
+        self.view.receive_touch({'contacts': [(1, 90, 90)], 'cancelled': False})
+        self.view.receive_touch({'contacts': (), 'cancelled': False})
+        self.assertEqual(len(self.lib.page.strokes), 1)
+
+    def test_live_finger_preview_is_filtered_and_smooth(self):
+        self.view.set_mode('finger')
+        self.view.set_finger_ink(True)
+        self.view._contact_point = lambda nx, ny: A.NSPoint(nx, ny)
+        for i in range(30):
+            self.view.receive_touch({'contacts': [(1, 40 + i * 6, 60 + 8 * (i // 3))],
+                                     'cancelled': False})
+        preview = self.view._preview
+        self.assertTrue(preview.smooth)
+        # A raw staircase only moves in whole grid steps; the live filter does not.
+        self.assertTrue(any(abs(p.y - round(p.y / 8.0) * 8.0) > 0.5 for p in preview.points))
+
     def test_finger_gesture_starting_outside_never_draws(self):
         self.view.set_mode('finger')
+        self.view.set_finger_ink(True)
         self.view._contact_point = lambda nx, ny: A.NSPoint(nx, ny)
         self.view.receive_touch({'contacts': (), 'cancelled': False})
         self.view.receive_touch({'contacts': [(1, -40, 20)], 'cancelled': False})

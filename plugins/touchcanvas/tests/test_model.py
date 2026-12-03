@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from touchcanvas_plugin.model import BRUSHES, PAPERS, SIZES, Library, Sample, Stroke
+from touchcanvas_plugin.model import smooth_samples, BRUSHES, PAPERS, SIZES, Library, Sample, Stroke
 
 
 class LibraryTest(unittest.TestCase):
@@ -216,3 +216,32 @@ class LibraryTest(unittest.TestCase):
         empty = lib.begin_erase()
         self.assertFalse(lib.erase_hits([(90, 90)], 1, record=False))
         self.assertFalse(lib.end_erase(empty))
+
+
+class SmoothTest(unittest.TestCase):
+    def line(self, points):
+        return [Sample(x, y, 1.0, 0.0, 0.0) for x, y in points]
+
+    def test_a_straight_line_stays_straight_and_keeps_its_ends(self):
+        samples = self.line([(0, 0), (40, 0)])
+        out = smooth_samples(samples)
+        self.assertEqual((out[0].x, out[0].y), (0, 0))
+        self.assertEqual((out[-1].x, out[-1].y), (40, 0))
+        self.assertTrue(all(abs(p.y) < 1e-6 for p in out))
+
+    def test_a_staircase_gets_its_corners_cut(self):
+        samples = self.line([(0, 0), (10, 0), (10, 10), (20, 10), (20, 20), (30, 20)])
+        out = smooth_samples(samples)
+        self.assertGreater(len(out), 2)
+        corner = [p for p in out if 8 < p.x < 12 and 8 < p.y < 12]
+        self.assertEqual(corner, [])          # the right angle is gone
+        self.assertTrue(all(0 <= p.x <= 30 for p in out))
+
+    def test_short_strokes_are_left_alone(self):
+        samples = self.line([(1, 2), (3, 4)])
+        self.assertEqual([(p.x, p.y) for p in smooth_samples(samples)], [(1, 2), (3, 4)])
+
+    def test_pressure_is_interpolated(self):
+        samples = [Sample(0, 0, 0.1, 0, 0), Sample(10, 0, 0.9, 0, 0), Sample(20, 0, 0.5, 0, 0)]
+        out = smooth_samples(samples)
+        self.assertTrue(all(0.05 <= p.pressure <= 1.0 for p in out))

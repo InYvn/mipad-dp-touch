@@ -1,19 +1,21 @@
 """The drawing view: page rendering, ink capture, pan/zoom and touch routing."""
 
 import math
+import time
 
 import AppKit as A
 import objc
 import Quartz as Q
 
 from .input import PointerArbiter
-from .model import Sample, Stroke
+from .model import Sample, Stroke, estimate_step, smooth_samples
 from .render import draw_page
 
 MIN_ZOOM, MAX_ZOOM = .2, 8.0
 MIN_STEP = .6          # points between recorded samples
-TABLET = 2             # NSTabletPointEventSubtype
+TABLET = 1             # NSTabletPointEventSubtype (proximity is 2)
 ERASER_GROW = 1.0      # extra eraser radius (pt) for finger accuracy
+LIVE_ALPHA = .35        # one-pole preview filter, per touch sample
 
 
 class TCView(A.NSView):
@@ -30,6 +32,7 @@ class TCView(A.NSView):
         self.arbiter = PointerArbiter()
         self._cache = {}
         self._sample = []
+        self._live = []
         self._preview = None
         self._erase_before = None
         self._space = False
@@ -37,18 +40,30 @@ class TCView(A.NSView):
         self._pinch = None
         self._tracked = {}
         self._erase_at = None
-        self._touch_armed = False
+        self._touch_blocked = False
         self._touch_started = False
+        self._last_contact = 0.0
+        self._pan_touch = None
         self._saw_tablet = False
         self._tablet_device = 0
+        self._log = lambda _message: None
         return self
 
     # ------------------------------------------------------------ 状态
+    @objc.python_method
+    def set_logger(self, log):
+        self._log = log or (lambda _message: None)
+
     @objc.python_method
     def set_library(self, library):
         self.reset_input()
         self.lib = library
         self._cache.clear()
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def set_finger_ink(self, enabled):
+        self.arbiter.finger_ink = bool(enabled)
         self.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -72,13 +87,14 @@ class TCView(A.NSView):
     def reset_input(self):
         """Drop any in-flight stroke or pan; never leave the pen pressed."""
         self._sample = []
+        self._live = []
         self._preview = None
         self._erase_before = None
         self._pan = None
         self._pinch = None
         self._tracked = {}
         self._erase_at = None
-        self._touch_armed = False
+        self._touch_blocked = False
         self._touch_started = False
         self.arbiter.reset()
 
@@ -182,6 +198,17 @@ class TCView(A.NSView):
         self.window().makeFirstResponder_(self)
         local = self.convertPoint_fromView_(event.locationInWindow(), None)
         source = 'stylus' if self._is_tablet(event) else 'mouse'
+        if (self.mode == 'finger' and source == 'mouse'
+                and time.monotonic() - self._last_contact > 1.5):
+            # No tablet contacts (no module, or a trackpad): a plain drag is
+            # still a deliberate finger/mouse stroke, so keep the canvas usable.
+            source = 'finger'
+        try:
+            self._log('画布按下: 模式=%s 来源=%s subtype=%s device=%s 压力=%.2f 层=%.0f,%.0f'
+                      % (self.mode, source, event.subtype(), event.deviceID(),
+                         event.pressure(), local.x, local.y))
+        except Exception:
+            pass
         if self._space:
             self._pan = (local.x, local.y, self.lib.view[1], self.lib.view[2])
             return
@@ -193,6 +220,7 @@ class TCView(A.NSView):
             self._erase(local)
             return
         self._sample = [self._sample_at(event, local)]
+        self._live = list(self._sample)
         self._preview = self._stroke(self._sample)
         self.setNeedsDisplay_(True)
 
@@ -243,8 +271,8 @@ class TCView(A.NSView):
         return self.convertPoint_fromView_(event.locationInWindow(), None)
 
     @objc.python_method
-    def _stroke(self, samples):
-        return Stroke(self.tool, self.color, self.width, list(samples))
+    def _stroke(self, samples, smooth=False):
+        return Stroke(self.tool, self.color, self.width, list(samples), bool(smooth))
 
     @objc.python_method
     def _erase(self, local):
@@ -319,30 +347,49 @@ class TCView(A.NSView):
         for cid, nx, ny in frame.get('contacts', ()):
             local = self._contact_point(nx, ny)
             contacts.append((cid, local.x, local.y))
-        if not contacts:
-            self._touch_armed, self._touch_started = True, False
-        elif not self._touch_armed:
-            # A gesture that began outside the canvas must not draw here.
-            if self._touch_started:
-                self._cancel_touch()
-            return
-        elif not self._touch_started:
-            bounds = self.bounds()
-            if not all(0 <= x <= bounds.size.width and 0 <= y <= bounds.size.height
-                       for _, x, y in contacts):
-                self._touch_armed = False
-                return
-            self._touch_started = True
+        if contacts:
+            self._last_contact = time.monotonic()
+            if not self._touch_started:
+                bounds = self.bounds()
+                inside = all(0 <= x <= bounds.size.width and 0 <= y <= bounds.size.height
+                             for _, x, y in contacts)
+                if not inside:
+                    # A gesture that began outside must not start drawing when
+                    # it wanders in; wait for a neutral frame before the next.
+                    self._touch_blocked = True
+                    self._log('触点在画布外, 忽略: %.0f,%.0f (画布 %.0fx%.0f)'
+                              % (contacts[0][1], contacts[0][2],
+                                 bounds.size.width, bounds.size.height))
+                    return
+                if self._touch_blocked:
+                    return
+                self._touch_started = True
+                self._log('触点: %d 个, 首个 %.0f,%.0f (归一 %.4f,%.4f)'
+                          % (len(contacts), contacts[0][1], contacts[0][2],
+                             frame['contacts'][0][1], frame['contacts'][0][2]))
+        else:
+            self._touch_started = False
+            self._touch_blocked = False
+            self._pan_touch = None
         points = contacts
         actions = self.arbiter.touch(points, self.mode)
         for action in actions:
             if action[0] == 'cancel':
-                self._sample, self._preview = [], None
+                self._sample, self._live, self._preview = [], [], None
                 self.setNeedsDisplay_(True)
             elif action[0] == 'end':
                 self._commit_finger()
             elif action[0] == 'ink':
                 self._finger_point(action[1])
+            elif action[0] == 'pan':
+                point = action[1]
+                if self._pan_touch is not None:
+                    dx = point[0] - self._pan_touch[0]
+                    dy = point[1] - self._pan_touch[1]
+                    zoom, px, py = self.lib.view
+                    self.lib.set_view(zoom, px + dx, py + dy)
+                    self.setNeedsDisplay_(True)
+                self._pan_touch = point
         if len(points) >= 2:
             self._navigate(points)
         else:
@@ -350,10 +397,10 @@ class TCView(A.NSView):
 
     @objc.python_method
     def _cancel_touch(self):
-        self._sample, self._preview = [], None
+        self._sample, self._live, self._preview = [], [], None
         self._tracked = {}
         self._pinch = None
-        self._touch_armed = self._touch_started = False
+        self._touch_blocked = self._touch_started = False
         self.arbiter.reset()
         self.setNeedsDisplay_(True)
 
@@ -364,18 +411,31 @@ class TCView(A.NSView):
         sample = Sample(max(0.0, min(width, page[0])), max(0.0, min(height, page[1])), 1.0, 0.0, 0.0)
         if not self._sample:
             self._sample = [sample]
+            self._live = [sample]
         else:
             last = self._sample[-1]
             if math.hypot(sample.x - last.x, sample.y - last.y) >= MIN_STEP:
                 self._sample.append(sample)
-        self._preview = self._stroke(self._sample)
+                previous = self._live[-1]
+                # A causal one-pole filter keeps the live line smooth without
+                # the cost (or the lag) of blurring the whole stroke each frame.
+                self._live.append(Sample(previous.x + LIVE_ALPHA * (sample.x - previous.x),
+                                         previous.y + LIVE_ALPHA * (sample.y - previous.y),
+                                         sample.pressure, sample.tx, sample.ty))
+        self._preview = self._stroke(self._live, smooth=True)
         self.setNeedsDisplay_(True)
 
     @objc.python_method
     def _commit_finger(self):
         if not self._sample:
             return
-        stroke, self._sample, self._preview = self._stroke(self._sample), [], None
+        # Finger ink is quantized by the panel; blur hard enough to erase the
+        # staircase, which is fine because a fingertip has no pressure detail.
+        step = estimate_step(self._sample)
+        sigma = max(6.0, min(26.0, 2.4 * step))
+        smoothed = smooth_samples(self._sample, sigma=sigma)
+        self._log('手指笔画: %d -> %d 点' % (len(self._sample), len(smoothed)))
+        stroke, self._sample, self._live, self._preview = self._stroke(smoothed, smooth=True), [], [], None
         self.lib.add_stroke(stroke)
         self._changed()
         self.setNeedsDisplay_(True)
