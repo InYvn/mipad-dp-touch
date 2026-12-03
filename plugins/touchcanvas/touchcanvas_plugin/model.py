@@ -11,6 +11,7 @@ import math
 import os
 import re
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,8 @@ from typing import Sequence
 
 PAPERS = ('blank', 'ruled', 'grid', 'dots')
 SIZES = {'a4': (595.28, 841.89), 'letter': (612, 792)}
+PAGE_SIZES = ('free', *SIZES)
+FREE_MAX = 4096
 BRUSHES = ('fountain', 'ballpoint', 'highlighter', 'pencil', 'eraser')
 
 _VERSION = 1
@@ -134,9 +137,11 @@ class Stroke:
     width: float
     points: Sequence[Sample]
     smooth: bool = False          # drawn as a spline (finger strokes)
+    opacity: float = 1.0
 
     def __post_init__(self):
         _choice(self.tool, BRUSHES[:-1], 'ink tool')
+        _number(self.opacity, .05, 1, 'opacity')
         if not isinstance(self.smooth, bool):
             raise ValueError('smooth must be a boolean')
         if not isinstance(self.color, str) or not _HEX_COLOR.fullmatch(self.color):
@@ -162,6 +167,11 @@ class Page:
     # Ink history is page-local, session-only and deliberately not persisted.
     undo_stack: list = field(default_factory=list, repr=False, compare=False)
     redo_stack: list = field(default_factory=list, repr=False, compare=False)
+    free_dimensions: tuple[float, float] = SIZES['a4']
+
+    @property
+    def dimensions(self):
+        return self.free_dimensions if self.size == 'free' else SIZES[self.size]
 
 
 @dataclass
@@ -170,6 +180,7 @@ class Note:
     title: str
     pages: list[Page]
     page_index: int = 0
+    modified: float = 0
 
 
 def _number(value, low, high, label):
@@ -225,7 +236,8 @@ def _new_id():
 
 
 def _copy_page(page):
-    return Page(_new_id(), page.paper, page.size, list(page.strokes), page.view)
+    return Page(_new_id(), page.paper, page.size, list(page.strokes), page.view,
+                free_dimensions=page.free_dimensions)
 
 
 def _xy(point):
@@ -293,11 +305,14 @@ def _point_data(point):
 def _note_data(note):
     return {
         'id': note.id, 'title': note.title, 'page_index': note.page_index,
+        **({'modified': note.modified} if note.modified else {}),
         'pages': [
             {'id': page.id, 'paper': page.paper, 'size': page.size,
+             **({'free_dimensions': list(page.free_dimensions)} if page.size == 'free' else {}),
              'view': list(page.view), 'strokes': [
                  {'tool': s.tool, 'color': s.color, 'width': s.width,
                   **({'smooth': True} if s.smooth else {}),
+                  **({'opacity': s.opacity} if s.opacity != 1 else {}),
                   'points': [_point_data(point) for point in s.points]}
                  for s in page.strokes]}
             for page in note.pages],
@@ -313,11 +328,16 @@ def _read_note(data, ids):
             points = [Sample(*_array(point, 5, 5, 'sample'))
                       for point in _array(stroke['points'], 1, _MAX_POINTS, 'samples')]
             strokes.append(Stroke(stroke['tool'], stroke['color'], stroke['width'], points,
-                                  bool(stroke.get('smooth', False))))
+                                  bool(stroke.get('smooth', False)), stroke.get('opacity', 1)))
+        size = _choice(raw['size'], PAGE_SIZES, 'size')
+        dims = (tuple(_number(v, 1, FREE_MAX, 'free page dimension') for v in
+                      _array(raw['free_dimensions'], 2, 2, 'free page size'))
+                if size == 'free' else SIZES['a4'])
         pages.append(Page(_id(raw['id'], ids), _choice(raw['paper'], PAPERS, 'paper'),
-                          _choice(raw['size'], SIZES, 'size'), strokes,
-                          _view(*_array(raw['view'], 3, 3, 'view'))))
-    return Note(ident, _title(data['title']), pages, _index(data['page_index'], len(pages)))
+                          size, strokes, _view(*_array(raw['view'], 3, 3, 'view')),
+                          free_dimensions=dims))
+    return Note(ident, _title(data['title']), pages, _index(data['page_index'], len(pages)),
+                _number(data.get('modified', 0), 0, 253402300799, 'modified'))
 
 
 def _decode(payload):
@@ -399,7 +419,8 @@ class Library:
 
     def create(self, title=None):
         self._check_note_capacity()
-        note = Note(_new_id(), _title('未命名' if title is None else title), [Page(_new_id())])
+        note = Note(_new_id(), _title('未命名' if title is None else title), [Page(_new_id())],
+                    modified=time.time())
         self.notes.append(note)
         self._active = note.id
         return note
@@ -417,6 +438,7 @@ class Library:
         if note.title == value:
             return False
         note.title = value
+        self._mark_edit()
         return True
 
     def duplicate(self):
@@ -424,7 +446,7 @@ class Library:
         source = self.note
         suffix = ' Copy'
         note = Note(_new_id(), source.title[:_MAX_TITLE - len(suffix)] + suffix,
-                    [_copy_page(page) for page in source.pages], source.page_index)
+                    [_copy_page(page) for page in source.pages], source.page_index, time.time())
         self.notes.append(note)
         self._active = note.id
         return note
@@ -454,10 +476,12 @@ class Library:
             raise ValueError('page limit reached')
         note.pages.insert(index, page)
         note.page_index = index
+        self._mark_edit()
         return page
 
     def add_page(self):
-        page = Page(_new_id(), self.page.paper, self.page.size)
+        page = Page(_new_id(), self.page.paper, self.page.size,
+                    free_dimensions=self.page.free_dimensions)
         return self._insert_page(len(self.note.pages), page)
 
     def duplicate_page(self):
@@ -469,6 +493,7 @@ class Library:
             return False
         note.pages.pop(note.page_index)
         note.page_index = min(note.page_index, len(note.pages) - 1)
+        self._mark_edit()
         return True
 
     def select_page(self, index):
@@ -481,14 +506,41 @@ class Library:
         if self.page.paper == value:
             return False
         self.page.paper = value
+        self._mark_edit()
         return True
 
-    def set_size(self, size):
-        value = _choice(size, SIZES, 'size')
+    def set_size(self, size, dimensions=None):
+        value = _choice(size, PAGE_SIZES, 'size')
         if self.page.size == value:
             return False
+        if value == 'free':
+            w, h = dimensions or self.page.dimensions
+            for stroke in self.page.strokes:
+                padding = stroke.width / 2
+                w = max(w, max(p.x for p in stroke.points) + padding)
+                h = max(h, max(p.y for p in stroke.points) + padding)
+            self.page.free_dimensions = self._free_size(w, h)
         self.page.size = value
+        self._mark_edit()
         return True
+
+    @staticmethod
+    def _free_size(width, height):
+        return tuple(max(1, min(FREE_MAX, math.ceil(v))) for v in (width, height))
+
+    def grow_free_page(self, width, height):
+        page = self.page
+        if page.size != 'free':
+            return False
+        old = page.free_dimensions
+        new = self._free_size(max(old[0], width), max(old[1], height))
+        if new == old:
+            return False
+        page.free_dimensions = new
+        return True
+
+    def _mark_edit(self):
+        self.note.modified = time.time()
 
     def set_view(self, zoom, pan_x, pan_y):
         value = _view(zoom, pan_x, pan_y)
@@ -510,6 +562,7 @@ class Library:
     # ---------------- 撤销 / 重做（按页、不落盘） ----------------
 
     def _record(self, operation):
+        self._mark_edit()
         page = self.page
         page.undo_stack.append(operation)
         if len(page.undo_stack) > _HISTORY:
@@ -545,6 +598,7 @@ class Library:
             for index, stroke in sorted(data, key=lambda item: item[0]):
                 page.strokes.insert(index, stroke)
         page.redo_stack.append(operation)
+        self._mark_edit()
         return True
 
     def redo(self):
@@ -560,6 +614,7 @@ class Library:
                 if not self._drop(page.strokes, stroke):
                     return False
         page.undo_stack.append(operation)
+        self._mark_edit()
         return True
 
     def begin_erase(self):
@@ -575,6 +630,7 @@ class Library:
             return False
         page = self.page
         page.undo_stack.append(('erase', removed))
+        self._mark_edit()
         if len(page.undo_stack) > _HISTORY:
             del page.undo_stack[0]
         page.redo_stack.clear()

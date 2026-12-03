@@ -438,10 +438,10 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
                "installed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
         with open(os.path.join(root, "installed.json"), "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False, indent=2)
-        # 只保留当前版本
+        # 只清理旧版本目录。SDK 的 data 与安装目录同级，升级/重装不能清掉。
         for name in os.listdir(root):
             p = os.path.join(root, name)
-            if name not in (ver, "installed.json") and os.path.isdir(p):
+            if name != ver and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", name) and os.path.isdir(p):
                 shutil.rmtree(p, ignore_errors=True)
         return rec
     finally:

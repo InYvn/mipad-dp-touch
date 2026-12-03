@@ -71,6 +71,24 @@ class ViewTest(unittest.TestCase):
         self.drag([(60, 80), (160, 80)])
         self.assertEqual(len(self.lib.page.strokes), 1)     # mouse ignored in pen mode
 
+    def test_brush_cursor_tracks_width_and_zoom_only_in_pen_mode(self):
+        self.view.set_brush('fountain', '#111111', 16)
+        small = self.view.pen_cursor()
+        self.view.zoom_by(2, (0, 0))
+        large = self.view.pen_cursor()
+        self.assertGreater(large.image().size().width, small.image().size().width)
+        self.assertEqual(large.hotSpot().x, large.image().size().width / 2)
+        self.view.set_mode('mouse')
+        self.assertIsNone(self.view.pen_cursor())
+
+    def test_cursor_regions_stay_on_paper_and_out_of_chrome(self):
+        self.lib.set_view(1, 10, 20)
+        self.view.cursor_obstacles = lambda: (A.NSMakeRect(80, 50, 80, 50),)
+        regions = self.view.pen_cursor_regions()
+        self.assertTrue(any(A.NSPointInRect((25, 40), r) for r in regions))
+        self.assertFalse(any(A.NSPointInRect((5, 40), r) for r in regions))
+        self.assertFalse(any(A.NSPointInRect((90, 60), r) for r in regions))
+
     def test_tablet_proximity_subtype_is_not_a_pen_point(self):
         # NSTabletPointEventSubtype is 1; 2 is proximity and never draws.
         self.view.set_mode('pen')

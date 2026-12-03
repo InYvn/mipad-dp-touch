@@ -83,7 +83,7 @@ def _spline(points):
     return path
 
 
-def _layers(stroke):
+def _ink_layers(stroke):
     points, radius = stroke.points, stroke.width / 2
     rgb = tuple(int(stroke.color[i:i + 2], 16) / 255 for i in (1, 3, 5))
     if getattr(stroke, 'smooth', False) and stroke.tool != 'pencil' and len(points) > 2:
@@ -123,13 +123,30 @@ def _layers(stroke):
     return [(path, (*rgb, 1))]
 
 
+def _layers(stroke):
+    opacity = getattr(stroke, 'opacity', 1.0)
+    return [(path, (*rgba[:3], rgba[3] * opacity)) for path, rgba in _ink_layers(stroke)]
+
+
+def draw_stroke(context, stroke):
+    for path, rgba in _layers(stroke):
+        Q.CGContextBeginPath(context)
+        Q.CGContextAddPath(context, path)
+        Q.CGContextSetRGBFillColor(context, *rgba)
+        Q.CGContextFillPath(context)
+
+
+def _page_dimensions(page):
+    return page.dimensions if page.size == 'free' else SIZES[page.size]
+
+
 def draw_page(context, page, *, include_paper=True, preview=None, cache=None):
     """Draw the page into a context already transformed into top-left page space.
 
     The optional cache is owned by the view, not the page or export. Only
     committed immutable strokes participate; a live preview is never exported.
     """
-    width, height = SIZES[page.size]
+    width, height = _page_dimensions(page)
     rect = _rect(0, 0, width, height)
     Q.CGContextSaveGState(context)
     try:
@@ -173,10 +190,12 @@ def _draw_export_page(context, page, height, include_paper, scale=1):
 
 
 def _png(page, data, include_paper, scale):
-    width, height = SIZES[page.size]
+    width, height = _page_dimensions(page)
     if not isfinite(scale) or not 0 < scale <= 8:
         raise ValueError('PNG scale must be greater than zero and at most eight')
     w, h = ceil(width * scale), ceil(height * scale)
+    if w * h > 80_000_000:
+        raise ValueError('PNG 尺寸过大，请改用 PDF 导出')
     colors = Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB)
     context = Q.CGBitmapContextCreate(None, w, h, 8, 0, colors, Q.kCGImageAlphaPremultipliedLast)
     if context is None:
@@ -202,7 +221,7 @@ def _pdf(pages, data, include_paper):
         raise OSError('Could not create the PDF encoder')
     try:
         for page in pages:
-            width, height = SIZES[page.size]
+            width, height = _page_dimensions(page)
             Q.CGContextBeginPage(context, _rect(0, 0, width, height))
             try:
                 _draw_export_page(context, page, height, include_paper)

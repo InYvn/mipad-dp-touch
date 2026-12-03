@@ -69,7 +69,7 @@ class PointerArbiter:
             return source == 'stylus'
         if mode == 'mouse':
             return source == 'mouse'
-        return source == 'finger'
+        return mode == 'finger' and source == 'finger' and self.finger_ink
 
     def can_navigate(self, mode, source):
         # The pointer may always pan/zoom; ink is what the mode restricts.

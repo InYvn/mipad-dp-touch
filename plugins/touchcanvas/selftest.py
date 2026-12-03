@@ -6,6 +6,7 @@ Run with the App venv (PyObjC required):
 Never opens a user library: every run uses a temporary directory.
 """
 import os
+import json
 import sys
 import tempfile
 import traceback
@@ -83,7 +84,7 @@ def main():
     print('== 1. 窗口与画布')
     check('标题是 TouchCanvas', 'TouchCanvas' in controller.win.title(), controller.win.title())
     check('窗口可调整大小', bool(controller.win.styleMask() & A.NSWindowStyleMaskResizable))
-    check('版本号', VERSION == '0.1.0')
+    check('版本号', VERSION == json.loads((HERE / 'plugin.json').read_text())['version'])
 
     print('== 2. 墨迹落在页面对应位置（不是上下颠倒）')
     controller.lib.set_size('letter')
@@ -100,8 +101,10 @@ def main():
     check('纸为不透明白底', alpha(rep, 390, 480) > .95)
 
     print('== 3. 工具、模式与缩放')
-    controller.onModePopup_(type('S', (), {'indexOfSelectedItem': lambda self: 1})())
-    check('切到手指模式', view.mode == 'finger')
+    panel = controller.option_panel('输入模式', controller.mode_options())
+    mode_row = next(v for v in panel.subviews() if getattr(v, 'command', None) == ('mode', 'mouse'))
+    check('输入模式选项由 AppKit 派发', app.sendAction_to_from_(mode_row.action(), mode_row.target(), mode_row))
+    check('切到鼠标模式', view.mode == 'mouse')
     controller.onTool_(type('S', (), {'tag': lambda self: 4})())
     check('切到橡皮擦', view.tool == 'eraser')
     check('橡皮擦半径不小于笔宽', view.width >= 1.0)
@@ -151,9 +154,9 @@ def main():
     print('== 7. 关闭即保存')
     controller.lib.add_stroke(Stroke('highlighter', '#F9A825', 10, [Sample(60, 60)]))
     controller.changed()
-    controller.closed()
+    controller.save()
     saved = Library(controller.root)
-    check('关窗后内容仍在', any(s.tool == 'highlighter' for s in saved.page.strokes))
+    check('保存后内容仍在', any(s.tool == 'highlighter' for s in saved.page.strokes))
 
     print('== 8. 窗口布局')
     controller.win.setContentSize_(A.NSMakeSize(1080, 760))
@@ -190,7 +193,7 @@ def main():
     check('工具栏不与缩放浮标重叠', not boxes_overlap(bar, zoom_pill))
     check('撤销按钮反映状态', controller.undo_button.isEnabled() == controller.lib.can_undo)
 
-    temp.cleanup()
+
     if '--shot' in sys.argv:
         # A representative page, so the render shows real ink rather than a dot.
         controller.lib.select_page(0)
@@ -211,6 +214,8 @@ def main():
         target = '/tmp/touchcanvas-window.png'
         shot(controller, target)
         print('截图: %s' % target)
+    controller.close()
+    temp.cleanup()
     print('\n共 %d 项检查, 失败 %d' % (checks[0], len(failures)))
     return 1 if failures else 0
 

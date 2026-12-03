@@ -2,7 +2,7 @@
   "id": "touchcanvas",
   "name": "TouchCanvas",
   "brand": "InYvn",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "api": 1,
   "min_host": "2.2.7",
   "entry": "touchcanvas_plugin",

@@ -48,6 +48,7 @@ class ArbiterTest(unittest.TestCase):
 
     def test_without_finger_ink_a_single_contact_pans(self):
         arbiter = PointerArbiter()
+        self.assertFalse(arbiter.can_start_ink('finger', 'finger'))
         self.assertEqual(arbiter.touch(((1, 10, 10),), 'finger'), [('pan', (10, 10))])
         self.assertEqual(arbiter.touch(((1, 30, 10),), 'finger'), [('pan', (30, 10))])
 

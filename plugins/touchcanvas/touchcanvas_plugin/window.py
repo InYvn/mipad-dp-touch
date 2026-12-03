@@ -13,71 +13,70 @@ import objc
 from Foundation import NSObject, NSTimer
 
 from .canvas import TCView
-from .model import BRUSHES, PAPERS, SIZES, Library, Stroke
+from .model import BRUSHES, PAPERS, PAGE_SIZES, Library
+from . import design as D
 from .render import export_note
 
 APP_TITLE = 'TouchCanvas'
-DRAWER = 232
-CAPTION = 48
-BRUSH_BAR = 72
-BRUSH_WIDTH = 596
+DRAWER = 282
+CAPTION = 60
+BRUSH_BAR = 70
+BRUSH_WIDTH = 624
 AUTOSAVE_S = 0.6
 
 PAPER_TITLES = {'blank': '空白', 'ruled': '横线', 'grid': '方格', 'dots': '点阵'}
-SIZE_TITLES = {'a4': 'A4', 'letter': 'Letter'}
+SIZE_TITLES = {'free': '自由纸张 · 适应窗口', 'a4': 'A4', 'letter': 'Letter'}
 TOOL_TITLES = {'fountain': '钢笔', 'ballpoint': '圆珠笔', 'highlighter': '荧光笔',
                'pencil': '铅笔', 'eraser': '橡皮擦'}
-TOOL_SYMBOLS = {'fountain': 'pencil.tip', 'ballpoint': 'pencil',
-                'highlighter': 'highlighter', 'pencil': 'pencil.line',
-                'eraser': 'eraser'}
-MODE_TITLES = (('pen', '笔'), ('finger', '手指'), ('mouse', '鼠标'))
+MODE_TITLES = (('pen', '笔'), ('mouse', '鼠标'))
+MODE_ICONS = {'pen': 'pencil.tip', 'mouse': 'computermouse'}
+COLOR_TITLES = ('墨黑', '蓝色', '朱红', '松绿', '金黄')
+
 SWATCHES = ('#111111', '#1F6FEB', '#C62828', '#2E7D32', '#F9A825')
 
 
-def _symbol(name, description):
-    return A.NSImage.imageWithSystemSymbolName_accessibilityDescription_(name, description)
-
-
-def _label(text, size=13.0, bold=False, color=None):
+def _label(text, role='body', strong=False, secondary=False):
     field = A.NSTextField.labelWithString_(text)
-    field.setFont_(A.NSFont.systemFontOfSize_weight_(
-        size, A.NSFontWeightSemibold if bold else A.NSFontWeightRegular))
-    if color is not None:
-        field.setTextColor_(color)
-    field.setBezeled_(False)
-    field.setDrawsBackground_(False)
-    field.setEditable_(False)
-    field.setSelectable_(False)
+    field.setFont_(D.typeface(role, strong))
+    field.setLineBreakMode_(A.NSLineBreakByTruncatingTail)
+    if secondary:
+        field.setTextColor_(A.NSColor.secondaryLabelColor())
     return field
 
 
 def _ring_button(symbol, action, target, tooltip):
-    """A borderless glyph button for floating chrome."""
-    button = A.NSButton.alloc().initWithFrame_(A.NSMakeRect(0, 0, 26, 24))
-    button.setBordered_(False)
-    button.setTitle_('')
-    image = _symbol(symbol, tooltip)
-    if image is not None:
-        button.setImage_(image)
-        button.setContentTintColor_(A.NSColor.secondaryLabelColor())
-    else:
-        button.setTitle_(tooltip[:1])
-    button.setTarget_(target)
-    button.setAction_(action)
-    button.setToolTip_(tooltip)
-    return button
+    return D.control('icon', symbol, tooltip, target, action)
 
 
-def _material(corner, material=A.NSVisualEffectMaterialHUDWindow):
-    view = A.NSVisualEffectView.alloc().initWithFrame_(A.NSMakeRect(0, 0, 10, 10))
-    view.setMaterial_(material)
-    view.setBlendingMode_(A.NSVisualEffectBlendingModeWithinWindow)
-    view.setState_(A.NSVisualEffectStateActive)
-    view.setWantsLayer_(True)
-    view.layer().setCornerRadius_(corner)
-    view.layer().setMasksToBounds_(True)
-    return view
+def _material(corner=D.R_SURFACE):
+    surface = D.Surface.alloc().initWithFrame_(D.rect(0, 0, 1, 1))
+    surface.radius = corner
+    return surface
 
+
+class NoteRow(A.NSTableRowView):
+    def drawSelectionInRect_(self, dirty):
+        D.rounded(A.NSInsetRect(self.bounds(), 3, 2), D.R_CONTROL, D.color(self, 'selected'))
+
+    def drawBackgroundInRect_(self, dirty):
+        pass
+
+
+class NoteCell(A.NSTableCellView):
+    def drawRect_(self, dirty):
+        if not hasattr(self, 'entry'):
+            return
+        title, stamp, image = self.entry
+        size = self.bounds().size
+        D.rounded(D.rect(12, 6, 48, 48), 7, D.color(self, 'panel'), D.color(self, 'line'))
+        w, h = image.size()
+        image.drawInRect_(D.rect(36-w/2, 30-h/2, w, h))
+        D.text(self, title, D.rect(72, 30, max(1, size.width-88), 19), strong=True)
+        D.text(self, stamp, D.rect(72, 13, max(1, size.width-88), 15), 'caption', 'secondary')
+
+    def viewDidChangeEffectiveAppearance(self):
+        objc.super(NoteCell, self).viewDidChangeEffectiveAppearance()
+        self.setNeedsDisplay_(True)
 
 class Chrome(A.NSView):
     """A transparent strip whose empty area lets clicks fall through to canvas."""
@@ -100,21 +99,22 @@ class SidebarSource(NSObject):
     def numberOfRowsInTableView_(self, table):
         return len(self.controller.visible_notes())
 
+    def tableView_rowViewForRow_(self, table, row):
+        return NoteRow.alloc().initWithFrame_(D.rect(0, 0, DRAWER-24, 60))
+
     def tableView_viewForTableColumn_row_(self, table, column, row):
         notes = self.controller.visible_notes()
         if row >= len(notes):
             return None
+        note = notes[row]
         cell = table.makeViewWithIdentifier_owner_('note', self)
         if cell is None:
-            cell = A.NSTableCellView.alloc().initWithFrame_(
-                A.NSMakeRect(0, 0, DRAWER - 32, 28))
+            cell = NoteCell.alloc().initWithFrame_(D.rect(0, 0, DRAWER-24, 60))
             cell.setIdentifier_('note')
-            text = _label('', 13.0)
-            text.setFrame_(A.NSMakeRect(6, 4, DRAWER - 44, 20))
-            text.setAutoresizingMask_(A.NSViewWidthSizable)
-            cell.addSubview_(text)
-            cell.setTextField_(text)
-        cell.textField().setStringValue_(notes[row].title)
+        stamp = time.strftime('%Y-%m-%d  %H:%M', time.localtime(note.modified)) if note.modified else '无修改时间记录'
+        cell.entry = (note.title, stamp, self.controller.note_thumbnail(note))
+        cell.setAccessibilityLabel_(f'{note.title}，{stamp}')
+        cell.setNeedsDisplay_(True)
         return cell
 
     def tableViewSelectionDidChange_(self, note):
@@ -141,6 +141,9 @@ class WindowDelegate(NSObject):
     def windowDidResize_(self, notification):
         self.controller.layout()
 
+    def popoverDidClose_(self, notification):
+        self.controller.panel_closed(notification.object())
+
 
 class TouchController:
     """Lazily built window; also the plugin's host-facing object."""
@@ -161,6 +164,13 @@ class TouchController:
         self._closing = False
         self._last_drain_log = 0.0
         self.drawer_open = False
+        self.popover = None
+        self._panel_key = None
+        self._note_art = {}
+        self._list_signature = None
+        self._brush_settings = {}
+        self._touch_issue = ''
+
 
     @staticmethod
     def _data_root():
@@ -181,6 +191,7 @@ class TouchController:
         if self.win is None:
             self.build()
         if self.win.isVisible():
+            self.dismiss_panel()
             self.win.orderOut_(None)
             self.focus(False)
             if callable(self.on_hide):
@@ -196,9 +207,11 @@ class TouchController:
         # Keep tablet contacts pointed at the canvas while it is on screen: a
         # stray system click on another window must not silently stop the ink.
         self.focus(True)
+        self.refresh()
         self.view.setNeedsDisplay_(True)
 
     def close(self):
+        self.dismiss_panel()
         self.save()
         self.focus(False)
         self._drop_observer()
@@ -212,6 +225,7 @@ class TouchController:
             self.view = None
 
     def closed(self):
+        self.dismiss_panel()
         self.save()
         self.focus(False)
         self._drop_observer()
@@ -219,6 +233,8 @@ class TouchController:
             self._poll.invalidate()
             self._poll = None
         self._closing = True
+        self.win = None
+        self.view = None
         if callable(self.on_hide):
             self.on_hide()
 
@@ -233,9 +249,12 @@ class TouchController:
         try:
             import dptouch_canvas_touch as CT
             ok = CT.mailbox().set_focus(id(self), bool(active))
+            if active:
+                self._touch_issue = '' if ok else '暂时无法接收手指输入。请关闭其他绘图窗口后重试。'
             self.log('画布焦点 -> %s (%s)' % ('有' if active else '无',
                                             '已接管' if ok else '被占用'))
         except Exception as exc:
+            self._touch_issue = '当前宿主未提供平板触点。可用笔或鼠标书写。'
             self.log('触点总线不可用: %r' % (exc,))
 
     # ------------------------------------------------------------ 构建
@@ -265,18 +284,22 @@ class TouchController:
         body.addSubview_(self.canvas)
         self.view = self.canvas
         self.canvas.set_logger(self.log)
+        self.canvas.accepts_contact = self._contact_on_canvas
+        self.canvas.cursor_obstacles = self._cursor_obstacles
 
         self._build_caption()
         self._build_drawer()
+        self._list_signature = None
         self._build_brush_bar()
         self._build_page_pill()
         self._build_zoom_pill()
 
         self.win.setContentView_(body)
         self.win.center()
-        self.refresh()
-        self.canvas.fit_page()
         self.layout()
+        if self.lib.view == (1.0, 0.0, 0.0):
+            self.canvas.fit_page()
+        self.refresh()
         self._poll = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
             1 / 60.0, True, lambda _timer: self._pump())
         self._quit_observer = A.NSNotificationCenter.defaultCenter(
@@ -285,215 +308,130 @@ class TouchController:
             lambda _note: self.save())
 
     def _build_caption(self):
-        """Slim chrome: drawer toggle, mode, centred title, share and menu."""
-        self.caption = Chrome.alloc().initWithFrame_(
-            A.NSMakeRect(0, 0, 1080, CAPTION))
-        self.caption.setAutoresizingMask_(A.NSViewWidthSizable | A.NSViewMinYMargin)
+        self.caption = Chrome.alloc().initWithFrame_(D.rect(0, 0, 1080, CAPTION))
         self.body.addSubview_(self.caption)
-
-        self.drawer_button = _ring_button('sidebar.left', 'onToggleDrawer:', self, '笔记列表')
-        self.drawer_button.setFrame_(A.NSMakeRect(78, 11, 28, 26))
-        self.caption.addSubview_(self.drawer_button)
-
-        self.mode = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(
-            A.NSMakeRect(110, 10, 84, 28), False)
-        for _value, title in MODE_TITLES:
-            self.mode.addItemWithTitle_(title)
-        self.mode.setTarget_(self)
-        self.mode.setAction_('onModePopup:')
-        self.caption.addSubview_(self.mode)
-
-        self.title_label = _label('', 13.0, bold=True)
-        self.title_label.setAlignment_(A.NSTextAlignmentCenter)
-        self.title_label.setFrame_(A.NSMakeRect(300, 22, 480, 18))
-        self.title_label.setAutoresizingMask_(A.NSViewWidthSizable)
-        self.caption.addSubview_(self.title_label)
-
-        self.subtitle_label = _label('', 10.5, color=A.NSColor.tertiaryLabelColor())
-        self.subtitle_label.setAlignment_(A.NSTextAlignmentCenter)
-        self.subtitle_label.setFrame_(A.NSMakeRect(300, 8, 480, 14))
-        self.subtitle_label.setAutoresizingMask_(A.NSViewWidthSizable)
-        self.caption.addSubview_(self.subtitle_label)
-
-        self.export_button = _ring_button('square.and.arrow.up', 'onExportMenu:', self, '导出')
-        self.export_button.setFrame_(A.NSMakeRect(1080 - 76, 11, 28, 26))
-        self.export_button.setAutoresizingMask_(A.NSViewMinXMargin)
-        self.caption.addSubview_(self.export_button)
-
-        self.more_button = _ring_button('ellipsis', 'onMoreMenu:', self, '更多')
-        self.more_button.setFrame_(A.NSMakeRect(1080 - 40, 11, 28, 26))
-        self.more_button.setAutoresizingMask_(A.NSViewMinXMargin)
-        self.caption.addSubview_(self.more_button)
+        self.drawer_button = D.control('top', 'sidebar.left', '笔记列表', self, 'onToggleDrawer:')
+        self.mode = D.control('mode', MODE_ICONS['pen'], '输入模式：笔', self, 'onModePanel:')
+        self.export_button = D.control('top', 'square.and.arrow.up', '导出', self, 'onExportMenu:')
+        self.more_button = D.control('top', 'ellipsis', '更多', self, 'onMoreMenu:')
+        self.warning_button = D.control('warning', 'exclamationmark.circle', '输入状态', self, 'onStatusPanel:')
+        self.warning_button.setHidden_(True)
+        for button in (self.drawer_button, self.mode, self.export_button, self.more_button, self.warning_button):
+            self.caption.addSubview_(button)
+        self.title_label = _label('', 'title', strong=True)
+        self.subtitle_label = _label('', 'caption', secondary=True)
+        for label in (self.title_label, self.subtitle_label):
+            label.setAlignment_(A.NSTextAlignmentCenter)
+            self.caption.addSubview_(label)
 
     def _build_drawer(self):
-        self.drawer = _material(14, A.NSVisualEffectMaterialSidebar)
-        self.drawer.setFrame_(A.NSMakeRect(14, 14, DRAWER, 600))
-        self.drawer.setAutoresizingMask_(A.NSViewHeightSizable | A.NSViewMaxYMargin)
+        self.drawer = _material()
+        self.drawer.float_above()
         self.body.addSubview_(self.drawer)
-        self.drawer.setHidden_(True)
-
-        self.drawer_title = _label('我的笔记', 13.0, bold=True)
-        self.drawer_title.setFrame_(A.NSMakeRect(16, 552, 120, 20))
-        self.drawer_title.setAutoresizingMask_(A.NSViewMinYMargin)
+        self.drawer.setHidden_(not self.drawer_open)
+        self.drawer_title = _label('我的笔记', 'title', strong=True)
         self.drawer.addSubview_(self.drawer_title)
-
         self.new_button = _ring_button('plus', 'onNewNote:', self, '新建笔记')
-        self.new_button.setFrame_(A.NSMakeRect(DRAWER - 68, 550, 26, 24))
-        self.new_button.setAutoresizingMask_(A.NSViewMinYMargin | A.NSViewMinXMargin)
+        self.more = _ring_button('ellipsis', 'onDrawerMenu:', self, '笔记操作')
         self.drawer.addSubview_(self.new_button)
-
-        self.more = _ring_button('ellipsis.circle', 'onDrawerMenu:', self, '更多')
-        self.more.setFrame_(A.NSMakeRect(DRAWER - 36, 550, 26, 24))
-        self.more.setAutoresizingMask_(A.NSViewMinYMargin | A.NSViewMinXMargin)
         self.drawer.addSubview_(self.more)
-
-        self.search = A.NSSearchField.alloc().initWithFrame_(
-            A.NSMakeRect(12, 516, DRAWER - 24, 24))
-        self.search.setAutoresizingMask_(A.NSViewMinYMargin)
+        self.search_bg = _material(D.R_CONTROL)
+        self.search_bg.fill_role = 'panel'
+        self.drawer.addSubview_(self.search_bg)
+        self.search = A.NSSearchField.alloc().initWithFrame_(D.rect(0, 0, 100, D.HIT))
+        self.search.setBezeled_(False)
+        self.search.setBordered_(False)
+        self.search.setDrawsBackground_(False)
+        self.search.setPlaceholderString_('搜索笔记')
+        self.search.setFont_(D.typeface('body'))
         self.search.setTarget_(self)
         self.search.setAction_('onSearch:')
+        self.search.cell().setSendsSearchStringImmediately_(True)
         self.drawer.addSubview_(self.search)
-
-        self.table = A.NSTableView.alloc().initWithFrame_(
-            A.NSMakeRect(8, 8, DRAWER - 16, 498))
-        self.table.setAutoresizingMask_(A.NSViewHeightSizable | A.NSViewMinYMargin)
+        self.table = A.NSTableView.alloc().initWithFrame_(D.rect(0, 0, DRAWER-24, 60))
         self.table.setHeaderView_(None)
-        self.table.setRowHeight_(30)
+        self.table.setRowHeight_(60)
+        self.table.setIntercellSpacing_(A.NSMakeSize(0, 2))
         self.table.setBackgroundColor_(A.NSColor.clearColor())
-        self.table.setSelectionHighlightStyle_(A.NSTableViewSelectionHighlightStyleSourceList)
+        self.table.setSelectionHighlightStyle_(A.NSTableViewSelectionHighlightStyleRegular)
         column = A.NSTableColumn.alloc().initWithIdentifier_('note')
-        column.setWidth_(DRAWER - 16)
+        column.setWidth_(DRAWER-24)
         self.table.addTableColumn_(column)
         self.source = SidebarSource.alloc().initWithController_(self)
         self.table.setDataSource_(self.source)
         self.table.setDelegate_(self.source)
-        scroll = A.NSScrollView.alloc().initWithFrame_(
-            A.NSMakeRect(8, 8, DRAWER - 16, 500))
-        scroll.setAutoresizingMask_(A.NSViewHeightSizable | A.NSViewMinYMargin)
-        scroll.setDrawsBackground_(False)
-        scroll.setHasVerticalScroller_(True)
-        scroll.setDocumentView_(self.table)
-        self.drawer.addSubview_(scroll)
+        self.note_scroll = A.NSScrollView.alloc().initWithFrame_(D.rect(0, 0, DRAWER-24, 100))
+        self.note_scroll.setDrawsBackground_(False)
+        self.note_scroll.setHasVerticalScroller_(True)
+        self.note_scroll.setDocumentView_(self.table)
+        self.drawer.addSubview_(self.note_scroll)
+
+    def note_thumbnail(self, note):
+        page = note.pages[0]
+        signature = (note.modified, page.id, page.dimensions)
+        record = self._note_art.get(note.id)
+        if record is None or record[0] != signature:
+            if len(self._note_art) >= 64:
+                self._note_art.pop(next(iter(self._note_art)))
+            record = (signature, D.thumbnail(page))
+            self._note_art[note.id] = record
+        return record[1]
 
     def _build_brush_bar(self):
-        self.brush_bar = _material(BRUSH_BAR / 2)
-        self.brush_bar.setFrame_(A.NSMakeRect(0, 14, BRUSH_WIDTH, BRUSH_BAR))
+        self.brush_bar = _material()
+        self.brush_bar.float_above()
         self.body.addSubview_(self.brush_bar)
-
         self.tool_buttons = {}
-        x = 10
-        for tool in BRUSHES:
-            button = A.NSButton.alloc().initWithFrame_(A.NSMakeRect(x, 8, 52, 56))
-            button.setBordered_(False)
-            button.setButtonType_(A.NSButtonTypeToggle)
-            button.setImagePosition_(getattr(A, 'NSImagePositionImageAbove', A.NSImageAbove))
-            image = _symbol(TOOL_SYMBOLS[tool], TOOL_TITLES[tool])
-            if image is not None:
-                button.setImage_(image)
-            button.setAttributedTitle_(
-                A.NSAttributedString.alloc().initWithString_attributes_(
-                    TOOL_TITLES[tool],
-                    {A.NSFontAttributeName: A.NSFont.systemFontOfSize_(10.0),
-                     A.NSForegroundColorAttributeName: A.NSColor.secondaryLabelColor()}))
-            button.setToolTip_(TOOL_TITLES[tool])
-            button.setTarget_(self)
-            button.setAction_('onTool:')
-            button.setTag_(BRUSHES.index(tool))
-            button.setWantsLayer_(True)
-            button.layer().setCornerRadius_(10)
+        for index, tool in enumerate(BRUSHES):
+            button = D.control('brush', None, TOOL_TITLES[tool], self, 'onTool:', tool,
+                               D.rect(8+56*index, 3, 56, 64))
+            button.setTag_(index)
             self.brush_bar.addSubview_(button)
             self.tool_buttons[tool] = button
-            x += 54
-
-        self._separator(x + 2)
-        x += 14
+        self._separator(292)
         self.swatches = {}
-        for color in SWATCHES:
-            button = A.NSButton.alloc().initWithFrame_(A.NSMakeRect(x, 26, 20, 20))
-            button.setButtonType_(A.NSButtonTypeToggle)
-            button.setBordered_(False)
-            button.setTitle_('')
-            button.setWantsLayer_(True)
-            layer = button.layer()
-            layer.setBackgroundColor_(
-                A.NSColor.colorWithSRGBRed_green_blue_alpha_(
-                    int(color[1:3], 16) / 255, int(color[3:5], 16) / 255,
-                    int(color[5:7], 16) / 255, 1).CGColor())
-            layer.setCornerRadius_(10)
-            layer.setBorderWidth_(2)
-            layer.setBorderColor_(A.NSColor.clearColor().CGColor())
-            button.setToolTip_(color)
-            button.setTarget_(self)
-            button.setAction_('onColor:')
+        for index, (swatch, label) in enumerate(zip(SWATCHES, COLOR_TITLES)):
+            button = D.control('swatch', None, label, self, 'onColor:', swatch,
+                               D.rect(298+D.HIT*index, 13, D.HIT, D.HIT))
             self.brush_bar.addSubview_(button)
-            self.swatches[color] = button
-            x += 24
-
-        self._separator(x + 4)
-        x += 16
+            self.swatches[swatch] = button
+        self._separator(522)
         self.undo_button = _ring_button('arrow.uturn.backward', 'onUndo:', self, '撤销')
-        self.undo_button.setFrame_(A.NSMakeRect(x, 24, 26, 24))
-        self.undo_button.setKeyEquivalent_('z')
-        self.brush_bar.addSubview_(self.undo_button)
         self.redo_button = _ring_button('arrow.uturn.forward', 'onRedo:', self, '重做')
-        self.redo_button.setFrame_(A.NSMakeRect(x + 28, 24, 26, 24))
+        self.undo_button.setKeyEquivalent_('z')
         self.redo_button.setKeyEquivalent_('Z')
-        self.brush_bar.addSubview_(self.redo_button)
-
-        x += 62
-        self.width_slider = A.NSSlider.alloc().initWithFrame_(A.NSMakeRect(x, 26, 64, 20))
-        self.width_slider.setMinValue_(1.0)
-        self.width_slider.setMaxValue_(24.0)
-        self.width_slider.setDoubleValue_(self.canvas.width)
-        self.width_slider.setTarget_(self)
-        self.width_slider.setAction_('onWidth:')
-        self.brush_bar.addSubview_(self.width_slider)
+        for index, button in enumerate((self.undo_button, self.redo_button)):
+            button.setFrame_(D.rect(528+D.HIT*index, 13, D.HIT, D.HIT))
+            self.brush_bar.addSubview_(button)
 
     def _separator(self, x):
-        line = A.NSBox.alloc().initWithFrame_(A.NSMakeRect(x, 18, 1, BRUSH_BAR - 36))
-        line.setBoxType_(A.NSBoxSeparator)
+        line = D.Surface.alloc().initWithFrame_(D.rect(x, 19, 2, 32))
+        line.radius, line.fill_role, line.outlined = 0, 'line', False
         self.brush_bar.addSubview_(line)
 
     def _build_page_pill(self):
-        self.page_pill = _material(14)
-        self.page_pill.setFrame_(A.NSMakeRect(16, 36, 122, 28))
+        self.page_pill = _material(15)
         self.body.addSubview_(self.page_pill)
-
-        prev = _ring_button('chevron.left', 'onPrevPage:', self, '上一页')
-        prev.setFrame_(A.NSMakeRect(6, 1, 24, 24))
-        self.page_pill.addSubview_(prev)
-        self.page_label = _label('1 / 1', 11.0, color=A.NSColor.secondaryLabelColor())
+        self.page_prev = _ring_button('chevron.left', 'onPrevPage:', self, '上一页')
+        self.page_next = _ring_button('chevron.right', 'onNextPage:', self, '下一页')
+        self.page_add = _ring_button('plus', 'onAddPage:', self, '新建页')
+        for x, button in ((0, self.page_prev), (84, self.page_next), (128, self.page_add)):
+            button.setFrame_(D.rect(x, 0, D.HIT, D.HIT))
+            self.page_pill.addSubview_(button)
+        self.page_label = _label('1 / 1', 'metric', secondary=True)
         self.page_label.setAlignment_(A.NSTextAlignmentCenter)
-        self.page_label.setFrame_(A.NSMakeRect(30, 5, 46, 16))
+        self.page_label.setFrame_(D.rect(44, 13, 40, 18))
         self.page_pill.addSubview_(self.page_label)
-        nxt = _ring_button('chevron.right', 'onNextPage:', self, '下一页')
-        nxt.setFrame_(A.NSMakeRect(76, 1, 24, 24))
-        self.page_pill.addSubview_(nxt)
-        add = _ring_button('plus', 'onAddPage:', self, '新建页')
-        add.setFrame_(A.NSMakeRect(100, 1, 20, 24))
-        self.page_pill.addSubview_(add)
 
     def _build_zoom_pill(self):
-        self.zoom_pill = _material(14)
-        self.zoom_pill.setFrame_(A.NSMakeRect(1080 - 138, 36, 122, 28))
-        self.zoom_pill.setAutoresizingMask_(A.NSViewMinXMargin)
+        self.zoom_pill = _material(15)
         self.body.addSubview_(self.zoom_pill)
-
-        out = _ring_button('minus', 'onZoomOut:', self, '缩小')
-        out.setFrame_(A.NSMakeRect(4, 1, 24, 24))
-        self.zoom_pill.addSubview_(out)
-        self.zoom_label = A.NSButton.alloc().initWithFrame_(A.NSMakeRect(28, 2, 66, 24))
-        self.zoom_label.setBordered_(False)
-        self.zoom_label.setTitle_('100%')
-        self.zoom_label.setFont_(A.NSFont.monospacedDigitSystemFontOfSize_weight_(
-            11.0, A.NSFontWeightRegular))
-        self.zoom_label.setTarget_(self)
-        self.zoom_label.setAction_('onZoomFit:')
-        self.zoom_label.setToolTip_('适合窗口')
-        self.zoom_pill.addSubview_(self.zoom_label)
-        zoom_in = _ring_button('plus', 'onZoomIn:', self, '放大')
-        zoom_in.setFrame_(A.NSMakeRect(96, 1, 24, 24))
-        self.zoom_pill.addSubview_(zoom_in)
+        self.zoom_out = _ring_button('minus', 'onZoomOut:', self, '缩小')
+        self.zoom_label = D.control('metric', None, '100%', self, 'onZoomFit:')
+        self.zoom_in = _ring_button('plus', 'onZoomIn:', self, '放大')
+        for x, width, button in ((0, 44, self.zoom_out), (44, 54, self.zoom_label), (98, 44, self.zoom_in)):
+            button.setFrame_(D.rect(x, 0, width, D.HIT))
+            self.zoom_pill.addSubview_(button)
 
     def _pump(self):
         """Forward the tablet's contact snapshots while this window is up."""
@@ -511,33 +449,75 @@ class TouchController:
                 self.log('触点帧: %d 帧, 最新 %d 个触点'
                          % (len(frames), len(frames[-1].get('contacts', ()))))
             for frame in frames:
+                if frame.get('cancelled'):
+                    self._touch_issue = '手指输入已中断。若无法恢复，请检查平板连接后重试。'
+                elif frame.get('contacts'):
+                    self._touch_issue = ''
                 self.view.receive_touch(frame)
+        self._refresh_meter()
+        self._refresh_status()
 
     # ------------------------------------------------------------ 布局
     def layout(self):
         if self.win is None or self.view is None:
             return
-        size = self.win.contentView().bounds().size
-        height = size.height
-        self.caption.setFrame_(A.NSMakeRect(0, height - CAPTION, size.width, CAPTION))
-        # Caption-local coordinates: the labels live inside the caption strip.
-        self.title_label.setFrame_(A.NSMakeRect(220, 22, max(120, size.width - 440), 18))
-        self.subtitle_label.setFrame_(A.NSMakeRect(220, 8, max(120, size.width - 440), 14))
-        self.export_button.setFrame_(A.NSMakeRect(size.width - 76, 11, 28, 26))
-        self.more_button.setFrame_(A.NSMakeRect(size.width - 40, 11, 28, 26))
+        bounds = self.body.bounds()
+        w, h = bounds.size.width, bounds.size.height
+        self.canvas.setFrame_(bounds)
+        self.caption.setFrame_(D.rect(0, h-CAPTION, w, CAPTION))
+        for x, button in ((74, self.drawer_button), (122, self.mode), (170, self.warning_button),
+                          (w-104, self.export_button), (w-56, self.more_button)):
+            button.setFrame_(D.rect(x, 8, D.HIT, D.HIT))
+        self.title_label.setFrame_(D.rect(216, 26, w-432, 21))
+        self.subtitle_label.setFrame_(D.rect(216, 9, w-432, 15))
 
-        self.drawer.setFrame_(A.NSMakeRect(14, 14, DRAWER, max(160, height - CAPTION - 26)))
-
-        width = BRUSH_WIDTH
-        if size.width < BRUSH_WIDTH + 60:
-            width = max(360, size.width - 40)
-        sand = max(14, (size.width - width) / 2)
-        self.brush_bar.setFrame_(A.NSMakeRect(sand, 16, width, BRUSH_BAR))
-        self.width_slider.setHidden_(width < 520)
-        pill_y = 16 + (BRUSH_BAR - 28) / 2      # vertically centred on the brush bar
-        self.page_pill.setFrame_(A.NSMakeRect(16, pill_y, 122, 28))
-        self.zoom_pill.setFrame_(A.NSMakeRect(size.width - 138, pill_y, 122, 28))
+        compact = w < D.WIDE_BREAK
+        brush_y, pill_y = (54, 6) if compact else (14, 27)
+        self.brush_bar.setFrame_(D.rect((w-BRUSH_WIDTH)/2, brush_y, BRUSH_WIDTH, BRUSH_BAR))
+        self.page_pill.setFrame_(D.rect(D.SPACE_GUTTER, pill_y, 172, D.HIT))
+        self.zoom_pill.setFrame_(D.rect(w-142-D.SPACE_GUTTER, pill_y, 142, D.HIT))
+        bottom = brush_y + BRUSH_BAR + 8
+        dh = min(510, max(200, h-CAPTION-bottom-8))
+        self.drawer.setFrame_(D.rect(12, h-CAPTION-8-dh, DRAWER, dh))
+        self.drawer_title.setFrame_(D.rect(18, dh-34, 140, 22))
+        self.new_button.setFrame_(D.rect(DRAWER-100, dh-48, D.HIT, D.HIT))
+        self.more.setFrame_(D.rect(DRAWER-52, dh-48, D.HIT, D.HIT))
+        self.search_bg.setFrame_(D.rect(D.SPACE_GROUP, dh-97, DRAWER-2*D.SPACE_GROUP, D.HIT))
+        self.search.setFrame_(D.rect(19, dh-85, DRAWER-38, 21))
+        self.note_scroll.setFrame_(D.rect(12, 10, DRAWER-24, dh-116))
+        if self._grow_free():
+            self.changed()
+        self.canvas.invalidate_pen_cursor()
         self.view.setNeedsDisplay_(True)
+
+    def _cursor_obstacles(self):
+        # During build the canvas may be asked for cursor rects before chrome exists.
+        views = (getattr(self, name, None) for name in
+                 ('caption', 'drawer', 'brush_bar', 'page_pill', 'zoom_pill'))
+        return tuple(self.canvas.convertRect_fromView_(v.frame(), self.body)
+                     for v in views if v is not None and not v.isHidden())
+
+    def _free_dimensions(self):
+        bounds = self.canvas.bounds().size
+        x, top, bottom = self.canvas.page_margins(free=True)
+        return max(1, bounds.width-2*x), max(1, bounds.height-top-bottom)
+
+    def _grow_free(self):
+        return self.lib.grow_free_page(*self._free_dimensions())
+
+    def _contact_on_canvas(self, x, y):
+        if self.popover is not None and self.popover.isShown():
+            return False
+        point = self.body.convertPoint_fromView_(A.NSPoint(x, y), self.canvas)
+        if any(not view.isHidden() and A.NSPointInRect(point, view.frame())
+               for view in (self.drawer, self.brush_bar, self.page_pill, self.zoom_pill)):
+            return False
+        top = self.caption.convertPoint_fromView_(point, self.body)
+        if any(not button.isHidden() and A.NSPointInRect(top, button.frame())
+               for button in (self.drawer_button, self.mode, self.export_button,
+                              self.more_button, self.warning_button)):
+            return False
+        return True
 
     # ------------------------------------------------------------ 数据动作
     def visible_notes(self):
@@ -546,7 +526,7 @@ class TouchController:
 
     def select_note(self, note_id):
         self.lib.select(note_id)
-        self.changed()
+        self.page_changed()
 
     def changed(self):
         """Any edit: refresh chrome, then autosave shortly afterwards."""
@@ -580,178 +560,211 @@ class TouchController:
             return
         self.selecting = True
         try:
-            self.table.reloadData()
-            notes = self.visible_notes()
-            current = [i for i, note in enumerate(notes) if note.id == self.lib.note.id]
-            if current:
-                self.table.selectRowIndexes_byExtendingSelection_(
-                    A.NSIndexSet.indexSetWithIndex_(current[0]), False)
-                self.table.scrollRowToVisible_(current[0])
-            else:
-                self.table.deselectAll_(None)
             note = self.lib.note
-            self.page_label.setStringValue_(
-                '%d / %d' % (note.page_index + 1, len(note.pages)))
-            self.mode.selectItemAtIndex_(
-                [value for value, _ in MODE_TITLES].index(self.view.mode))
-            self.width_slider.setDoubleValue_(self.view.width)
+            notes = self.visible_notes()
+            signature = (note.id, tuple((n.id, n.modified, n.title) for n in notes))
+            if signature != self._list_signature:
+                self._list_signature = signature
+                self.table.reloadData()
+                current = next((i for i, n in enumerate(notes) if n.id == note.id), None)
+                if current is not None:
+                    self.table.selectRowIndexes_byExtendingSelection_(
+                        A.NSIndexSet.indexSetWithIndex_(current), False)
+                    self.table.scrollRowToVisible_(current)
+                else:
+                    self.table.deselectAll_(None)
+            self.page_label.setStringValue_(f'{note.page_index+1} / {len(note.pages)}')
+            self.page_prev.setEnabled_(note.page_index > 0)
+            self.page_next.setEnabled_(note.page_index+1 < len(note.pages))
+            mode = self.view.mode
+            self.mode.configure('mode', MODE_ICONS[mode], '输入模式：' + dict(MODE_TITLES)[mode])
             for tool, button in self.tool_buttons.items():
-                chosen = tool == self.view.tool
-                button.setState_(A.NSControlStateValueOn if chosen
-                                 else A.NSControlStateValueOff)
-                button.layer().setBackgroundColor_(
-                    (A.NSColor.controlAccentColor().colorWithAlphaComponent_(0.14).CGColor()
-                     if chosen else A.NSColor.clearColor().CGColor()))
-                button.setContentTintColor_(A.NSColor.controlAccentColor() if chosen
-                                            else A.NSColor.labelColor())
-            for color, button in self.swatches.items():
-                button.layer().setBorderColor_(
-                    (A.NSColor.labelColor() if color == self.view.color
-                     else A.NSColor.clearColor()).CGColor())
+                button.set_selected(tool == self.view.tool)
+            for swatch, button in self.swatches.items():
+                button.set_selected(swatch == self.view.color)
             self.undo_button.setEnabled_(self.lib.can_undo)
             self.redo_button.setEnabled_(self.lib.can_redo)
-            self.zoom_label.setTitle_('%d%%' % round(self.lib.view[0] * 100))
+            self._refresh_meter()
+            self._refresh_status()
             self.win.setDocumentEdited_(self.dirty)
             self.title_label.setStringValue_(note.title)
-            self.subtitle_label.setStringValue_(self.status_text())
+            self.win.setTitle_(f'{note.title} — {APP_TITLE}')
         finally:
             self.selecting = False
 
-    def status_text(self):
+    def _refresh_meter(self):
+        label = f'{round(self.lib.view[0]*100)}%'
+        if self.zoom_label.label != label:
+            self.zoom_label.configure('metric', None, label)
+            self.zoom_label.setToolTip_('适合窗口')
+            self.zoom_label.setAccessibilityLabel_(f'{label}，适合窗口')
+
+    def _refresh_status(self):
+        issue = self._input_issue()
+        hidden = not bool(issue)
+        if bool(self.warning_button.isHidden()) != hidden:
+            self.warning_button.setHidden_(hidden)
+        tooltip = issue or '输入状态'
+        if self.warning_button.toolTip() != tooltip:
+            self.warning_button.setToolTip_(tooltip)
+        subtitle = '请检查操作状态' if self.error else '正在保存…' if self.dirty else '已保存'
+        if self.subtitle_label.stringValue() != subtitle:
+            self.subtitle_label.setStringValue_(subtitle)
+
+    def _input_issue(self):
         if self.error:
             return self.error
-        if self.view.mode == 'pen' and not self.view.has_tablet():
-            return '未检测到数位笔 · 可切换手指或鼠标模式'
-        if self.view.mode == 'finger' and not self._touch_ready():
-            return '手指模式需要平板触点 · 鼠标模式可直接用'
-        if self.view.mode == 'finger' and not self.view.arbiter.finger_ink:
-            return '手指：单指/双指拖动平移，捏合缩放 · 书写请用笔'
-        return '正在保存…' if self.dirty else '已保存'
+        if self.view.mode == 'finger':
+            return self._touch_issue
+        return ''
 
-    def _touch_ready(self):
-        try:
-            import dptouch_canvas_touch as CT
-            return CT.mailbox().interested()
-        except Exception:
-            return False
+    # ------------------------------------------------------------ 浮层
+    def dismiss_panel(self):
+        popover = self.popover
+        self.popover = None
+        self._panel_key = None
+        if popover is not None and popover.isShown():
+            popover.close()
+        if hasattr(self, 'mode'):
+            self.mode.set_selected(False)
 
-    # ------------------------------------------------------------ 菜单
+    def panel_closed(self, panel):
+        if self.popover is panel:
+            self.popover = None
+            self._panel_key = None
+            self.mode.set_selected(False)
+
+    def _present(self, sender, key, content, *, upward=False, force=False):
+        reopen = (self._panel_key == key and self.popover is not None and self.popover.isShown())
+        self.dismiss_panel()
+        if reopen and not force:
+            return
+        controller = A.NSViewController.alloc().init()
+        controller.setView_(content)
+        popover = A.NSPopover.alloc().init()
+        popover.setBehavior_(A.NSPopoverBehaviorTransient)
+        popover.setAnimates_(False)
+        popover.setDelegate_(self.delegate)
+        popover.setContentViewController_(controller)
+        popover.setContentSize_(content.frame().size)
+        self.popover, self._panel_key = popover, key
+        if sender.window() is not None and sender.window().isVisible():
+            popover.showRelativeToRect_ofView_preferredEdge_(
+                sender.bounds(), sender, A.NSMaxYEdge if upward else A.NSMinYEdge)
+
+    def option_panel(self, title, options):
+        width, height = 264, 42 + D.HIT*len(options) + 10
+        panel = _material()
+        panel.fill_role = 'panel'
+        panel.outlined = False
+        panel.setFrame_(D.rect(0, 0, width, height))
+        heading = _label(title, 'title', strong=True)
+        heading.setFrame_(D.rect(18, height-34, width-36, 22))
+        panel.addSubview_(heading)
+        for index, (label, glyph, action, value, selected) in enumerate(options):
+            row = D.control('row', glyph, label, self, 'onOption:',
+                             'submenu' if action == 'submenu' else None,
+                             D.rect(8, height-42-D.HIT*(index+1), width-16, D.HIT))
+            row.command = (action, value)
+            row.set_selected(selected)
+            panel.addSubview_(row)
+        return panel
+
+    def _options(self, sender, key, title, options, *, force=False):
+        self._present(sender, key, self.option_panel(title, options), force=force)
+
+    def onOption_(self, sender):
+        action, value = sender.command
+        self.dismiss_panel()
+        if action == 'submenu':
+            title, options = self._page_options(value)
+            self._options(self.more_button, value, title, options, force=True)
+        elif action == 'mode':
+            self.view.set_mode(value)
+            self.refresh()
+        elif action == 'paper':
+            if self.lib.set_paper(value):
+                self.changed()
+        elif action == 'size':
+            if self.lib.set_size(value, self._free_dimensions()):
+                self._grow_free()
+                self.canvas.fit_page()
+                self.changed()
+        else:
+            getattr(self, action.rstrip(':') + '_')(None)
+
     def onToggleDrawer_(self, sender):
+        self.dismiss_panel()
         self.drawer_open = not self.drawer_open
         self.drawer.setHidden_(not self.drawer_open)
-        self.drawer_button.setContentTintColor_(
-            A.NSColor.controlAccentColor() if self.drawer_open
-            else A.NSColor.secondaryLabelColor())
+        self.drawer_button.set_selected(self.drawer_open)
+        self.canvas.invalidate_pen_cursor()
+
+    def mode_options(self):
+        return [(title, MODE_ICONS[mode], 'mode', mode, mode == self.view.mode)
+                for mode, title in MODE_TITLES]
+
+    def onModePanel_(self, sender):
+        self._options(sender, 'mode', '输入模式', self.mode_options())
+        self.mode.set_selected(self._panel_key == 'mode')
+
+    def onStatusPanel_(self, sender):
+        issue = self._input_issue()
+        if not issue:
+            return
+        panel = _material()
+        panel.fill_role, panel.outlined = 'panel', False
+        panel.setFrame_(D.rect(0, 0, 294, 116))
+        heading = _label('需要注意', 'title', strong=True)
+        heading.setFrame_(D.rect(16, 81, 262, 22))
+        panel.addSubview_(heading)
+        detail = A.NSTextField.wrappingLabelWithString_(issue)
+        detail.setFrame_(D.rect(16, 12, 262, 62))
+        detail.setFont_(D.typeface('body'))
+        panel.addSubview_(detail)
+        self._present(sender, 'issue', panel)
 
     def onDrawerMenu_(self, sender):
-        self._show(self._note_menu(), sender)
+        rows = [('重命名…', 'pencil', 'onRenameNote:', None, False),
+                ('复制笔记', 'plus.square.on.square', 'onDuplicateNote:', None, False),
+                ('删除笔记', 'trash', 'onDeleteNote:', None, False),
+                ('恢复上次删除', 'arrow.uturn.backward', 'onRestoreNote:', None, False)]
+        self._options(sender, 'note', '笔记操作', rows)
 
     def onMoreMenu_(self, sender):
-        self._show(self._page_menu(), sender)
+        title, rows = self._page_options('more')
+        self._options(sender, 'more', title, rows)
 
     def onExportMenu_(self, sender):
-        menu = A.NSMenu.alloc().init()
-        for title, action in (('导出 PNG…', 'onExportPNG:'), ('导出 PDF…', 'onExportPDF:')):
-            item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, '')
-            item.setTarget_(self)
-            menu.addItem_(item)
-        self._show(menu, sender)
+        rows = [('导出 PNG…', 'photo', 'onExportPNG:', None, False),
+                ('导出 PDF…', 'doc.richtext', 'onExportPDF:', None, False)]
+        self._options(sender, 'export', '导出笔记', rows)
 
-    def _show(self, menu, sender):
-        point = A.NSPoint(0, sender.bounds().size.height + 4)
-        menu.popUpMenuPositioningItem_atLocation_inView_(None, point, sender)
+    def _page_options(self, key):
+        back = [('返回页面选项', 'chevron.left', 'submenu', 'more', False)]
+        if key == 'paper':
+            return '纸张样式', back + [(PAPER_TITLES[k], None, 'paper', k, k == self.lib.page.paper) for k in PAPERS]
+        if key == 'size':
+            return '纸张尺寸', back + [(SIZE_TITLES[k], None, 'size', k, k == self.lib.page.size) for k in PAGE_SIZES]
+        return '页面选项', [
+            ('纸张样式', 'square.grid.3x3', 'submenu', 'paper', False),
+            ('纸张尺寸', 'rectangle', 'submenu', 'size', False),
+            ('复制本页', 'plus.square.on.square', 'onDuplicatePage:', None, False),
+            ('删除本页', 'trash', 'onDeletePage:', None, False),
+            ('适合窗口', 'arrow.up.left.and.down.right', 'onZoomFit:', None, False),
 
-    def _note_menu(self):
-        menu = A.NSMenu.alloc().init()
-        for title, action in (('重命名…', 'onRenameNote:'), ('复制笔记', 'onDuplicateNote:'),
-                              ('删除笔记', 'onDeleteNote:'), ('恢复上次删除', 'onRestoreNote:')):
-            item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, '')
-            item.setTarget_(self)
-            menu.addItem_(item)
-        return menu
-
-    def _page_menu(self):
-        menu = A.NSMenu.alloc().init()
-        for title, action in (('复制本页', 'onDuplicatePage:'), ('删除本页', 'onDeletePage:'),
-                              ('新建页', 'onAddPage:')):
-            item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, '')
-            item.setTarget_(self)
-            menu.addItem_(item)
-        menu.addItem_(A.NSMenuItem.separatorItem())
-
-        paper = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('纸张', '', '')
-        paper.setSubmenu_(A.NSMenu.alloc().init())
-        for key in PAPERS:
-            item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                PAPER_TITLES[key], 'onPaperItem:', '')
-            item.setTarget_(self)
-            item.setRepresentedObject_(key)
-            item.setState_(A.NSControlStateValueOn if key == self.lib.page.paper
-                           else A.NSControlStateValueOff)
-            paper.submenu().addItem_(item)
-        menu.addItem_(paper)
-
-        size = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('尺寸', '', '')
-        size.setSubmenu_(A.NSMenu.alloc().init())
-        for key in SIZES:
-            item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                SIZE_TITLES[key], 'onSizeItem:', '')
-            item.setTarget_(self)
-            item.setRepresentedObject_(key)
-            item.setState_(A.NSControlStateValueOn if key == self.lib.page.size
-                           else A.NSControlStateValueOff)
-            size.submenu().addItem_(item)
-        menu.addItem_(size)
-        menu.addItem_(A.NSMenuItem.separatorItem())
-
-        finger = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            '手指书写（实验）', 'onFingerInkMenu:', '')
-        finger.setTarget_(self)
-        finger.setState_(A.NSControlStateValueOn if self.view.arbiter.finger_ink
-                         else A.NSControlStateValueOff)
-        menu.addItem_(finger)
-
-        fit = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            '适合窗口', 'onZoomFit:', 'f')
-        fit.setTarget_(self)
-        menu.addItem_(fit)
-        return menu
+        ]
 
     # ------------------------------------------------------------ 动作
     def onNewNote_(self, sender):
         title = '笔记 %d' % (len(self.lib.notes) + 1)
         self.lib.create(title)
-        self.changed()
+        self.page_changed()
 
     def onSearch_(self, sender):
         self._search = sender.stringValue()
         self.refresh()
 
-    @staticmethod
-    def _finger_ink_saved():
-        defaults = A.NSUserDefaults.standardUserDefaults()
-        return bool(defaults.boolForKey_('touchcanvas.fingerInk'))
-
-    def onFingerInkMenu_(self, sender):
-        enabled = not self.view.arbiter.finger_ink
-        self.view.set_finger_ink(enabled)
-        A.NSUserDefaults.standardUserDefaults().setBool_forKey_(
-            enabled, 'touchcanvas.fingerInk')
-        self.refresh()
-
-    def onModePopup_(self, sender):
-        index = max(0, sender.indexOfSelectedItem())
-        self.view.set_mode(MODE_TITLES[index][0])
-        self.changed()
-
-    def onPaperItem_(self, sender):
-        self.lib.set_paper(sender.representedObject())
-        self.changed()
-
-    def onSizeItem_(self, sender):
-        self.lib.set_size(sender.representedObject())
-        self.canvas.fit_page()
-        self.changed()
 
     def onPrevPage_(self, sender):
         if self.lib.page_index > 0:
@@ -818,22 +831,84 @@ class TouchController:
         self.page_changed()
 
     def page_changed(self):
+        self._grow_free()
+        if self.lib.view == (1.0, 0.0, 0.0):
+            self.canvas.fit_page()
         self.view.reset_input()
         self.view.refresh_page()
         self.changed()
 
     def onTool_(self, sender):
         tool = BRUSHES[sender.tag()]
-        self.view.set_brush(tool, self.view.color, self.view.width)
+        if tool == self.view.tool:
+            self._present(sender, 'brush', self.brush_panel(), upward=True)
+            return
+        self.dismiss_panel()
+        self._store_brush()
+        width, alpha = self._brush_settings.get(tool, (self.view.width, 1.0))
+        self.view.set_brush(tool, self.view.color, width, alpha)
         self.refresh()
 
     def onColor_(self, sender):
-        color = [key for key, button in self.swatches.items() if button is sender][0]
-        self.view.set_brush(self.view.tool, color, self.view.width)
+        self.view.set_brush(self.view.tool, sender.value, self.view.width)
         self.refresh()
+
+    def _store_brush(self):
+        self._brush_settings[self.view.tool] = self.view.width, self.view.opacity
+
+    def brush_panel(self):
+        width, height = 278, 241
+        panel = _material()
+        panel.fill_role, panel.outlined = 'panel', False
+        panel.setFrame_(D.rect(0, 0, width, height))
+        heading = _label(TOOL_TITLES[self.view.tool], 'title', strong=True)
+        heading.setFrame_(D.rect(16, 207, 246, 22))
+        panel.addSubview_(heading)
+        self.brush_preview = D.BrushPreview.alloc().initWithFrame_(D.rect(16, 124, 246, 72))
+        self.brush_preview.radius, self.brush_preview.fill_role = D.R_TILE, 'preview'
+        panel.addSubview_(self.brush_preview)
+        self.brush_metrics = {}
+        for key, label, y, lo, hi, current, action in (
+                ('width', '粗细', 68, 1, 24, self.view.width, 'onWidth:'),
+                ('opacity', '不透明度', 15, 5, 100, self.view.opacity*100, 'onOpacity:')):
+            name = _label(label, 'caption')
+            name.setFrame_(D.rect(16, y+33, 140, 16))
+            panel.addSubview_(name)
+            metric = _label('', 'metric', secondary=True)
+            metric.setAlignment_(A.NSTextAlignmentRight)
+            metric.setFrame_(D.rect(166, y+33, 96, 16))
+            panel.addSubview_(metric)
+            slider = D.Track.alloc().initWithFrame_(D.rect(16, y-5, 246, D.HIT))
+            slider.setMinValue_(lo)
+            slider.setMaxValue_(hi)
+            slider.setDoubleValue_(current)
+            slider.setContinuous_(True)
+            slider.setTarget_(self)
+            slider.setAction_(action)
+            slider.setAccessibilityLabel_(label)
+            slider.setEnabled_(self.view.tool != 'eraser' or key == 'width')
+            panel.addSubview_(slider)
+            self.brush_metrics[key] = metric, slider
+        self._refresh_brush_preview()
+        return panel
+
+    def _refresh_brush_preview(self):
+        tool, width, alpha = self.view.tool, self.view.width, self.view.opacity
+        self.brush_preview.stroke = D.PreviewSettings(tool, self.view.color, width, alpha)
+        self.brush_metrics['width'][0].setStringValue_(f'{width:.1f} pt')
+        self.brush_metrics['opacity'][0].setStringValue_('不适用' if tool == 'eraser' else f'{round(alpha*100)}%')
+        self.brush_preview.setNeedsDisplay_(True)
 
     def onWidth_(self, sender):
         self.view.set_brush(self.view.tool, self.view.color, sender.doubleValue())
+        self._store_brush()
+        self._refresh_brush_preview()
+
+    def onOpacity_(self, sender):
+        if self.view.tool != 'eraser':
+            self.view.set_brush(self.view.tool, self.view.color, self.view.width, sender.doubleValue()/100)
+            self._store_brush()
+            self._refresh_brush_preview()
 
     def onUndo_(self, sender):
         if self.lib.undo():
@@ -847,15 +922,16 @@ class TouchController:
 
     def onZoomIn_(self, sender):
         self.view.zoom_by(1.25)
-        self.refresh()
+        self.changed()
 
     def onZoomOut_(self, sender):
         self.view.zoom_by(0.8)
-        self.refresh()
+        self.changed()
 
     def onZoomFit_(self, sender):
+        self._grow_free()
         self.view.fit_page()
-        self.refresh()
+        self.changed()
 
     def onExportPNG_(self, sender):
         self._export('png')

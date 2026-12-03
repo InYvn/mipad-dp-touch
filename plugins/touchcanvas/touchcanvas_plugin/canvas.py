@@ -10,12 +10,24 @@ import Quartz as Q
 from .input import PointerArbiter
 from .model import Sample, Stroke, estimate_step, smooth_samples
 from .render import draw_page
+from .design import WIDE_BREAK, color
 
 MIN_ZOOM, MAX_ZOOM = .2, 8.0
 MIN_STEP = .6          # points between recorded samples
 TABLET = 1             # NSTabletPointEventSubtype (proximity is 2)
 ERASER_GROW = 1.0      # extra eraser radius (pt) for finger accuracy
 LIVE_ALPHA = .35        # one-pole preview filter, per touch sample
+
+
+def _subtract_rect(area, obstacle):
+    cut = A.NSIntersectionRect(area, obstacle)
+    if A.NSIsEmptyRect(cut):
+        return (area,)
+    x, y, right, bottom = A.NSMinX(area), A.NSMinY(area), A.NSMaxX(area), A.NSMaxY(area)
+    l, t, r, b = A.NSMinX(cut), A.NSMinY(cut), A.NSMaxX(cut), A.NSMaxY(cut)
+    pieces = ((x, y, l-x, bottom-y), (r, y, right-r, bottom-y),
+              (l, y, r-l, t-y), (l, b, r-l, bottom-b))
+    return tuple(A.NSMakeRect(*piece) for piece in pieces if piece[2] > 0 and piece[3] > 0)
 
 
 class TCView(A.NSView):
@@ -29,6 +41,10 @@ class TCView(A.NSView):
         self.changed = changed
         self.mode = 'pen'
         self.tool, self.color, self.width = 'fountain', '#111111', 2.4
+        self.opacity = 1.0
+        self.accepts_contact = lambda x, y: True
+        self.cursor_obstacles = tuple
+        self._cursor_cache = None
         self.arbiter = PointerArbiter()
         self._cache = {}
         self._sample = []
@@ -58,8 +74,7 @@ class TCView(A.NSView):
     def set_library(self, library):
         self.reset_input()
         self.lib = library
-        self._cache.clear()
-        self.setNeedsDisplay_(True)
+        self.refresh_page()
 
     @objc.python_method
     def set_finger_ink(self, enabled):
@@ -73,14 +88,21 @@ class TCView(A.NSView):
         if mode != self.mode:
             self.reset_input()
             self.mode = mode
+            self.invalidate_pen_cursor()
 
     @objc.python_method
-    def set_brush(self, tool, color, width):
+    def set_brush(self, tool, color, width, opacity=None):
+        resize_cursor = (tool, float(width)) != (self.tool, self.width)
         self.tool, self.color, self.width = tool, color, float(width)
+        if opacity is not None:
+            self.opacity = float(opacity)
+        if resize_cursor:
+            self.invalidate_pen_cursor()
 
     @objc.python_method
     def refresh_page(self):
         self._cache.clear()
+        self.invalidate_pen_cursor()
         self.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -97,6 +119,9 @@ class TCView(A.NSView):
         self._touch_blocked = False
         self._touch_started = False
         self.arbiter.reset()
+        if self._space:
+            self._space = False
+            self.invalidate_pen_cursor()
 
     @objc.python_method
     def has_tablet(self):
@@ -105,8 +130,7 @@ class TCView(A.NSView):
     # ------------------------------------------------------------ 几何
     @objc.python_method
     def page_size(self):
-        from .model import SIZES
-        return SIZES[self.lib.page.size]
+        return self.lib.page.dimensions
 
     @objc.python_method
     def _page_point(self, view_point):
@@ -125,7 +149,10 @@ class TCView(A.NSView):
         if not bounds.size.width or not bounds.size.height:
             return
         # Keep clear of the floating chrome: caption above, brush bar below.
-        margin_x, margin_top, margin_bottom = 44, 76, 128
+        margin_x, margin_top, margin_bottom = self.page_margins()
+        if self.lib.page.size == 'free':
+            self._set_view(1, margin_x, margin_top)
+            return
         zoom = min((bounds.size.width - 2 * margin_x) / width,
                    (bounds.size.height - margin_top - margin_bottom) / height)
         zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
@@ -134,8 +161,21 @@ class TCView(A.NSView):
         # starts at the caption margin rather than at the bottom one.
         pan_y = margin_top + (bounds.size.height - margin_top - margin_bottom
                               - height * zoom) / 2
-        if self.lib.set_view(zoom, pan_x, pan_y):
+        self._set_view(zoom, pan_x, pan_y)
+
+    @objc.python_method
+    def _set_view(self, zoom, x, y):
+        if self.lib.set_view(zoom, x, y):
+            self.invalidate_pen_cursor()
             self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def page_margins(self, free=None):
+        compact = self.bounds().size.width < WIDE_BREAK
+        if free is None:
+            free = self.lib.page.size == 'free'
+        return (16, 66, 134 if compact else 92) if free else (
+            32, 72, 138 if compact else 102)
 
     @objc.python_method
     def zoom_by(self, factor, anchor=None):
@@ -147,8 +187,7 @@ class TCView(A.NSView):
             bounds = self.bounds()
             anchor = (bounds.size.width / 2, bounds.size.height / 2)
         page = ((anchor[0] - px) / zoom, (anchor[1] - py) / zoom)
-        self.lib.set_view(new, anchor[0] - page[0] * new, anchor[1] - page[1] * new)
-        self.setNeedsDisplay_(True)
+        self._set_view(new, anchor[0] - page[0] * new, anchor[1] - page[1] * new)
 
     def isFlipped(self):
         return True
@@ -156,13 +195,65 @@ class TCView(A.NSView):
     def acceptsFirstResponder(self):
         return True
 
+    @objc.python_method
+    def invalidate_pen_cursor(self):
+        win = self.window()
+        if win is not None:
+            win.invalidateCursorRectsForView_(self)
+
+    @objc.python_method
+    def pen_cursor(self):
+        if self.mode != 'pen' or self._space:
+            return None
+        width = self.width + (2 * ERASER_GROW if self.tool == 'eraser' else 0)
+        # Keep a fine nib visible and prevent extreme zoom from making a huge OS cursor.
+        diameter = max(6, min(96, round(width * self.lib.view[0])))
+        if self._cursor_cache is None or self._cursor_cache[0] != diameter:
+            size = diameter + 4
+            def render(_rect):
+                ring = A.NSBezierPath.bezierPathWithOvalInRect_(A.NSMakeRect(2, 2, diameter, diameter))
+                A.NSColor.whiteColor().setStroke()
+                ring.setLineWidth_(2.6)
+                ring.stroke()
+                A.NSColor.blackColor().setStroke()
+                ring.setLineWidth_(1.05)
+                ring.stroke()
+                return True
+            image = A.NSImage.imageWithSize_flipped_drawingHandler_((size, size), False, render)
+            cursor = A.NSCursor.alloc().initWithImage_hotSpot_(image, (size/2, size/2))
+            self._cursor_cache = diameter, cursor
+        return self._cursor_cache[1]
+
+    @objc.python_method
+    def pen_cursor_regions(self):
+        zoom, x, y = self.lib.view
+        width, height = self.page_size()
+        area = A.NSIntersectionRect(self.visibleRect(), A.NSMakeRect(x, y, width*zoom, height*zoom))
+        regions = () if A.NSIsEmptyRect(area) else (area,)
+        for obstacle in self.cursor_obstacles():
+            regions = tuple(piece for region in regions for piece in _subtract_rect(region, obstacle))
+        return regions
+
+    def resetCursorRects(self):
+        objc.super(TCView, self).resetCursorRects()
+        cursor = A.NSCursor.openHandCursor() if self._space else self.pen_cursor()
+        if cursor is not None:
+            for rect in self.pen_cursor_regions():
+                self.addCursorRect_cursor_(rect, cursor)
+
+    def resignFirstResponder(self):
+        if self._space:
+            self._space = False
+            self.invalidate_pen_cursor()
+        return objc.super(TCView, self).resignFirstResponder()
+
     # ------------------------------------------------------------ 绘制
     def drawRect_(self, dirty):
         page = self.lib.page
         zoom, px, py = self.lib.view
         context = A.NSGraphicsContext.currentContext().CGContext()
         # The canvas sits on the window background; the paper is drawn opaque.
-        A.NSColor.windowBackgroundColor().set()
+        color(self, 'desk').set()
         A.NSBezierPath.fillRect_(self.bounds())
         A.NSGraphicsContext.saveGraphicsState()
         try:
@@ -234,8 +325,7 @@ class TCView(A.NSView):
         local = self.convertPoint_fromView_(event.locationInWindow(), None)
         if self._pan is not None:
             x0, y0, px, py = self._pan
-            self.lib.set_view(self.lib.view[0], px + local.x - x0, py + local.y - y0)
-            self.setNeedsDisplay_(True)
+            self._set_view(self.lib.view[0], px + local.x - x0, py + local.y - y0)
             return
         if self._erase_before is not None:
             self._erase(local)
@@ -278,7 +368,7 @@ class TCView(A.NSView):
 
     @objc.python_method
     def _stroke(self, samples, smooth=False):
-        return Stroke(self.tool, self.color, self.width, list(samples), bool(smooth))
+        return Stroke(self.tool, self.color, self.width, list(samples), bool(smooth), self.opacity)
 
     @objc.python_method
     def _erase(self, local):
@@ -305,8 +395,7 @@ class TCView(A.NSView):
             self.zoom_by(1 + (dy / 200.0), (local.x, local.y))
             return
         zoom, px, py = self.lib.view
-        self.lib.set_view(zoom, px + dx, py + dy)
-        self.setNeedsDisplay_(True)
+        self._set_view(zoom, px + dx, py + dy)
 
     def magnifyWithEvent_(self, event):
         local = self.convert_point(event)
@@ -315,8 +404,9 @@ class TCView(A.NSView):
     def keyDown_(self, event):
         key = event.charactersIgnoringModifiers() or ''
         if key == ' ':
-            self._space = True
-            A.NSCursor.openHandCursor().push()
+            if not self._space:
+                self._space = True
+                self.invalidate_pen_cursor()
             return
         if key == '\x1b':
             self.reset_input()
@@ -327,7 +417,7 @@ class TCView(A.NSView):
     def keyUp_(self, event):
         if (event.charactersIgnoringModifiers() or '') == ' ':
             self._space = False
-            A.NSCursor.pop()
+            self.invalidate_pen_cursor()
             return
         objc.super(TCView, self).keyUp_(event)
 
@@ -358,7 +448,7 @@ class TCView(A.NSView):
             if not self._touch_started:
                 bounds = self.bounds()
                 inside = all(0 <= x <= bounds.size.width and 0 <= y <= bounds.size.height
-                             for _, x, y in contacts)
+                             and self.accepts_contact(x, y) for _, x, y in contacts)
                 if not inside:
                     # A gesture that began outside must not start drawing when
                     # it wanders in; wait for a neutral frame before the next.
@@ -393,8 +483,7 @@ class TCView(A.NSView):
                     dx = point[0] - self._pan_touch[0]
                     dy = point[1] - self._pan_touch[1]
                     zoom, px, py = self.lib.view
-                    self.lib.set_view(zoom, px + dx, py + dy)
-                    self.setNeedsDisplay_(True)
+                    self._set_view(zoom, px + dx, py + dy)
                 self._pan_touch = point
         if len(points) >= 2:
             self._navigate(points)
@@ -458,5 +547,4 @@ class TCView(A.NSView):
             return
         start_distance, start_zoom, anchor, _ = self._pinch
         zoom = max(MIN_ZOOM, min(MAX_ZOOM, start_zoom * distance / start_distance))
-        self.lib.set_view(zoom, centre[0] - anchor[0] * zoom, centre[1] - anchor[1] * zoom)
-        self.setNeedsDisplay_(True)
+        self._set_view(zoom, centre[0] - anchor[0] * zoom, centre[1] - anchor[1] * zoom)
