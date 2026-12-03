@@ -140,6 +140,10 @@ echo "==> PyInstaller 打包"
   --hidden-import dptouch_mode \
   --hidden-import dptouch_plugin \
   --hidden-import dptouch_canvas_touch \
+  --hidden-import __future__ --hidden-import math --hidden-import time \
+  --hidden-import uuid --hidden-import tempfile --hidden-import dataclasses \
+  --hidden-import typing --hidden-import pathlib --hidden-import collections \
+  --hidden-import struct --hidden-import threading \
   --hidden-import dptouch_sdk \
   --hidden-import dptouch_touchviz \
   --hidden-import plugin_icons \

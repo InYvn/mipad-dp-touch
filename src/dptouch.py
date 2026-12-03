@@ -506,6 +506,25 @@ class DPApp(NSObject):
                 sys.stdout.flush()
                 NSApplication.sharedApplication().terminate_(None)   # 别继续走: 会开 HID 抢已装的 app
                 return
+        _sp = os.environ.get("DPTOUCH_SELFTEST_PLUGIN")
+        if _sp:
+            # 无头自检: 在**打包后的 app** 里加载一个本地插件并建窗。
+            # 动态插件用的是冻结包的解释器与模块表, 只有这里能验出缺 stdlib 模块。
+            try:
+                NSApplication.sharedApplication()
+                _mod = PLUG.load(_sp)
+                _ctl = _mod.create(log=log)
+                _ctl.build()
+                print("PLUGIN OK %s %r" % (_sp, _ctl.win.title()), flush=True)
+                _ctl.close()
+                _rc = 0
+            except BaseException as _e:
+                import traceback as _tb
+                _tb.print_exc()
+                print("PLUGIN FAIL %s: %r" % (_sp, _e), flush=True)
+                _rc = 1
+            sys.stdout.flush()
+            os._exit(_rc)
         _sw = os.environ.get("DPTOUCH_SELFTEST_WINDOW")
         if _sw:
             # 无头自检: 设置窗口的**布局质检**。助手看不到像素, 只能把每个控件的

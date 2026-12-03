@@ -6,8 +6,6 @@ pan is expressed in the caller's view points. Library takes an explicit storage
 directory. Edits are in memory until the caller invokes save().
 """
 
-from __future__ import annotations
-
 import json
 import math
 import os
@@ -115,7 +113,7 @@ def _choice(value, choices, label):
 def _title(value):
     if not isinstance(value, str):
         raise ValueError('title must be text')
-    value = value.strip() or 'Untitled'
+    value = value.strip() or '未命名'
     if len(value) > _MAX_TITLE:
         raise ValueError(f'title must be at most {_MAX_TITLE} characters')
     value.encode('utf-8')  # Reject unpaired surrogates before writing JSON.
@@ -324,7 +322,7 @@ class Library:
 
     def create(self, title=None):
         self._check_note_capacity()
-        note = Note(_new_id(), _title('Untitled' if title is None else title), [Page(_new_id())])
+        note = Note(_new_id(), _title('未命名' if title is None else title), [Page(_new_id())])
         self.notes.append(note)
         self._active = note.id
         return note

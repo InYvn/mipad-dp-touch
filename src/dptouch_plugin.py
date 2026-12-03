@@ -478,7 +478,13 @@ def load(pid=DEFAULT_ID, base=None, force=False):
         raise PluginError("插件包结构不对，找不到 %s/__init__.py" % entry)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[entry] = mod
-    spec.loader.exec_module(mod)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        # A failed import must not stay cached: the next attempt would return
+        # the half-built module instead of retrying after the user reinstalls.
+        sys.modules.pop(entry, None)
+        raise
     return mod
 
 
