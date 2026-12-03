@@ -32,6 +32,9 @@ SPECS = {
     # 三条不同 App 的工具条，展示「跟着前台 App 变」
     "touchbar": {"files": ["touchbar-finder.png", "touchbar-calendar.png", "touchbar-word.png"],
                  "mode": "stack", "bg": (0.10, 0.10, 0.12, 1.0)},
+    # 手写画布：用户自己的笔记窗口截图，直接当卡片预览
+    "touchcanvas": {"file": "touchcanvas.png", "mode": "fit", "pad": 6,
+                    "bg": (0.97, 0.97, 0.98, 1.0)},
 }
 
 

@@ -30,3 +30,5 @@ tablet/dist/
 docs/window.png.pdf
 
 .venv
+
+local-deploy-backups/

@@ -33,6 +33,7 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -62,6 +63,17 @@ PLUGINS = (
         "entry": "touchbar_plugin",
         "min_host": "2.1.0",
         "symbol": "rectangle.topthird.inset.filled",
+    },
+    {
+        "id": "touchcanvas",
+        "name": "手写画布",
+        "brand": "TouchCanvas",
+        "blurb": "压感书写、多页笔记、本地自动保存与 PNG/PDF 导出。",
+        "repo": "InYvn/TouchCanvas",
+        "asset_re": r"^touchcanvas-plugin-[0-9]+\.[0-9]+\.[0-9]+\.zip$",
+        "entry": "touchcanvas_plugin",
+        "min_host": "2.3.0",
+        "symbol": "square.and.pencil",
     },
     {
         "id": "aiworkshop",
@@ -308,13 +320,27 @@ def check(pid=DEFAULT_ID, opener=None):
         raw = _open(api, opener=opener)
         rel = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
     except Exception as e:
-        out["why"] = "取插件发版信息失败：%r" % (e,)
+        if pid == "touchcanvas" and isinstance(e, urllib.error.HTTPError) and e.code == 404:
+            out["why"] = "TouchCanvas 暂无正式发布的插件版本；已安装版本不受影响。"
+        else:
+            out["why"] = "取插件发版信息失败：%r" % (e,)
         return out
     picked = pick_asset(rel, pid)
     if picked is None:
         out["why"] = "这个发版里没有匹配 %s 的资产" % meta["asset_re"]
         return out
     name, url, size = picked
+    if pid == "touchcanvas":
+        tag = rel.get("tag_name") or ""
+        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)", tag)
+        if (not match or rel.get("draft") or rel.get("prerelease")
+                or name != "touchcanvas-plugin-%s.zip" % match[1]
+                or url != "%s/download/%s/%s" % (page, tag, name)):
+            out["why"] = "TouchCanvas 安装包名称、版本或下载来源不符合发版约定。"
+            return out
+        if not parse_asset_sha256(rel.get("body") or "", name):
+            out["why"] = "发版正文没有该资产的 SHA256，拒绝安装。"
+            return out
     out.update({"ok": True, "version": rel.get("tag_name") or rel.get("name") or "",
                 "url": url, "size": size, "asset": name,
                 "notes": (rel.get("body") or "")[:800],
@@ -395,10 +421,22 @@ def safe_extract(zip_path, dest):
 # ---------------------------------------------------------------- 安装状态
 
 def plugins_dir():
+    """插件安装根目录。
+
+    `DPTOUCH_PLUGINS_DIR` 只给自检/隔离测试用。打包版正常启动时忽略它：
+    `open -a` 会继承启动它的终端环境，残留的临时路径会让已装插件全部显示
+    「未安装」，新装插件也写进临时目录。开发态（非 frozen）与自检仍照旧认它，
+    这样测试工具和历史脚本不受影响。
+    """
+    default = os.path.expanduser("~/Library/Application Support/MipadDPTouch/plugins")
     override = os.environ.get("DPTOUCH_PLUGINS_DIR")
-    if override:
-        return os.path.expanduser(override)
-    return os.path.expanduser("~/Library/Application Support/MipadDPTouch/plugins")
+    if not override:
+        return default
+    selftest = bool(os.environ.get("DPTOUCH_SELFTEST_WINDOW")
+                    or os.environ.get("DPTOUCH_SELFTEST_PLUGIN"))
+    if getattr(sys, "frozen", False) and not selftest:
+        return default
+    return os.path.expanduser(override)
 
 
 def plugin_root(pid=DEFAULT_ID, base=None):
@@ -419,7 +457,8 @@ def installed(pid=DEFAULT_ID, base=None):
     return None
 
 
-def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid=DEFAULT_ID):
+def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid=DEFAULT_ID,
+                     expected_version=None):
     """校验 → 解压到 <root>/<version> → 写 installed.json（原子替换）。"""
     root = plugin_root(pid, base)
     os.makedirs(root, exist_ok=True)
@@ -429,6 +468,8 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
         meta = read_manifest(os.path.join(tmp, "plugin.json"))
         validate_manifest(meta, host_version, pid)
         ver = str(meta["version"])
+        if expected_version is not None and ver != expected_version.removeprefix("v"):
+            raise PluginError("插件包版本 %s 与发行版本 %s 不一致" % (ver, expected_version))
         final = os.path.join(root, ver)
         if os.path.isdir(final):
             shutil.rmtree(final)
@@ -541,7 +582,8 @@ def selftest_offline():
         else:
             bad.append("%s %s" % (name, extra))
 
-    ck("注册表含三个插件", plugin_ids() == ["touchkeys", "touchbar", "aiworkshop"], plugin_ids())
+    ck("内置目录顺序（手写画布在 AI 许愿工坊之前）", [p["id"] for p in PLUGINS] ==
+       ["touchkeys", "touchbar", "touchcanvas", "aiworkshop"])
     ck("按 id 取元数据", get("touchbar")["repo"] == "InYvn/TouchBar")
     try:
         get("nope")
@@ -577,6 +619,33 @@ def selftest_offline():
         ck("无 sha 拒绝", False)
     except PluginError:
         ck("无 sha 拒绝", True)
+
+    # 环境里残留的 DPTOUCH_PLUGINS_DIR 不能把**打包版正常启动**的插件目录换走:
+    # 那会让已装插件全部显示「未安装」, 装新插件也写到临时目录。
+    _env = dict(os.environ)
+    _had_frozen = hasattr(sys, "frozen")
+    _frozen_was = getattr(sys, "frozen", None)
+    _tmp = os.path.join(tempfile.gettempdir(), "not-used")
+    try:
+        os.environ["DPTOUCH_PLUGINS_DIR"] = _tmp
+        for _k in ("DPTOUCH_SELFTEST_WINDOW", "DPTOUCH_SELFTEST_PLUGIN"):
+            os.environ.pop(_k, None)
+        setattr(sys, "frozen", True)
+        ck("打包版忽略残留的插件目录覆盖",
+           plugins_dir() == os.path.expanduser("~/Library/Application Support/MipadDPTouch/plugins"),
+           plugins_dir())
+        os.environ["DPTOUCH_SELFTEST_WINDOW"] = "exit"
+        ck("打包版自检仍可用覆盖", plugins_dir() == _tmp, plugins_dir())
+        os.environ.pop("DPTOUCH_SELFTEST_WINDOW")
+        delattr(sys, "frozen")
+        ck("开发态/测试工具仍可用覆盖", plugins_dir() == _tmp, plugins_dir())
+    finally:
+        if _had_frozen:
+            sys.frozen = _frozen_was
+        elif hasattr(sys, "frozen"):
+            delattr(sys, "frozen")
+        os.environ.clear()
+        os.environ.update(_env)
 
     return {"ok": not bad, "passed": ok, "fail": bad}
 

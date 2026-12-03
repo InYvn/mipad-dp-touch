@@ -457,6 +457,11 @@ class DPApp(NSObject):
     def _boot(self):
         log("=" * 60)
         log("%s %s 启动 (pid %d)" % (APP_NAME, APP_VERSION, os.getpid()))
+        if os.environ.get("DPTOUCH_PLUGINS_DIR"):
+            log("插件目录: %s（环境里的 DPTOUCH_PLUGINS_DIR=%s %s）"
+                % (PLUG.plugins_dir(), os.environ["DPTOUCH_PLUGINS_DIR"],
+                   "已采用" if PLUG.plugins_dir() == os.path.expanduser(os.environ["DPTOUCH_PLUGINS_DIR"])
+                   else "已忽略，打包版正常启动用默认目录"))
         log("系统「自然滚动」= %s | 滚动方向翻转为 %s"
             % (E.system_natural_scrolling(), self.engine.b.scroll_flip))
         self._menu_open = False
@@ -592,6 +597,44 @@ class DPApp(NSObject):
                 _plug_layout = UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
                 assert not _plug_layout, _plug_layout
                 assert "mk_hyperconnect_dl" in self.win.c
+                _market = self.win.c.get("market_scroll")
+                assert _market is not None, "插件与工具列表应可纵向滚动"
+                _doc = _market.documentView()
+                _clip = _market.contentView()
+                assert _market.hasVerticalScroller() and not _market.hasHorizontalScroller()
+                assert not UI.check_layout(_doc), UI.check_layout(_doc)
+                _labels = [v.stringValue() for v in _doc.subviews() if hasattr(v, "stringValue")]
+                assert _labels.count("手写画布 · TouchCanvas") == 1
+                assert _labels.count("来源InYvn/TouchCanvas") == 1
+                assert _labels.count("压感书写、多页笔记、本地自动保存与 PNG/PDF 导出。") == 1
+                _by_text = {v.stringValue(): v for v in _doc.subviews() if hasattr(v, "stringValue")}
+                assert (_by_text["压感书写、多页笔记、本地自动保存与 PNG/PDF 导出。"].frame().origin.y
+                        > _by_text["来源InYvn/TouchCanvas"].frame().origin.y), \
+                    "功能介绍应在来源上一行"
+                if PLUG.installed("touchcanvas") and PLUG.installed("aiworkshop"):
+                    assert (self.win.c["mk_touchcanvas_main"].frame().origin.y
+                            > self.win.c["mk_aiworkshop_main"].frame().origin.y), \
+                        "手写画布卡片应排在 AI 许愿工坊上面"
+                _last = self.win.c["mk_dpinwindow_rel"]
+                assert _last.frame().origin.y < _clip.bounds().origin.y
+                _doc.scrollRectToVisible_(_last.frame())
+                assert _clip.bounds().origin.y <= _last.frame().origin.y
+                _offset = _clip.bounds().origin.y
+                self.win._relayout(animate=False)
+                assert abs(self.win.c["market_scroll"].contentView().bounds().origin.y - _offset) < 1
+                _p("插件与工具纵向滚动、末项可达、刷新保位通过")
+                _icon = self.win._plugin_icon("touchcanvas")
+                assert (_icon is not None and _icon.respondsToSelector_("action")
+                        and str(_icon.action()) == "onPluginPreview:"), \
+                    "手写画布卡片应使用真实界面预览图，而不是占位图标"
+                if PLUG.installed("touchcanvas"):
+                    _update = self.win.c["mk_touchcanvas_upd"]
+                    assert _update.title() == "更新"
+                    with _ui_patch.object(self, "actPluginUpdate_") as _update_action:
+                        assert NSApplication.sharedApplication().sendAction_to_from_(
+                            _update.action(), _update.target(), _update)
+                        _update_action.assert_called_once_with("touchcanvas")
+                    _p("TouchCanvas 更新按钮 AppKit 派发通过")
                 self.win.page = "gestures"       # 后面几段用 bind_tap, 切回来
                 self.win._relayout(animate=False)
                 # Real AppKit dispatch, not a direct Python action call.
@@ -2950,7 +2993,8 @@ class DPApp(NSObject):
             rec = PLUG.install_from_zip(dest,
                                         source=res.get("page") or PLUG.releases_page(pid),
                                         host_version=APP_VERSION,
-                                        sha256=res.get("sha256"), pid=pid)
+                                        sha256=res.get("sha256"), pid=pid,
+                                        expected_version=res.get("version") if pid == "touchcanvas" else None)
             out = {"ok": True, "rec": rec}
         except Exception as e:
             out = {"ok": False, "why": str(e)}
@@ -2996,6 +3040,12 @@ class DPApp(NSObject):
             return
         rec = out.get("rec") or {}
         log("插件安装完成: %s %s" % (rec.get("version"), rec.get("dir")))
+        if pid == "touchcanvas" and PLUG.get(pid)["entry"] in sys.modules:
+            self._plug_sync()
+            self.win.market_changed()
+            self._warn("TouchCanvas 已更新", "已安装 %s。退出并重新打开 Mipad DP Touch 后，新版本才会生效。"
+                       % rec.get("version"))
+            return
         try:
             ctl = self._plug_ensure(pid, force=True)
             # 声明了侧栏页的插件：装完切到那一页，不弹独立窗口

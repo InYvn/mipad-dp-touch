@@ -1512,6 +1512,12 @@ class SettingsWindow(_Pane):
         高度真变了就做 0.22s 的动画 + 内容淡入 (减弱动态效果开着时直接切)。
         """
         v = self.win.contentView()
+        self._market_offset = 0.0
+        old_scroll = self.c.get("market_scroll")
+        if self.page == "plugins" and old_scroll is not None:
+            visible = old_scroll.contentView().bounds()
+            self._market_offset = max(0.0, old_scroll.documentView().bounds().size.height
+                                      - visible.size.height - visible.origin.y)
         for sub in list(v.subviews()):
             try:
                 sub.removeFromSuperview()
@@ -1720,7 +1726,7 @@ class SettingsWindow(_Pane):
         elif self.page == "display":
             y = self._page_display(v, px, pw, y)
         elif self.page == "plugins":
-            y = self._page_plugins(v, px, pw, y)
+            self._page_plugins(v, px, pw, y, y0 + h)
         elif self.page.startswith("plugin:"):
             y = self._page_plugin(self.page.split(":", 1)[1], v, px, pw, y)
         else:
@@ -2129,17 +2135,39 @@ class SettingsWindow(_Pane):
         return y + avail
 
     @objc.python_method
-    def _page_plugins(self, v, x, w, y):
-        """插件与工具：插件按注册表列出，外部工具只提供官方下载/官网。"""
-        import dptouch_plugin as PLUG
-        busy = getattr(self.app, "_plug_busy", "") or ""
-        ctls = getattr(self.app, "_plug_ctls", {}) or {}
-
+    def _page_plugins(self, v, x, w, y, bottom):
+        """固定页头，仅滚动插件与工具列表。"""
         y = self._eyebrow(v, x, y, "PLUGINS & TOOLS / 05")
         y = self._page_head(v, x, w, y, "插件与工具",
                             "插件按需安装：从 Release 下载并校验 SHA256；检查更新只读发版信息，不会自动装。",
                             "检查更新", "onMarketCheck:")
+        scroll = NSScrollView.alloc().initWithFrame_(self._r(x - 6, y, w + 28, bottom - y))
+        scroll.setDrawsBackground_(False)
+        scroll.setHasVerticalScroller_(True)
+        scroll.setAutohidesScrollers_(True)
+        width = scroll.contentSize().width
+        doc = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, width, self._H))
+        end = self._market_cards(doc, 6, w, 6)
+        height = max(end, scroll.contentSize().height)
+        # _r() lays out from the top of the window; translate the finished
+        # rows into the scroll document's own bottom-left coordinate space.
+        for row in doc.subviews():
+            origin = row.frame().origin
+            row.setFrameOrigin_((origin.x, origin.y + height - self._H))
+        doc.setFrameSize_((width, height))
+        scroll.setDocumentView_(doc)
+        v.addSubview_(scroll)
+        self.c["market_scroll"] = scroll
+        clip = scroll.contentView()
+        clip.scrollToPoint_((0, max(0.0, height - clip.bounds().size.height
+                                     - getattr(self, "_market_offset", 0.0))))
+        scroll.reflectScrolledClipView_(clip)
 
+    @objc.python_method
+    def _market_cards(self, v, x, w, y):
+        import dptouch_plugin as PLUG
+        busy = getattr(self.app, "_plug_busy", "") or ""
+        ctls = getattr(self.app, "_plug_ctls", {}) or {}
         for meta in PLUG.registry():
             pid = meta["id"]
             rec = PLUG.installed(pid)
@@ -2180,6 +2208,8 @@ class SettingsWindow(_Pane):
             if local:
                 v.addSubview_(_label("本地插件 · 由 AI 许愿工坊生成，代码在本机",
                                      self._r(tx, y + 44, tw, 12), size=10, dim=True))
+            elif pid == "touchcanvas":
+                v.addSubview_(_label("来源" + meta["repo"], self._r(tx, y + 44, tw, 12), size=10, dim=True))
             else:
                 v.addSubview_(_label("来源 %s · 安装前校验发版正文里的 SHA256" % meta["repo"],
                                      self._r(tx, y + 44, tw, 12), size=10, dim=True))
