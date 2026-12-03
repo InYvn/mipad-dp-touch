@@ -124,10 +124,16 @@ class TCView(A.NSView):
         width, height = self.page_size()
         if not bounds.size.width or not bounds.size.height:
             return
-        zoom = min((bounds.size.width - 48) / width, (bounds.size.height - 48) / height)
+        # Keep clear of the floating chrome: caption above, brush bar below.
+        margin_x, margin_top, margin_bottom = 44, 76, 128
+        zoom = min((bounds.size.width - 2 * margin_x) / width,
+                   (bounds.size.height - margin_top - margin_bottom) / height)
         zoom = max(MIN_ZOOM, min(MAX_ZOOM, zoom))
         pan_x = (bounds.size.width - width * zoom) / 2
-        pan_y = (bounds.size.height - height * zoom) / 2
+        # This view is flipped: pan_y counts down from the top edge, so it
+        # starts at the caption margin rather than at the bottom one.
+        pan_y = margin_top + (bounds.size.height - margin_top - margin_bottom
+                              - height * zoom) / 2
         if self.lib.set_view(zoom, pan_x, pan_y):
             self.setNeedsDisplay_(True)
 

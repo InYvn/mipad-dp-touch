@@ -43,7 +43,9 @@ def shot(controller, path, width=1080, height=760):
     """Render the whole window offscreen; no screen recording permission."""
     window = controller.win
     window.setContentSize_(A.NSMakeSize(width, height))
+    controller.canvas.setFrame_(controller.body.bounds())
     controller.layout()
+    controller.canvas.fit_page()
     content = window.contentView()
     bounds = content.bounds()
     rep = content.bitmapImageRepForCachingDisplayInRect_(bounds)
@@ -98,7 +100,7 @@ def main():
     check('纸为不透明白底', alpha(rep, 390, 480) > .95)
 
     print('== 3. 工具、模式与缩放')
-    controller.onMode_(type('S', (), {'selectedSegment': lambda self: 1})())
+    controller.onModePopup_(type('S', (), {'indexOfSelectedItem': lambda self: 1})())
     check('切到手指模式', view.mode == 'finger')
     controller.onTool_(type('S', (), {'tag': lambda self: 4})())
     check('切到橡皮擦', view.tool == 'eraser')
@@ -156,7 +158,7 @@ def main():
     print('== 8. 窗口布局')
     controller.win.setContentSize_(A.NSMakeSize(1080, 760))
     controller.layout()
-    content = controller.content.bounds()
+    content = controller.body.bounds()
     bar = controller.brush_bar.frame()
     check('浮动栏在内容区内', bar.size.width <= content.size.width,
           '%.0f > %.0f' % (bar.size.width, content.size.width))
@@ -165,6 +167,27 @@ def main():
           'x=%.0f w=%.0f content=%.0f' % (bar.origin.x, bar.size.width, content.size.width))
     check('浮动栏水平居中', abs((bar.origin.x + bar.size.width / 2) -
                               content.size.width / 2) <= 2)
+    check('侧栏默认收起', controller.drawer.isHidden())
+    controller.onToggleDrawer_(None)
+    check('侧栏可展开', not controller.drawer.isHidden())
+    controller.onToggleDrawer_(None)
+    caption = controller.caption.frame()
+    check('标题栏贴住窗口顶部', abs((caption.origin.y + caption.size.height) -
+                                  content.size.height) <= 1,
+          'y=%.0f h=%.0f content=%.0f' % (caption.origin.y, caption.size.height,
+                                          content.size.height))
+    page_pill = controller.page_pill.frame()
+    zoom_pill = controller.zoom_pill.frame()
+    check('页码浮标在左下', page_pill.origin.x < 40 and page_pill.origin.y < 60)
+    check('缩放浮标在右下', zoom_pill.origin.x + zoom_pill.size.width <= content.size.width - 8)
+    def boxes_overlap(a, b):
+        return not (a.origin.x + a.size.width <= b.origin.x or
+                    b.origin.x + b.size.width <= a.origin.x or
+                    a.origin.y + a.size.height <= b.origin.y or
+                    b.origin.y + b.size.height <= a.origin.y)
+
+    check('工具栏不与页码浮标重叠', not boxes_overlap(bar, page_pill))
+    check('工具栏不与缩放浮标重叠', not boxes_overlap(bar, zoom_pill))
     check('撤销按钮反映状态', controller.undo_button.isEnabled() == controller.lib.can_undo)
 
     temp.cleanup()
