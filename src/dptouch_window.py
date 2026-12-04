@@ -2350,9 +2350,11 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _extension_group(self, v, x, w, y, title, count):
         width = self._text_width(title, 13.5, True)
-        label = _label(title, self._r(x, y + 4, max(20.0, width + 2), 18), size=13.5, bold=True)
+        # NSTextField 的 cell 左右各有内边距, 只给 +2 会把最后一个汉字截掉
+        # (实测「已安装」→「已安」、「第三方工具」→「第三方工」)。留 16pt。
+        label = _label(title, self._r(x, y + 4, max(20.0, width + 16), 18), size=13.5, bold=True)
         v.addSubview_(label)
-        v.addSubview_(_label(str(count), self._r(x + width + 8, y + 6, 40, 16),
+        v.addSubview_(_label(str(count), self._r(x + width + 20, y + 6, 40, 16),
                              size=11, dim=True))
         return y + 30
 

@@ -36,6 +36,27 @@ def click(key):
 
 click('tab_extensions')
 assert w.page == 'plugins' and 'market_scroll' in w.c
+
+
+def _labels(view):
+    for sub in view.subviews():
+        if isinstance(sub, A.NSTextField):
+            yield sub
+        yield from _labels(sub)
+
+
+# 分组标题必须完整: NSTextField 的 cell 内边距会把最后一个汉字截掉过。
+_group_titles = {'已安装', '可探索的插件', '第三方工具'}
+_seen_groups = set()
+for _lab in _labels(w.win.contentView()):
+    _text = _lab.stringValue()
+    if _text in _group_titles:
+        _seen_groups.add(_text)
+        _need = float(_lab.attributedStringValue().size().width)
+        assert _lab.frame().size.width >= _need + 8, (
+            'group title clipped: %r frame=%g need=%g'
+            % (_text, _lab.frame().size.width, _need))
+assert {'已安装', '第三方工具'} <= _seen_groups, _seen_groups
 click('extension_filter_2')
 assert getattr(w, '_extension_filter') == 2
 assert 'mk_dpinwindow_main' in w.c and 'mk_touchcanvas_main' not in w.c
@@ -62,5 +83,5 @@ assert w.page == 'permissions'
 click('tab_device')
 click('wb_config')
 assert w.page == 'general'
-print('PASS: native device, extensions, all seven settings categories, '
-      'workbench shortcuts and remembered selection')
+print('PASS: native device, extensions, grouped titles, all seven settings '
+      'categories, workbench shortcuts and remembered selection')
