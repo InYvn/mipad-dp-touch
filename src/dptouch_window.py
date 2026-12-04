@@ -1763,8 +1763,6 @@ class SettingsWindow(_Pane):
         v.addSubview_(_line_view(self._r(0, bottom, W, 1)))
         v.addSubview_(_label("v%s · MIT License" % self.version, self._r(34, bottom + 11, 220, 16),
                              size=11, dim=True))
-        v.addSubview_(_label("本地输入处理", self._r(W / 2 - 54, bottom + 11, 108, 16),
-                             size=11, dim=True))
         self._nav_button(v, "help_diagnostics", "runtime", "questionmark.circle", "帮助与诊断",
                          W - 156, bottom + 4, 124, 28)
         return True
