@@ -586,12 +586,14 @@ class DPApp(NSObject):
                             self.win.page = "overview"
                             self.win._last_st = dict(_snapshot)
                             self.win._relayout(animate=False)
-                            assert self.win.c["ov_mode"].stringValue() == UI.input_mode_text(_snapshot, self.enabled)[0]
-                            assert self.win.c["ov_mode_detail"].stringValue() == UI.input_mode_text(_snapshot, self.enabled)[1]
+                            assert "wb_display" in self.win.c and "wb_touch" in self.win.c and "wb_pen" in self.win.c
+                            _wb_vals = [self.win.c["wb_" + _k].value.stringValue()
+                                        for _k in ("display", "touch", "pen")]
+                            assert all(_wb_vals), _wb_vals
                             assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
                             self.win.page = "gestures"
                             self.win._relayout(animate=False)
-                            assert self.win.c["mapping_title"].stringValue() == ("手势映射" if _mode == "legacy" else "笔手势映射")
+                            assert self.win.c["mapping_title"].stringValue() == "触控笔"
                             if _mode == "native":
                                 assert self.win.c["mapping_scope"].stringValue() == "手指手势由系统处理，以下设置仅影响笔"
                             assert all(self.win.c["bind_" + g].isEnabled() for g in HB.DEFAULT_BINDS)
@@ -599,7 +601,11 @@ class DPApp(NSObject):
                             assert self.win.c["gain"].isEnabled() == self.win.c["nat"].isEnabled()
                             # Interface selection also controls pen-bearing HID
                             # matching; it is NOT a native finger gesture editor.
+                            self.win.page = "touch"
+                            self.win._relayout(animate=False)
                             assert self.win.c["enhanced"].isEnabled()
+                            self.win.page = "gestures"
+                            self.win._relayout(animate=False)
                             _visual_layout = UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
                             assert not _visual_layout, _visual_layout
                             assert self.cfg == _ui_cfg, "rendering clobbered config"
@@ -616,13 +622,12 @@ class DPApp(NSObject):
                 assert _market.hasVerticalScroller() and not _market.hasHorizontalScroller()
                 assert not UI.check_layout(_doc), UI.check_layout(_doc)
                 _labels = [v.stringValue() for v in _doc.subviews() if hasattr(v, "stringValue")]
-                assert _labels.count("手写画布 · TouchCanvas") == 1
-                assert _labels.count("来源InYvn/TouchCanvas") == 1
+                assert _labels.count("手写画布") == 1 and _labels.count("TouchCanvas") == 1
                 assert _labels.count("压感书写、多页笔记、本地自动保存与 PNG/PDF 导出。") == 1
                 _by_text = {v.stringValue(): v for v in _doc.subviews() if hasattr(v, "stringValue")}
                 assert (_by_text["压感书写、多页笔记、本地自动保存与 PNG/PDF 导出。"].frame().origin.y
-                        > _by_text["来源InYvn/TouchCanvas"].frame().origin.y), \
-                    "功能介绍应在来源上一行"
+                        < _by_text["手写画布"].frame().origin.y), \
+                    "功能介绍应在标题下一行"
                 if PLUG.installed("touchcanvas") and PLUG.installed("aiworkshop"):
                     assert (self.win.c["mk_touchcanvas_main"].frame().origin.y
                             > self.win.c["mk_aiworkshop_main"].frame().origin.y), \
@@ -696,13 +701,18 @@ class DPApp(NSObject):
                     _view.cacheDisplayInRect_toBitmapImageRep_(_rect, _rep)
                     return bytes(_rep.TIFFRepresentation())
                 assert not any(k.startswith(("gesture_preview_", "result_")) for k in self.win.c)
-                _ctrl = self.win.c["bind_tap"]
-                _ctrl.selectItemAtIndex_(list(HB.gesture_actions("tap")).index("double"))
-                assert NSApplication.sharedApplication().sendAction_to_from_(_ctrl.action(), _ctrl.target(), _ctrl)
+                from AppKit import NSMenuItem as _NSMenuItem
+                def _pick_bind(_g, _a):
+                    _item = _NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("", "onBindPick:", "")
+                    _item.setTarget_(self.win)
+                    _item.setRepresentedObject_("%s|%s" % (_g, _a))
+                    return NSApplication.sharedApplication().sendAction_to_from_(
+                        _item.action(), _item.target(), _item)
+                assert _pick_bind("tap", "double")
                 assert HB.binds_from_cfg(self.cfg)["tap"] == "double"
                 assert self.engine.b.bind["tap"] == "double"
                 assert HB.binds_from_cfg(load_cfg())["tap"] == "double"
-                assert self.win.c["bind_tap"].titleOfSelectedItem() == HB.action_title("tap", "double")
+                assert self.win.c["bind_tap"].title() == HB.action_title("tap", "double")
                 # Read-only previews must follow real native action dispatch.
                 for _natural in ("on", "off", "system"):
                     _ctrl = self.win.c["nat"]
@@ -713,10 +723,9 @@ class DPApp(NSObject):
                 for _g, _title, _options, _note in UI.BIND_ROWS:
                     for _i, _action in enumerate(_options):
                         _ctrl = self.win.c["bind_" + _g]
-                        _ctrl.selectItemAtIndex_(_i)
-                        assert NSApplication.sharedApplication().sendAction_to_from_(_ctrl.action(), _ctrl.target(), _ctrl)
+                        assert _pick_bind(_g, _action)
                         assert HB.binds_from_cfg(self.cfg)[_g] == _action
-                        assert _ctrl.titleOfSelectedItem() == HB.action_title(_g, _action)
+                        assert _ctrl.title() == HB.action_title(_g, _action)
                         assert not any(k.startswith(("gesture_preview_", "result_")) for k in self.win.c)
                 self.reset_binds()
                 from dptouch_engine import GAINS as _visual_gains
@@ -772,15 +781,14 @@ class DPApp(NSObject):
                     _p("计数行:     %r" % self.win.c["counters"].stringValue())
                 else:
                     _p("计数行:     (默认收起, 点右上「详情」展开)")
-                _p("权限摘要:   %r" % self.win.c["perm_sum"].stringValue())
-                if "p_ax_btn" in self.win.c:      # 分步控件只在权限没齐时存在
-                    _p("步骤1 按钮: %r enabled=%s" % (self.win.c["p_ax_btn"].title(),
-                                                      bool(self.win.c["p_ax_btn"].isEnabled())))
-                    _p("步骤2 按钮: %r enabled=%s" % (self.win.c["p_input_btn"].title(),
-                                                      bool(self.win.c["p_input_btn"].isEnabled())))
-                    _p("重启提示:   %r visible=%s" % (self.win.c["hint"].stringValue(),
-                                                      bool(self.win.c.get("relaunch") is not None
-                                                           and not self.win.c["relaunch"].isHidden())))
+                _p("工作台设备: %r" % self.win.c["wb_pad"].stringValue()
+                   if "wb_pad" in self.win.c else "(非设备页)")
+                if "prefs_perm_ax_status" in self.win.c:
+                    _p("权限摘要:   %r / %r" % (
+                        self.win.c["prefs_perm_ax_status"].stringValue(),
+                        self.win.c["prefs_perm_input_status"].stringValue()))
+                    _p("重启提示:   %r visible=%s" % (self.win.c["prefs_perm_hint"].stringValue(),
+                                                      not self.win.c["prefs_perm_relaunch"].isHidden()))
             # 「详情」展开后的排版也过一遍: 用户真会点它, 卡片会变高, 得确认不越界
             _p("=== 「详情」展开后的排版 ===")
             self.win._details = True
@@ -795,7 +803,7 @@ class DPApp(NSObject):
             self.win._details = False
             self.win._relayout()
             _p("=== 增强模式开关（默认 auto = 两种数据格式都认）===")
-            self.win.page = "gestures"          # 开关在「手势映射」页
+            self.win.page = "touch"             # 接口开关在「手指触控」页
             self.win._relayout(animate=False)
             _keep_mode = self.cfg.get("input_mode")
             for _m in ("auto", "pen"):
@@ -807,7 +815,8 @@ class DPApp(NSObject):
                       _hint.stringValue() if _hint is not None
                       else self.win._enhanced_hint(self)))
             self.cfg["input_mode"] = _keep_mode
-            # (下面几段都要读「手势映射」页的下拉, 保持在这一页)
+            self.win.page = "gestures"          # (下面几段都要读手势下拉)
+            self.win._relayout(animate=False)
             _probs = UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
             _p("  两种状态下布局检查: %s"
                % ("全部通过" if not _probs else "%d 处问题" % len(_probs)))
@@ -842,8 +851,8 @@ class DPApp(NSObject):
                 self.win.refresh(force=True)
                 _p("  改后 cfg      : %s" % HB.binds_from_cfg(self.cfg))
                 _p("  下拉选中的项  : 轻点=%r 快速滑动=%r"
-                   % (self.win.c["bind_tap"].titleOfSelectedItem(),
-                      self.win.c["bind_swipe"].titleOfSelectedItem()))
+                   % (self.win.c["bind_tap"].title(),
+                      self.win.c["bind_swipe"].title()))
                 _p("  Bridge 实际生效: %s" % (self.engine.b.bind,))
                 _p("  滚动方向可用  : %s (没有手势绑滚动 -> 应为 False)"
                    % bool(self.win.c["nat"].isEnabled()))
@@ -853,29 +862,27 @@ class DPApp(NSObject):
                 self.win.refresh(force=True)
                 _ok = (HB.binds_from_cfg(self.cfg) == dict(HB.DEFAULT_BINDS)
                        and self.engine.b.bind == dict(HB.DEFAULT_BINDS)
-                       and self.win.c["bind_tap"].titleOfSelectedItem()
+                       and self.win.c["bind_tap"].title()
                        == HB.action_title("tap", HB.DEFAULT_BINDS["tap"]))
                 _p("  恢复默认后    : cfg=%s 下拉=%r -> %s"
                    % (HB.binds_from_cfg(self.cfg),
-                      self.win.c["bind_tap"].titleOfSelectedItem(),
+                      self.win.c["bind_tap"].title(),
                       "通过" if _ok else "不通过"))
                 # 新动作「切换屏幕」必须在每个手势的下拉里真选得到, 选了还要一路传到
                 # Bridge (下拉 -> app -> engine -> Bridge), 光在表里加了不算数
                 _miss = []
                 for _g2, _t2, _o2, _d2 in HB.BIND_GESTURES:
-                    _ctl = self.win.c.get("bind_" + _g2)
-                    _items = [str(_ctl.itemTitleAtIndex_(_i))
-                              for _i in range(_ctl.numberOfItems())]
+                    _items = [HB.action_title(_g2, _a2) for _a2 in HB.gesture_actions(_g2)]
                     _p("  下拉 %s: %s" % (_t2, " / ".join(_items)))
                     if "切换屏幕" not in _items:
                         _miss.append(_t2)
                 self.set_bind("hold", "screen")
                 self.win.refresh(force=True)          # set_bind 只管状态, 界面靠这一下同步
                 _p("  停住不动=切换屏幕 -> 下拉=%r Bridge=%r"
-                   % (self.win.c["bind_hold"].titleOfSelectedItem(),
+                   % (self.win.c["bind_hold"].title(),
                       self.engine.b.bind.get("hold")))
                 _sok = (not _miss
-                        and self.win.c["bind_hold"].titleOfSelectedItem()
+                        and self.win.c["bind_hold"].title()
                         == HB.action_title("hold", "screen")
                         and self.engine.b.bind.get("hold") == "screen")
                 _p("  切换屏幕可选  : %s%s" % ("通过" if _sok else "不通过",
@@ -980,51 +987,36 @@ class DPApp(NSObject):
                 if "（" in _t or "(" in _t:
                     _bad.append("%s=%s" % (_k, _t))
             _p("  " + ("；".join(sorted(_bad)) if _bad else "一处都没有"))
-            assert [p[0] for p in UI.PAGES] == ["overview", "touch", "gestures", "display",
-                                                "plugins", "runtime"]
+            assert [p[0] for p in UI.PAGES] == [
+                "overview", "plugins", "general", "appearance", "display",
+                "touch", "gestures", "permissions", "runtime"]
+            assert self.win.win.isOpaque(), "native titlebar requires opaque window backing"
+            assert self.win.win.backgroundColor().alphaComponent() == 1
+            assert not self.win.win.titlebarAppearsTransparent()
+            UI.audit_native_titlebar(self.win.win, _p)
             for _reduced in (False, True):
                 with _ui_patch.object(UI, "_reduce_transparency", return_value=_reduced):
                     self.win.refresh(force=True)
                     assert self.win._nav_reduced == _reduced
-                    _kind = self.win._nav_material
-                    assert _kind == ("visual-effect-accessibility" if _reduced else
-                                      "liquid-glass" if UI._public_glass_class() else "visual-effect-legacy")
                     assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
-                    _nav = self.win.c["nav_display"]
-                    assert self.win.win.isOpaque(), "native titlebar requires opaque window backing"
-                    assert self.win.win.backgroundColor().alphaComponent() == 1
-                    assert not self.win.win.titlebarAppearsTransparent()
-                    UI.audit_native_titlebar(self.win.win, _p)
-                    _host = _nav.superview()
-                    assert not _host.isOpaque()
-                    if _kind == "liquid-glass":
-                        _glass = _host.superview()
-                        while _glass is not None and not _glass.respondsToSelector_("contentView"):
-                            _glass = _glass.superview()
-                        assert _glass is not None
-                        assert _glass.contentView() is _host
-                        assert _glass.frame().size.height == UI.H
-                        assert _host.layer().backgroundColor() is not None
-                        assert UI.NSColor.colorWithCGColor_(_host.layer().backgroundColor()).alphaComponent() == 0
-                        assert all(_glass.respondsToSelector_(s) for s in ("setContentView:", "setCornerRadius:", "setStyle:", "setTintColor:"))
-                        _p("玻璃合成层级: opaque NSWindow / standard titlebar → full-height NSGlassEffectView → transparent contentView → native navigation; style=%s tint=%s" % (_glass.style(), _glass.tintColor()))
-                    assert _nav.superview() is not self.win.win.contentView(), "glass controls must be hosted, not siblings"
-                    _frame = _nav.frame()
-                    try:
-                        _nav.setFrameOrigin_((-20, _frame.origin.y))
-                        assert any("越界" in p for p in UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)), "material-host audit did not catch overflow"
-                    finally:
-                        _nav.setFrame_(_frame)
-                    assert NSApplication.sharedApplication().sendAction_to_from_(_nav.action(), _nav.target(), _nav)
-                    assert self.win.page == "display"
-                    _p("导航材质 reduced=%s: %s · 宿主层级/越界反证/AppKit 导航通过" % (_reduced, _kind))
-            with _ui_patch.object(UI, "_public_glass_class", return_value=None), \
-                 _ui_patch.object(UI, "_reduce_transparency", return_value=False):
-                _fallback, _kind, _ = UI._navigation_material(NSMakeRect(0, 0, 220, 600))
-                assert _kind == "visual-effect-legacy"
-                _p("导航材质 unavailable-class: %s" % _kind)
+            _p("导航: 标准标题栏 + 应用内三段导航 · 两层布局均通过")
+            # 顶部目的地与设置分类都走真 AppKit 派发, 不是直接调 Python。
+            for _tab, _dest in (("tab_device", "overview"), ("tab_extensions", "plugins"),
+                                ("tab_settings", "general")):
+                _b = self.win.c[_tab]
+                assert _b.keyEquivalent() in ("1", "2", "3")
+                assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
+                assert self.win.page == _dest, (self.win.page, _dest)
+            for _key in ("appearance", "display", "touch", "gestures", "permissions", "runtime"):
+                _b = self.win.c["nav_" + _key]
+                assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
+                assert self.win.page == _key
+                assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
+            _p("顶部三段导航 + 六个设置分类: AppKit 派发与布局通过")
+            self.win.page = "overview"
+            self.win._relayout(animate=False)
             self.win.refresh(force=True)
-            _p("=== 六页布局审计 (固定窗口 980x700, 新控件不得撑大) ===")
+            _p("=== 九个目的地布局审计 (固定窗口 980x700, 新控件不得撑大) ===")
             for _pg in [p[0] for p in UI.PAGES]:
                 self.win.page = _pg
                 self.win._relayout(animate=False)
@@ -1045,27 +1037,21 @@ class DPApp(NSObject):
                     for _child in _view.subviews(): _texts.extend(_visible_texts(_child))
                     return _texts
                 _visible = _visible_texts(self.win.win.contentView())
-                assert sum(_text.count("MIT") for _text in _visible) == 1, (_pg, _visible)
+                assert sum(_text.count("MIT License") for _text in _visible) == 1, (_pg, _visible)
+                assert sum(("v" + APP_VERSION) in _text for _text in _visible) == 1, (_pg, _visible)
+                if _pg == "overview":
+                    assert all(k in self.win.c for k in ("wb_display", "wb_touch", "wb_pen", "wb_note"))
+                    assert all(self.win.c["wb_" + k].value.stringValue()
+                               for k in ("display", "touch", "pen"))
+                if _pg == "permissions":
+                    assert "prefs_perm_ax_status" in self.win.c
+                if _pg == "gestures":
+                    assert "prefs_pen_nav" in self.win.c and "prefs_pen_pro" in self.win.c
                 if _pg == "gestures":
                     assert not any(k.startswith(("gesture_preview_", "result_")) for k in self.win.c)
                     assert not any(t.startswith("结果 →") or t in ("left", "scroll", "drag", "right") for t in _visible)
                     assert all("bind_" + g in self.win.c for g, *_ in UI.BIND_ROWS)
                     assert "scroll_preview" in self.win.c
-                assert self.win.c["ver"].stringValue() == "v" + APP_VERSION
-                assert len([k for k in self.win.c if k.startswith("nav_")]) == len(UI.pages())
-                for _i, (_key, _, _title) in enumerate(UI.pages(), 1):
-                    _nav = self.win.c["nav_" + _key]
-                    assert _nav.keyEquivalent() == str(_i)
-                    assert _nav.keyEquivalentModifierMask() == 1 << 20
-                    assert NSApplication.sharedApplication().sendAction_to_from_(_nav.action(), _nav.target(), _nav)
-                    assert self.win.page == _key
-                    _probs = UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
-                    if _probs:
-                        _p("  !! %s 布局问题: %s" % (_key, _probs[:4]))
-                    assert not _probs
-                    _size = self.win.win.contentView().frame().size
-                    assert abs(_size.width - 980) < 1 and abs(_size.height - 700) < 1
-                self.win.page = _pg
                 self.win._relayout(animate=False)
                 if _pg == "display":
                     from unittest.mock import patch as _test_patch
@@ -1118,25 +1104,20 @@ class DPApp(NSObject):
                     _p("    常规可视反馈: AppKit 日志开关状态徽标变化通过 · 自启仅查询未注册")
                 if _pg == "touch":
                     assert "disp" not in self.win.c and "target" not in self.win.c
-                # 显示页控件必须存在，而且使用 AppKit 真正派发动作。
+                # 手指触控页: 触控选路与接口开关, 不再承载显示器/位置修正。
                 if _pg == "touch":
-                    for _k in ("touch_mode", "touch_actual", "touch_reason", "edid_correct", "edid_status",
+                    for _k in ("touch_mode", "touch_actual", "touch_reason", "enhanced",
                                "disp_settings_btn"):
-                        _p("    显示页控件 %-18s: %s" % (_k, "在" if _k in self.win.c else "缺失!"))
+                        _p("    手指触控页控件 %-16s: %s" % (_k, "在" if _k in self.win.c else "缺失!"))
                         assert _k in self.win.c, _k
                         _control = self.win.c[_k]
                         if hasattr(_control, "action") and _control.action():
                             assert _control.target().respondsToSelector_(_control.action()), _k
-                    from unittest.mock import patch as _test_patch
                     from AppKit import NSSegmentedControl
                     assert isinstance(self.win.c["touch_mode"], NSSegmentedControl)
                     assert self.win.c["touch_mode"].segmentCount() == 3
-                    for _state in ("applied", "disabled", "checking", "unsupported", "ambiguous", "failed"):
-                        with _test_patch.object(type(self), "edid_status", return_value={"state": _state, "helper_ok": True}):
-                            self.win.refresh(force=True)
-                            assert self.win.c["edid_status"].stringValue()
-                            assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H), _state
-                    _p("    原生三选一、光标目标 AppKit 派发、校正六状态布局: 通过")
+                    _p("    原生三选一触控选路与接口开关: 通过")
+                if _pg == "touch":
                     _probe = E.Engine(log=lambda _: None)
                     with _test_patch("platform.mac_ver", return_value=("27.3", (), "")), \
                          _test_patch.object(HB.cg, "CGEventCreateMouseEvent", return_value=None) as _posts, \
@@ -1198,6 +1179,22 @@ class DPApp(NSObject):
             self.win.page = "overview"
             self.win._relayout(animate=False)      # 收尾: 回到默认页
             if _sw == "exit" or _sw == "show" or _sw.startswith("shot"):
+
+                # 显示器页: 屏幕输出、光标目标与位置修正都在这里。
+                if _pg == "display":
+                    from unittest.mock import patch as _test_patch
+                    for _k in ("edid_correct", "edid_status", "edid_status2"):
+                        _p("    显示器页控件 %-16s: %s" % (_k, "在" if _k in self.win.c else "缺失!"))
+                        assert _k in self.win.c, _k
+                        _control = self.win.c[_k]
+                        if hasattr(_control, "action") and _control.action():
+                            assert _control.target().respondsToSelector_(_control.action()), _k
+                    for _state in ("applied", "disabled", "checking", "unsupported", "ambiguous", "failed"):
+                        with _test_patch.object(type(self), "edid_status", return_value={"state": _state, "helper_ok": True}):
+                            self.win.refresh(force=True)
+                            assert self.win.c["edid_status"].stringValue()
+                            assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H), _state
+                    _p("    位置修正六状态布局: 通过")
                 if _sw != "exit":
                     from AppKit import NSAppearance
                     _appearance = os.environ.get("DPTOUCH_SHOT_APPEARANCE", "")
@@ -1224,6 +1221,9 @@ class DPApp(NSObject):
                             # (自检里引擎没跑), 假状态刚喂进去就被顶回来。
                             self.engine.status = lambda: dict(_fake)
                             self.win._last_st = dict(_fake)     # _layout 的判定读的是这一份
+                            if os.environ.get("DPTOUCH_SHOT_PRO") == "1":
+                                self.cfg["pro_pen"] = True
+                                _fake["pro_pen_ready"] = True
                             self.win.page = os.environ.get("DPTOUCH_SHOT_PAGE", "overview")
                             self.win._relayout(animate=False)   # 出图要确定尺寸, 不走动画
                             # show() 之前那次重排的动画可能还在跑, 收尾时会把我刚钉的尺寸

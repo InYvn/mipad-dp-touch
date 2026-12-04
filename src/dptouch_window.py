@@ -24,6 +24,8 @@ GUI 是"我改我看不见"的东西, 所以布局给了离线质检: ``check_la
 
 import os
 
+import dptouch_preferences as PR
+import dptouch_workbench as WB
 import objc
 from dptouch_previews import SettingPreview
 from AppKit import (
@@ -40,6 +42,7 @@ try:                                        # 新 SDK 里叫 NSButtonTypeSwitch
     from AppKit import NSButtonTypeSwitch as _BTN_SWITCH
 except Exception:                           # pragma: no cover
     _BTN_SWITCH = 3
+from AppKit import NSButtonTypeMomentaryChange
 
 
 # 菜单栏 App 弹出窗口时, App 并没有被激活 —— 窗口是"未激活"的样子: 系统会把
@@ -417,7 +420,7 @@ from hid_bridge import RC_HOLD_MS_OPTS as _RC_HOLD   # 「停住不动」判定�
 # 不跟随系统强调色 (golden-gate: 品牌色可以显式 opt-out, 其余用语义色)。
 W, H = 980.0, 700.0                         # 主窗口内容尺寸(固定; 不设 Resizable)
 SIDEBAR_W = 220.0                           # 侧边栏宽
-TOPBAR_H = 0.0                              # 顶部工具行已取消（名称/连接状态/图标都并进侧栏）
+TOPBAR_H = 55.0                             # 原生标题栏下方的应用导航
 STRIP_H = 38.0                              # 底部状态条
 NAV_H = 39.0                                # 侧栏导航项高度
 NAV_ICON = 17.0                             # 导航图标边长
@@ -463,6 +466,7 @@ class _NavButton(NSButton):
     用 NSButton 而不是裸 NSView: 点击/目标/动作、首击、键盘可达全是现成的。
     """
     key = ""
+    tab = False
     _hover = False
 
     def acceptsFirstMouse_(self, event):
@@ -487,13 +491,146 @@ class _NavButton(NSButton):
 
     def drawRect_(self, rect):
         r = 11.0
-        if self.state():
+        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r)
+        if self.tab:
+            # 顶部目的地: 选中 = 白底浮起, 未选中融进灰色轨道 (设计稿的分段控件)
+            if self.state():
+                _color("windowBackgroundColor").set()
+                path.fill()
+                _line2().set()
+                path.setLineWidth_(1.0)
+                path.stroke()
+            elif self._hover:
+                _color("labelColor").colorWithAlphaComponent_(0.05).set()
+                path.fill()
+        elif self.state():
             brand_color(0.13 if _is_dark() else 0.10).set()
-            NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r).fill()
+            path.fill()
         elif self._hover:
             _color("labelColor").colorWithAlphaComponent_(0.05).set()
             NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r).fill()
         objc.super(_NavButton, self).drawRect_(rect)
+
+
+class _FilterButton(NSButton):
+    """扩展页的筛选: 文字 + 选中下划线, 不用实心胶囊。"""
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def drawRect_(self, rect):
+        objc.super(_FilterButton, self).drawRect_(rect)
+        if self.state():
+            brand_color().set()
+            y = self.bounds().size.height - 2 if self.isFlipped() else 0
+            NSBezierPath.fillRect_(NSMakeRect(0, y, self.bounds().size.width, 2))
+
+
+class _GestureActionButton(NSButton):
+    """轻量动作选择: 当前动作 + 折叠箭头, 点开原生分组菜单 (设计稿的行内控件)。"""
+
+    gesture = ""
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def drawRect_(self, rect):
+        b = self.bounds()
+        path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            NSMakeRect(0.5, 0.5, b.size.width - 1, b.size.height - 1), 8, 8)
+        (_card_bg() if self.isEnabled() else _page_bg()).setFill()
+        path.fill()
+        (_line2() if self.isEnabled() else _line2().colorWithAlphaComponent_(0.6)).setStroke()
+        path.setLineWidth_(1.0)
+        path.stroke()
+        fg = _color("labelColor") if self.isEnabled() else _color("tertiaryLabelColor")
+        attrs = {NSFontAttributeName: NSFont.systemFontOfSize_(13.0),
+                 NSForegroundColorAttributeName: fg}
+        NSAttributedString.alloc().initWithString_attributes_(self.title(), attrs).drawAtPoint_(
+            NSMakePoint(12, (b.size.height - 16) / 2))
+        cx, cy = b.size.width - 17, b.size.height / 2
+        chev = NSBezierPath.bezierPath()
+        chev.setLineWidth_(1.6)
+        chev.setLineCapStyle_(1)      # NSRoundLineCapStyle
+        chev.moveToPoint_(NSMakePoint(cx - 4, cy - 2))
+        chev.lineToPoint_(NSMakePoint(cx, cy + 2))
+        chev.lineToPoint_(NSMakePoint(cx + 4, cy - 2))
+        fg.setStroke()
+        chev.stroke()
+
+    def mouseDown_(self, event):
+        if not self.isEnabled():
+            return
+        target, action = self.target(), self.action()
+        if target is not None and action:
+            from AppKit import NSApplication
+            NSApplication.sharedApplication().sendAction_to_from_(action, target, self)
+
+
+class _MenuChoiceButton(_GestureActionButton):
+    """和手势动作同一套外观的单选: 当前值 + 箭头, 点开原生菜单。
+
+    保留 NSPopUpButton 的常用方法 (selectItemAtIndex_ / indexOfSelectedItem …),
+    这样同步与自检代码不用改。
+    """
+
+    _items = ()
+    _index = 0
+
+    def addItemsWithTitles_(self, items):
+        self._items = [str(x) for x in items]
+        self._index = 0
+        self.setTitle_(self._items[0] if self._items else "")
+        self.setNeedsDisplay_(True)
+
+    def removeAllItems(self):
+        self._items = []
+        self._index = 0
+        self.setTitle_("")
+
+    def numberOfItems(self):
+        return len(self._items)
+
+    def itemTitleAtIndex_(self, index):
+        try:
+            return self._items[int(index)]
+        except Exception:
+            return ""
+
+    def indexOfSelectedItem(self):
+        return self._index
+
+    def selectItemAtIndex_(self, index):
+        if not self._items:
+            return
+        self._index = max(0, min(len(self._items) - 1, int(index)))
+        self.setTitle_(self._items[self._index])
+        self.setNeedsDisplay_(True)
+        self.setAccessibilityValue_(self._items[self._index])
+
+    def onMenuPick_(self, sender):
+        try:
+            self.selectItemAtIndex_(int(sender.representedObject()))
+        except Exception:
+            return
+        target, action = self.target(), self.action()
+        if target is not None and action:
+            from AppKit import NSApplication
+            NSApplication.sharedApplication().sendAction_to_from_(action, target, self)
+
+    def mouseDown_(self, event):
+        if not self.isEnabled() or not self._items:
+            return
+        from AppKit import NSMenu, NSMenuItem
+        menu = NSMenu.alloc().initWithTitle_("")
+        for i, title in enumerate(self._items):
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, "onMenuPick:", "")
+            item.setTarget_(self)
+            item.setRepresentedObject_(str(i))
+            item.setState_(1 if i == self._index else 0)
+            menu.addItem_(item)
+        menu.popUpMenuPositioningItem_atLocation_inView_(
+            None, NSMakePoint(0, self.bounds().size.height + 4), self)
 
 
 class _Switch(NSButton):
@@ -502,11 +639,14 @@ class _Switch(NSButton):
     画法: 圆角胶囊底 + 白色圆钮; 开=强调色。点击/状态/动作仍由 NSButton 负责。
     """
 
+    def acceptsFirstMouse_(self, event):
+        return True
+
     def drawRect_(self, rect):
         b = self.bounds()
         on = bool(self.state())
         r = b.size.height / 2.0
-        (brand_color() if on else _color("quaternaryLabelColor")).set()
+        (_color("systemTealColor") if on else _color("quaternaryLabelColor")).set()
         NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(b, r, r).fill()
         d = b.size.height - 4.0
         x = (b.size.width - d - 2.0) if on else 2.0
@@ -751,7 +891,6 @@ class _ToastView(NSView):
 
 HEAD_LOGO = 30.0                            # 状态行 logo 边长 (App 名字在标题栏里, 这里只做标识)
 PERM_H_SLIM = 28.0                          # 权限完成后的单行高度
-PERM_H_FULL = 132.0                         # 权限未完成时的分步引导块高度
 AW, AH = 520.0, 312.0                       # 「高级选项」小窗口的内容尺寸（4 开关 + 3 下拉 + 检查更新/诊断 + 平板屏参数）
                                             # (多了末尾「立即检查更新」那一行 30pt)
 M = 20.0                                    # 页面左右留白 (heyimjames 4pt 栅格: 窗口内容边 20pt)
@@ -804,15 +943,25 @@ BIND_ROWS = tuple((g, title, HB.gesture_actions(g), d)
                   for g, title, _o, d in HB.BIND_GESTURES)
 SCROLL_ROWS = (("nat", "滚动方向"), ("gain", "滚动速度"))
 
-# 侧栏导航: 先选触控与位置，再编辑手势，最后运行与诊断。
-PAGES = (
-    ("overview", "square.grid.2x2", "设备概览"),
-    ("touch", "scope", "触控与位置"),
-    ("gestures", "hand.point.up", "手势映射"),
-    ("display", "display", "显示设置"),
-    ("plugins", "puzzlepiece.extension", "插件与工具"),
-    ("runtime", "gearshape", "运行与诊断"),
+# 顶部目的地与设置分类独立；插件自定义页面留在扩展。
+SETTINGS_GROUPS = (
+    ("应用", (("general", "gearshape", "通用"), ("appearance", "sun.max", "外观"))),
+    ("设备", (("display", "display", "显示器"), ("touch", "hand.tap", "手指触控"),
+              ("gestures", "pencil.tip", "触控笔"))),
+    ("系统", (("permissions", "checkmark.shield", "权限"), ("runtime", "waveform.path", "诊断"))),
 )
+PAGES = (("overview", "display.2", "设备"), ("plugins", "square.grid.2x2", "扩展")) + tuple(
+    page for _, items in SETTINGS_GROUPS for page in items)
+TOP_TABS = (("device", "display.2", "设备"), ("extensions", "square.grid.2x2", "扩展"),
+            ("settings", "gearshape", "设置"))
+
+
+def top_destination(page):
+    if page == "overview":
+        return "device"
+    if page == "plugins" or page.startswith("plugin:"):
+        return "extensions"
+    return "settings"
 
 # 高级选项 (不常用的): 控件键, 配置键, 标题, 动作
 ADV_SWITCHES = (
@@ -1042,8 +1191,15 @@ def _hline_view(rect):
     return n
 
 
+class _HitlessLabel(NSTextField):
+    """装饰性文字: 不参与命中测试 —— 否则按钮里的标签会把点击吃掉。"""
+
+    def hitTest_(self, point):
+        return None
+
+
 def _label(text, rect, size=13.0, bold=False, dim=False, right=False, color=None):
-    f = NSTextField.alloc().initWithFrame_(rect)
+    f = _HitlessLabel.alloc().initWithFrame_(rect)
     f.setStringValue_(text)
     f.setBezeled_(False)
     f.setDrawsBackground_(False)
@@ -1060,7 +1216,7 @@ def _label(text, rect, size=13.0, bold=False, dim=False, right=False, color=None
 
 
 def _button(text, rect, target, action, switch=False, state=0, small=False,
-            primary=False, danger=False):
+            primary=False, danger=False, dark=False):
     b = _FirstMouseButton.alloc().initWithFrame_(rect)
     b.setTitle_(text)
     if switch:
@@ -1069,11 +1225,16 @@ def _button(text, rect, target, action, switch=False, state=0, small=False,
     else:
         b.setBordered_(False)
         b.setWantsLayer_(True)
-        b.layer().setCornerRadius_(rect.size.height / 2.0)
-        b.layer().setBackgroundColor_((brand_color() if primary else _card_bg()).CGColor())
-        b.layer().setBorderWidth_(0.0 if primary else 1.0)
+        b.layer().setCornerRadius_(8.0)
+        if dark:
+            b.layer().setBackgroundColor_(_color("labelColor").CGColor())
+        else:
+            b.layer().setBackgroundColor_((brand_color() if primary else _card_bg()).CGColor())
+        filled = primary or dark
+        b.layer().setBorderWidth_(0.0 if filled else 1.0)
         b.layer().setBorderColor_(_line2().CGColor())
-        fg = (NSColor.whiteColor() if primary else
+        fg = (_color("windowBackgroundColor") if dark else
+              NSColor.whiteColor() if primary else
               (_danger() if danger else _color("labelColor")))
         b.setAttributedTitle_(NSAttributedString.alloc().initWithString_attributes_(
             text, {NSFontAttributeName: NSFont.systemFontOfSize_(11.0 if small else 13.0),
@@ -1469,6 +1630,7 @@ class SettingsWindow(_Pane):
         self._details = False
         self.page = "overview"          # 侧栏当前页 (overview/gestures/display/runtime)
         self._disp_wh = None            # 平板屏当前档位 (由 _sync_display 缓存, 侧栏/概览读它)
+        self._extension_filter = 0      # 扩展页筛选: 0 全部 / 1 已安装 / 2 第三方工具
         self._disp_name = ""           # 「详情」开关: 计数行默认收起
         self._laid_perm_done = None     # 上次排版时权限齐没齐 (变了要整页重排)
         self._onboarding = None          # 启动引导覆盖层 (懒建)
@@ -1584,172 +1746,176 @@ class SettingsWindow(_Pane):
             # 引导覆盖整个应用窗口：不再画侧栏/内容区/状态条
             self._onboarding.render(v, W, H)
             return True
-        cx = M + PAD
-        done = self._perms_done()
-        self._laid_perm_done = done
-
-        y = 0.0
-
-        # ---- 主体: 侧栏 + 内容区 ----
-        body_h = self._H - TOPBAR_H - 1 - STRIP_H
-        self._sidebar(v, y, body_h)
-        v.addSubview_(_fill_view(self._r(SIDEBAR_W, y, 1, body_h), "separatorColor",
-                                 ident="line"))
-        page_bg = NSView.alloc().initWithFrame_(self._r(SIDEBAR_W + 1, y,
-                                                        W - SIDEBAR_W - 1, self._H))
-        page_bg.setIdentifier_("line")
-        page_bg.setWantsLayer_(True)
-        page_bg.layer().setBackgroundColor_(_page_bg().CGColor())
-        v.addSubview_(page_bg)
-        self._page(v, y, body_h)
-        y += body_h
-
-        # ---- 底部状态条 ----
-        v.addSubview_(_line_view(self._r(0, y, W, 1)))
-        y += 1
-        self.c["strip_dot"] = _label("●", self._r(M, y + 13, 14, 16), size=11,
-                                     color=_color("systemGreenColor"))
-        v.addSubview_(self.c["strip_dot"])
-        self.c["strip"] = _label("设备在线 · 配置已就绪", self._r(M + 17, y + 12, 420, 16),
-                                 size=11, color=_color("secondaryLabelColor"))
-        v.addSubview_(self.c["strip"])
-        v.addSubview_(_label("使用说明 · ⌘1–%d 切换页面" % len(pages()),
-                             self._r(W - M - 260, y + 12, 260, 16), size=11, dim=True, right=True))
-        used = y + STRIP_H
-
-        # 自检: 摆出来的高度要和开头算的一致 (差了就是某段的行高/内边距改了没同步)
-        if abs(used - self._H) > 1:
-            try:
-                self.app.log("窗口高度算错: 摆出来 %g, 预期 %g" % (used, self._H))
-            except Exception:
-                pass
+        self._laid_perm_done = self._perms_done()
+        self._nav_reduced = _reduce_transparency()
+        self._nav_material = "plain"
+        setting = top_destination(self.page) == "settings"
+        v.addSubview_(_fill_view(self._r(0, 0, W, H), _page_bg(), ident="line"))
+        bottom = H - STRIP_H
+        if setting:
+            # 侧栏的白色一直延伸到窗口顶, 把 logo 也托在同一块底色上 (设计稿的一体化窗面)
+            v.addSubview_(_fill_view(self._r(0, 0, 208.0, bottom), _card_bg(), ident="line"))
+            v.addSubview_(_line_view(self._r(208.0, 0, 1, bottom)))
+        self._toolbar(v)
+        if setting:
+            self._sidebar(v, TOPBAR_H, bottom - TOPBAR_H)
+        self._page(v, TOPBAR_H, bottom - TOPBAR_H)
+        v.addSubview_(_line_view(self._r(0, bottom, W, 1)))
+        v.addSubview_(_label("v%s · MIT License" % self.version, self._r(34, bottom + 11, 220, 16),
+                             size=11, dim=True))
+        v.addSubview_(_label("本地输入处理", self._r(W / 2 - 54, bottom + 11, 108, 16),
+                             size=11, dim=True))
+        self._nav_button(v, "help_diagnostics", "runtime", "questionmark.circle", "帮助与诊断",
+                         W - 156, bottom + 4, 124, 28)
         return True
 
-    # ---------------- 外壳: 侧栏 / 页面 ----------------
+    @objc.python_method
+    def _nav_button(self, v, control, key, symbol, title, x, y, w, h, selected=False, shortcut=None):
+        btn = _NavButton.alloc().initWithFrame_(self._r(x, y, w, h))
+        btn.key = key
+        btn.setTitle_("")
+        btn.setBordered_(False)
+        btn.setState_(int(selected))
+        btn.setAccessibilityLabel_(title)
+        btn.setTarget_(self)
+        btn.setAction_("onNav:")
+        if shortcut:
+            btn.setKeyEquivalent_(shortcut)
+            btn.setKeyEquivalentModifierMask_(1 << 20)
+        btn.tab = control.startswith("tab_")
+        tint = brand_color() if selected else _color("secondaryLabelColor")
+        label = _label(title, NSMakeRect(35, (h - 19) / 2, w - 38, 19),
+                       size=13, bold=selected)
+        if btn.tab:                     # 顶部三段: 图标 + 文字整体居中
+            text_w = self._text_width(title, 13.0, selected) if hasattr(self, "_text_width") else 40.0
+            start = max(8.0, (w - (16 + 7 + text_w)) / 2.0)
+            label.setFrame_(NSMakeRect(start + 23, (h - 19) / 2, text_w + 4, 19))
+            icon_x = start
+        else:
+            icon_x = 11
+        ic = _icon(symbol, 16, 0, tint)
+        if ic is not None:
+            ic.setFrame_(NSMakeRect(icon_x, (h - 16) / 2, 16, 16))
+            btn.addSubview_(ic)
+        btn.addSubview_(label)
+        v.addSubview_(btn)
+        self.c[control] = btn
+        return btn
+
+    @objc.python_method
+    def _toolbar(self, v):
+        img = logo_view(logo_path())
+        if img is not None:
+            img.setFrame_(self._r(33, 10, 34, 34))
+            v.addSubview_(img)
+        v.addSubview_(_label(self.name, self._r(77, 17, 201, 20), size=14, bold=True))
+        tab_w = 94
+        tx = (W - tab_w * 3) / 2
+        active = top_destination(self.page)
+        track = _line2().colorWithAlphaComponent_(0.18)
+        bg = _fill_view(self._r(tx - 3, 8, 3 * tab_w + 6, 38), track, ident="line")
+        bg.setWantsLayer_(True)
+        bg.layer().setCornerRadius_(10.0)
+        bg.layer().setMasksToBounds_(True)
+        v.addSubview_(bg)
+        for i, (key, icon, title) in enumerate(TOP_TABS):
+            self._nav_button(v, "tab_" + key, "tab:" + key, icon, title,
+                             tx + i * tab_w, 11, tab_w, 32, active == key, str(i + 1))
+        self.c["toolbar_status"] = _label("", self._r(W - 238, 17, 164, 20),
+                                            size=12, dim=True, right=True)
+        v.addSubview_(self.c["toolbar_status"])
+        btn = _IconButton.alloc().initWithFrame_(self._r(W - 65, 10, 32, 34))
+        btn.setTitle_("")
+        btn.setBordered_(False)
+        btn.setAccessibilityLabel_("切换浅色或深色外观")
+        btn.setToolTip_("切换浅色或深色外观")
+        btn.setTarget_(self)
+        btn.setAction_("onTheme:")
+        icon = _icon("sun.max" if _is_dark() else "moon", 16)
+        if icon is not None:
+            icon.setFrame_(NSMakeRect(8, 9, 16, 16))
+            btn.addSubview_(icon)
+        v.addSubview_(btn)
+
     @objc.python_method
     def _sidebar(self, v, y0, h):
-        """侧栏: 品牌 + 导航 + 设备区 + 底部条 (设计稿 .sidebar)。
-
-        ★导航项里的图标/文字/徽标都放在**按钮内部** —— 布局自检只走一层, 放外面会被
-        判成"和按钮重叠"。
-        """
-        material, self._nav_material, self._nav_reduced = _navigation_material(self._r(0, 0, SIDEBAR_W, self._H))
-        material.setIdentifier_("navigation-material")
-        v.addSubview_(material)
-        v = material.contentView() if self._nav_material == "liquid-glass" else material
-        # The full-height material includes the status strip; no opaque sidebar
-        # overlay or content layer may conceal the native compositing surface.
-        if self._nav_material == "liquid-glass":
-            v.setWantsLayer_(True)
-            v.layer().setBackgroundColor_(NSColor.clearColor().CGColor())
-        v.setBoundsOrigin_((0, 0))
-        y = y0 + 20
-        lg = logo_view(logo_path())
-        if lg is not None:
-            lg.setFrame_(self._r(19, y, 54, 54))
-            v.addSubview_(lg)
-        # 品牌: 应用名在 logo 右侧（连接状态不再重复显示 —— 底部状态条已有）
-        _lb = _label(self.name, self._r(19 + 54 + 12, y + 16, SIDEBAR_W - 85 - 14, 22),
-                     size=14, bold=True)
-        from AppKit import NSLineBreakByTruncatingTail
-        _lb.setUsesSingleLineMode_(True)                     # ★标题不分两行
-        _lb.setLineBreakMode_(NSLineBreakByTruncatingTail)   # 放不下就省略号, 绝不换行
-        v.addSubview_(_lb)
-        y += 54 + 15
-        y += 4
-        _navs = pages()
-        _nav_h = 32.0 if len(_navs) > 6 else NAV_H
-        for nav_index, (key, icon, title) in enumerate(_navs, 1):
-            sel = (key == self.page)
-            btn = _NavButton.alloc().initWithFrame_(self._r(11, y, SIDEBAR_W - 22, _nav_h))
-            btn.key = key
-            btn.setBordered_(False)
-            btn.setTitle_("")            # ★不清掉的话 NSButton 会画默认的 "Button" 叠在图标上
-            btn.setState_(1 if sel else 0)
-            btn.setTarget_(self)
-            btn.setAction_("onNav:")
-            btn.setKeyEquivalent_(str(nav_index))
-            btn.setKeyEquivalentModifierMask_(1 << 20)
-            ic = _icon(icon, NAV_ICON, 0.0,
-                       brand_color() if sel else _color("secondaryLabelColor"))
-            if ic is not None:
-                ic.setFrame_(NSMakeRect(13, (_nav_h - NAV_ICON) / 2.0, NAV_ICON, NAV_ICON))
-                btn.addSubview_(ic)
-            lb = _label(title, NSMakeRect(41, (_nav_h - 18) / 2.0, 120, 18), size=13, bold=sel)
-            if sel:
-                lb.setTextColor_(_color("labelColor"))
-            btn.addSubview_(lb)
-            v.addSubview_(btn)
-            self.c["nav_%s" % key] = btn
-            y += _nav_h + (1 if len(_navs) > 6 else 2)
-
-        # ---- 设备区 (贴底): 名称 + 三行实时小项 ----
-        mini = 3 * 18.0
-        art_h = 126.0                      # 设备图: 够放下旋转后的平板外接矩形 (自检会断言)
-        area = 16 + 6 + art_h + 6 + 18 + 4 + 16 + 12 + 1 + 13 + mini + 12
-        dy = y0 + h - 30 - area
-        v.addSubview_(_label("当前设备", self._r(21, dy, 86, 14), size=11, bold=True,
-                             color=_color("secondaryLabelColor")))
-        self.c["live_tag"] = _label("● 已连接", self._r(SIDEBAR_W - 21 - 80, dy, 80, 14),
-                                    size=11, color=_color("systemGreenColor"), right=True)
-        v.addSubview_(self.c["live_tag"])
-        dy += 16 + 6
-        self.c["dev_art"] = _DeviceArt.alloc().initWithFrame_(
-            self._r(0, dy, SIDEBAR_W, art_h))
-        self.c["dev_art"].setIdentifier_("line")      # 装饰件: 审计跳过
-        v.addSubview_(self.c["dev_art"])
-        dy += art_h + 6
-        self.c["dev_name"] = _label("未连接平板", self._r(21, dy, SIDEBAR_W - 42, 18), size=13,
-                                    bold=True)
-        v.addSubview_(self.c["dev_name"])
-        dy += 18 + 4
-        self.c["dev_meta"] = _label("", self._r(21, dy, SIDEBAR_W - 42, 16), size=11, dim=True)
-        v.addSubview_(self.c["dev_meta"])
-        dy += 16 + 8
-        v.addSubview_(_line_view(self._r(21, dy, SIDEBAR_W - 42, 1)))
-        dy += 13
-        for i, (lab, key) in enumerate((("显示连接", "mini_disp"), ("触控接口", "mini_touch"),
-                                        ("输入事件", "mini_events"))):
-            v.addSubview_(_label(lab, self._r(21, dy + i * 18, 52, 16), size=11, dim=True))
-            self.c[key] = _label("", self._r(SIDEBAR_W - 21 - 120, dy + i * 18, 120, 16),
-                                 size=11, right=True)
-            v.addSubview_(self.c[key])
-
-        # ---- 侧栏底条 ----
-        by = y0 + h - 30
-        v.addSubview_(_line_view(self._r(0, by, SIDEBAR_W, 1)))
-        self.c["ver"] = _label("", self._r(21, by + 9, 88, 16), size=11, dim=True)
-        v.addSubview_(self.c["ver"])
-        v.addSubview_(_label("MIT License", self._r(SIDEBAR_W - 21 - 86, by + 9, 86, 16),
-                             size=11, dim=True, right=True))
+        edge = 208.0
+        v.addSubview_(_label("设置", self._r(23, y0 + 21, 160, 29), size=23, bold=True))
+        y = y0 + 65
+        for group, pages_in_group in SETTINGS_GROUPS:
+            v.addSubview_(_label(group, self._r(24, y, 140, 16), size=11, dim=True))
+            y += 20
+            for key, icon, label in pages_in_group:
+                self._nav_button(v, "nav_" + key, key, icon, label, 13, y, edge - 26, 36, self.page == key)
+                y += 38
+            y += 15
 
     @objc.python_method
     def _page(self, v, y0, h):
-        """内容区: 只画当前页 (设计稿的 .content, 最大宽 810 居中)。"""
-        pane_x, pane_w = SIDEBAR_W + 1, W - SIDEBAR_W - 1
-        pw = min(CONTENT_MAX, pane_w - 92.0)          # 左右各留 46 (设计稿 .content)
-        px = pane_x + (pane_w - pw) / 2.0
-        y = y0 + 26
+        setting = top_destination(self.page) == "settings"
+        pane_x = 209.0 if setting else 0.0
+        x, w = pane_x + 34, W - pane_x - 68
+        y = y0 + 20
         if self.page == "overview":
-            y = self._page_overview(v, px, pw, y)
-        elif self.page == "gestures":
-            y = self._page_gestures(v, px, pw, y)
-        elif self.page == "touch":
-            y = self._page_touch(v, px, pw, y)
-        elif self.page == "display":
-            y = self._page_display(v, px, pw, y)
+            self._page_overview(v, x, w, y)
         elif self.page == "plugins":
-            self._page_plugins(v, px, pw, y, y0 + h)
+            self._page_plugins(v, x, w, y, y0 + h)
         elif self.page.startswith("plugin:"):
-            y = self._page_plugin(self.page.split(":", 1)[1], v, px, pw, y)
+            self._page_plugin(self.page.split(":", 1)[1], v, x, w, y)
         else:
-            y = self._page_runtime(v, px, pw, y)
+            # Settings retain the real AppKit controls. Scroll the pane as a unit.
+            scroll = NSScrollView.alloc().initWithFrame_(self._r(pane_x, y0, W - pane_x, h))
+            scroll.setDrawsBackground_(False)
+            scroll.setHasVerticalScroller_(True)
+            scroll.setAutohidesScrollers_(True)
+            doc = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, W - pane_x, H))
+            builders = {"gestures": self._page_gestures, "touch": self._page_touch,
+                        "display": self._page_display, "runtime": self._page_runtime,
+                        "general": self._page_general, "appearance": self._page_appearance,
+                        "permissions": self._page_permissions}
+            end = builders.get(self.page, self._page_general)(doc, 35, w, 23)
+            height = max(end + 18, scroll.contentSize().height)
+            for subview in doc.subviews():
+                origin = subview.frame().origin
+                subview.setFrameOrigin_((origin.x, origin.y + height - H))
+            doc.setFrameSize_((scroll.contentSize().width, height))
+            scroll.setDocumentView_(doc)
+            v.addSubview_(scroll)
+            clip = scroll.contentView()
+            clip.scrollToPoint_((0, max(0, height - clip.bounds().size.height)))
+            scroll.reflectScrolledClipView_(clip)
+            self.c["settings_scroll"] = scroll
 
     @objc.python_method
     def _eyebrow(self, v, x, y, text):
         v.addSubview_(_label(text, self._r(x, y, 400, 14), size=10, bold=True,
                              color=brand_color()))
         return y + 14 + 10
+
+    @objc.python_method
+    def _settings_head(self, v, x, w, y, symbol, title, subtitle,
+                       btn_title=None, btn_act=None):
+        """设置页页头: 44pt 图标块 + 标题 + 说明 (设计稿的 .section-head)。"""
+        tile = _fill_view(self._r(x, y + 1, 44, 44), "controlBackgroundColor", ident="line")
+        tile.setWantsLayer_(True)
+        tile.layer().setCornerRadius_(11.0)
+        tile.layer().setMasksToBounds_(True)
+        v.addSubview_(tile)
+        icon = _icon(symbol, 24, 0, brand_color())
+        if icon is not None:
+            icon.setFrame_(NSMakeRect(10, 10, 24, 24))
+            tile.addSubview_(icon)
+        self.c["page_title"] = _label(title, self._r(x + 58, y + 2, w - 220, 32),
+                                      size=25, bold=True)
+        v.addSubview_(self.c["page_title"])
+        self.c["page_subtitle"] = _label(subtitle, self._r(x + 58, y + 38, w - 220, 18),
+                                         size=12, color=_color("secondaryLabelColor"))
+        v.addSubview_(self.c["page_subtitle"])
+        if btn_title:
+            self.c["head_btn"] = _button(btn_title, self._r(x + w - 108, y + 9, 108, 26),
+                                         self, btn_act, small=True)
+            v.addSubview_(self.c["head_btn"])
+        return y + 62
 
     @objc.python_method
     def _page_head(self, v, x, w, y, title, subtitle, btn_title=None, btn_act=None):
@@ -1772,152 +1938,26 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def _page_overview(self, v, x, w, y):
-        y = self._eyebrow(v, x, y, "DEVICE OVERVIEW / 00")
-        # 右上角: 三个快捷按钮（🌙 外观 / ↻ 重新检测 / ⓘ 设备详情）
-        for i, (icon, tip, act) in enumerate((("moon", "切换浅色 / 深色外观", "onTheme:"),
-                                              ("arrow.clockwise", "重新检测设备", "onRecheck:"),
-                                              ("info.circle", "设备详情", "onDetails:"))):
-            btn = _IconButton.alloc().initWithFrame_(
-                self._r(x + w - 32 - i * 36, y - 30, 32, 30))
-            btn.setBordered_(False)
-            btn.setTitle_("")
-            btn.setToolTip_(tip)
-            btn.setTarget_(self)
-            btn.setAction_(act)
-            ic = _icon(icon, 16.0)
-            if ic is not None:
-                ic.setFrame_(NSMakeRect(8, 7, 16, 16))
-                btn.addSubview_(ic)
-            v.addSubview_(btn)
-            self.c["tb_%s" % icon.replace(".", "_")] = btn
-        done = self._perms_done()
-        # hero: 大标题 + 检测结果 + 一句说明
-        self.c["ov_hero"] = _label("设备概览", self._r(x, y, w - 40, 40), size=30, bold=True)
-        v.addSubview_(self.c["ov_hero"])
-        y += 44
-        self.c["perm_ok"] = _label("✓" if done else "!", self._r(x, y + 1, 18, 18), size=13,
-                                   bold=True, color=(_color("systemGreenColor") if done
-                                                     else _color("systemOrangeColor")))
-        v.addSubview_(self.c["perm_ok"])
-        self.c["perm_sum"] = _label("", self._r(x + 22, y, 400, 20), size=13)
-        v.addSubview_(self.c["perm_sum"])
-        y += 16 + 8
-        self.c["ov_mode"] = _label("", self._r(x, y, w - 20, 20), size=15, bold=True)
-        self.c["ov_mode_detail"] = _label("", self._r(x, y + 23, w - 20, 17), size=12, dim=True)
-        v.addSubview_(self.c["ov_mode"])
-        v.addSubview_(self.c["ov_mode_detail"])
-        y += 34 + 10
-        v.addSubview_(_line_view(self._r(x, y, w, 1)))
-        y += 18
-        # 未完成: 分步引导 (唯一保留的"框" —— 会消失、自带动作的临时块)
-        if not done:
-            self._perm_block(v, x, y, w)
-            y += PERM_H_FULL + 18
-        # 当前手势配置
-        self.c["sum_scope"] = _label("当前笔手势配置", self._r(x, y, 400, 16), size=12, bold=True,
-                                     color=_color("secondaryLabelColor"))
-        v.addSubview_(self.c["sum_scope"])
-        y += 16 + 6
-        binds = HB.binds_from_cfg(self.app.cfg)
-        for i, (g, title, _o, _d) in enumerate(BIND_ROWS):
-            col = i % 2
-            row = i // 2
-            bx = x + col * (w / 2.0)
-            by = y + row * 38
-            v.addSubview_(_label(title, self._r(bx, by, 120, 18), size=14, dim=True))
-            self.c["sum_%s" % g] = _label(HB.action_title(g, binds.get(g)),
-                                          self._r(bx + 130, by, 200, 18), size=14, bold=True)
-            v.addSubview_(self.c["sum_%s" % g])
-        y += 3 * 38 + 4
-        v.addSubview_(_line_view(self._r(x, y, w, 1)))
-        y += 12
-        # 显示器 / 手指触控 两栏
-        v.addSubview_(_label("显示器", self._r(x, y, 200, 16), size=12, bold=True,
-                             color=_color("secondaryLabelColor")))
-        v.addSubview_(_label("手指触控", self._r(x + w / 2.0, y, 200, 16), size=12, bold=True,
-                             color=_color("secondaryLabelColor")))
-        y += 16 + 6
-        self.c["ov_disp"] = _label("", self._r(x, y, w / 2.0 - 30, 18), size=13, bold=True)
-        v.addSubview_(self.c["ov_disp"])
-        self.c["enhanced_hint"] = _label("", self._r(x + w / 2.0, y, w / 2.0 - 30, 18),
-                                         size=13, bold=True)
-        v.addSubview_(self.c["enhanced_hint"])
-        y += 16 + 4
-        self.c["ov_disp_sub"] = _label("", self._r(x, y, w / 2.0 - 30, 16), size=11, dim=True)
-        v.addSubview_(self.c["ov_disp_sub"])
-        self.c["ov_touch_sub"] = _label("", self._r(x + w / 2.0, y, w / 2.0 - 30, 16), size=11, dim=True)
-        v.addSubview_(self.c["ov_touch_sub"])
-        y += 16 + 10
-        v.addSubview_(_label("连接行为", self._r(x, y, 200, 16), size=12, bold=True,
-                             color=_color("secondaryLabelColor")))
-        y += 16 + 8
-        rows = (("lock_disconnect", "断开锁屏",
-                 "拔掉数据线 8 秒后锁屏；仅当平板是唯一外接屏时生效，不会自动解锁", "onLockDisconnect:"),
-                ("wake_tablet", "保持唤醒",
-                 "插上平板就点亮屏幕并阻止显示器休眠；锁屏界面会留在平板上", "onWakeTablet:"),
-                ("convenience_unlock", "便利解锁（不安全）",
-                 "屏幕已锁且平板刚插上时自动输入登录密码；密码存钥匙串，开启前会先弹风险提示",
-                 "onConvenienceUnlock:"))
-        self._card(v, y, 44.0, x=x, w=w)
-        colw = w / 3.0
-        for i, (key, title, tip, act) in enumerate(rows):
-            bx = x + i * colw
-            info = _FirstMouseButton.alloc().initWithFrame_(
-                self._r(bx + PAD - 7, y + 4, 32, 32))
-            _img = NSImage.imageWithSystemSymbolName_accessibilityDescription_("info.circle", None)
-            if _img is not None:
-                info.setImage_(_img)
-            info.setBordered_(False)
-            info.setTitle_("")
-            info.setContentTintColor_(_color("secondaryLabelColor"))
-            info.setTag_(i)
-            info.setToolTip_(tip)
-            info.setTarget_(self)
-            info.setAction_("onConnInfo:")
-            v.addSubview_(info)
-            lab = _label(title, self._r(bx + PAD + 28, y + 13, colw - 28 - 68, 18),
-                         size=13, bold=True)
-            lab.setToolTip_(tip)
-            v.addSubview_(lab)
-            self.c[key] = _Switch.alloc().initWithFrame_(
-                self._r(bx + colw - PAD - 36, y + 11, 36, 22))
-            self.c[key].setBordered_(False)
-            self.c[key].setTitle_("")
-            self.c[key].setToolTip_(tip)
-            self.c[key].setTarget_(self)
-            self.c[key].setAction_(act)
-            v.addSubview_(self.c[key])
-        return y + 44.0 + 12
+        """设备工作台: 连接关系、显示器与两种独立输入能力。"""
+        return WB.build(self, v, x, w, y)
 
     @objc.python_method
-    def _perm_block(self, v, x, y, w):
-        """分步授权块 (权限没齐时才画)。"""
-        self._card(v, y, PERM_H_FULL, x=x, w=w)
-        for i, key in ((0, "ax"), (1, "input")):
-            ry = y + PAD + i * 44
-            self.c["p_%s_dot" % key] = _label("1", self._r(x + PAD, ry + 12, 20, 16),
-                                              size=12, bold=True)
-            v.addSubview_(self.c["p_%s_dot" % key])
-            self.c["p_%s_title" % key] = _label("", self._r(x + PAD + 22, ry + 6, 250, 16),
-                                                size=13, bold=True)
-            v.addSubview_(self.c["p_%s_title" % key])
-            self.c["p_%s_why" % key] = _label("", self._r(x + PAD + 22, ry + 26, 420, 15),
-                                              size=11, dim=True)
-            v.addSubview_(self.c["p_%s_why" % key])
-            self.c["p_%s_btn" % key] = _button("打开设置",
-                                               self._r(x + w - PAD - 104, ry + 12, 104, 26),
-                                               self, "onPerm:")
-            self.c["p_%s_btn" % key].setTag_(i)
-            v.addSubview_(self.c["p_%s_btn" % key])
-        self.c["hint"] = _label("", self._r(x + PAD, y + PAD + 92, w - 2 * PAD, 16),
-                                size=11, dim=True)
-        v.addSubview_(self.c["hint"])
+    def _page_general(self, v, x, w, y):
+        return PR.build_general(self, v, x, w, y)
+
+    @objc.python_method
+    def _page_appearance(self, v, x, w, y):
+        return PR.build_appearance(self, v, x, w, y)
+
+    @objc.python_method
+    def _page_permissions(self, v, x, w, y):
+        return PR.build_permissions(self, v, x, w, y)
 
     @objc.python_method
     def _page_gestures(self, v, x, w, y):
-        y = self._eyebrow(v, x, y, "GESTURE SETTINGS / 02")
-        y = self._page_head(v, x, w, y, "手势映射", "为轻点、滑动和长按设置对应的鼠标操作。",
-                            "恢复默认", "onResetBinds:")
+        y = self._settings_head(v, x, w, y, "pencil.tip", "触控笔",
+                                "导航手势与专业笔模式。", "恢复默认", "onResetBinds:")
+        y = PR.build_pen_modes(self, v, x, w, y)
         self.c["mapping_title"] = self.c["page_title"]
         self.c["mapping_scope"] = self.c["page_subtitle"]
         v.addSubview_(_label("● 当前配置 · 小米平板 9 Pro Max · 自动保存",
@@ -1928,30 +1968,25 @@ class SettingsWindow(_Pane):
         descs = {"tap": "笔尖轻点一下", "swipe": "笔尖快速扫过",
                  "hold_swipe": "停住后拖动", "hold": "停住不动出菜单"}
         rows = []
+        binds_now = HB.binds_from_cfg(self.app.cfg)
         for i, (g, title, _o, _d) in enumerate(BIND_ROWS):
             def make(rect, g=g, i=i):
-                pop = action_control(rect, g)
-                pop.setTarget_(self)
-                pop.setAction_("onBind:")
-                pop.setTag_(i)
-                self.c["bind_%s" % g] = pop
-                return pop
-            rows.append({"title": title, "desc": descs.get(g, ""), "cw": 230,
+                btn = _GestureActionButton.alloc().initWithFrame_(rect)
+                btn.gesture = g
+                btn.setTitle_(HB.action_title(g, binds_now.get(g)))
+                btn.setBordered_(False)
+                btn.setTarget_(self)
+                btn.setAction_("onBindMenu:")
+                btn.setTag_(i)
+                btn.setAccessibilityLabel_("%s 的动作" % HB.gesture_title(g))
+                self.c["bind_%s" % g] = btn
+                return btn
+            rows.append({"title": title, "desc": descs.get(g, ""), "cw": 210,
                          "control": make})
 
-        def enhanced(rect):
-            sw = _Switch.alloc().initWithFrame_(rect)
-            sw.setBordered_(False)
-            sw.setTitle_("")
-            sw.setTarget_(self)
-            sw.setAction_("onEnhanced:")
-            self.c["enhanced"] = sw
-            return sw
-
-        rows.append({"title": "增强模式 · 接收触摸接口",
-                     "desc": "接口接入开关，不修改系统手指手势",
-                     "cw": 36, "control": enhanced})
+        mark = set(v.subviews())
         y = self._group(v, x, y, w, rows, title="触控动作")
+        self._gest_views = [sv for sv in v.subviews() if sv not in mark]
 
         def nat(rect):
             ctl = direction_control(rect)
@@ -1979,25 +2014,35 @@ class SettingsWindow(_Pane):
             {"h": 46, "full": lambda vv, ry, iw: self._preview(
                 vv, "scroll_preview", self._r(x + 20, ry + 6, iw, 34))},
         ]
+        mark2 = set(v.subviews())
         y = self._group(v, x, y, w, rows2, title="滚动")
         self.c["gain_value"] = _label("", self._r(x + 20, y - 8, 240, 16), size=11, dim=True)
         v.addSubview_(self.c["gain_value"])
+        self._gest_views += [sv for sv in v.subviews() if sv not in mark2]
+        self._gest_views.append(self.c["gain_value"])
+        self._apply_gesture_lock()
         return y + 16
 
     @objc.python_method
-    def _page_touch(self, v, x, w, y):
-        y = self._eyebrow(v, x, y, "TOUCH & POSITION / 01")
-        y = self._page_head(v, x, w, y, "触控与位置",
-                            "按系统与接口选择触控方式，显示设备位置修正状态。")
+    def _section_label(self, v, x, y, title):
+        v.addSubview_(_label(title, self._r(x, y, 320, 18), size=11, bold=True,
+                             color=_color("secondaryLabelColor")))
+        return y + 24
 
-        # ---- 触控方式（整组一条宽控件）
+    @objc.python_method
+    def _page_touch(self, v, x, w, y):
+        y = self._settings_head(v, x, w, y, "hand.tap", "手指触控",
+                                "按系统与接口选择触控方式，不需要触控笔。")
+
+        # ---- 输入路径: 与其它页一致的「小节标题 + 圆角面板」
+        y = self._section_label(v, x, y, "输入路径")
         card_h = 152.0
         self._card(v, y, card_h, x=x, w=w)
-        self.c["touch_actual"] = _label("等待检测", self._r(x + 20, y + 14, w - 40, 19),
+        self.c["touch_actual"] = _label("等待检测", self._r(x + 18, y + 14, w - 36, 19),
                                         size=13.5, bold=True)
         v.addSubview_(self.c["touch_actual"])
         self.c["touch_mode"] = _TouchModeSegments.alloc().initWithFrame_(
-            self._r(x + 20, y + 40, w - 40, 30))
+            self._r(x + 18, y + 40, w - 36, 30))
         seg = self.c["touch_mode"]
         seg.setSegmentCount_(3)
         seg.setTrackingMode_(0)
@@ -2006,7 +2051,7 @@ class SettingsWindow(_Pane):
                                            ("原生触控", "hand.tap"),
                                            ("兼容模拟", "cursorarrow"))):
             seg.setLabel_forSegment_(title, i)
-            seg.setWidth_forSegment_((w - 40) / 3.0, i)
+            seg.setWidth_forSegment_((w - 36) / 3.0, i)
             image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(icon, title)
             if image:
                 seg.setImage_forSegment_(image, i)
@@ -2017,43 +2062,41 @@ class SettingsWindow(_Pane):
                         "兼容模式仍需确认关闭系统触控手势。")
         v.addSubview_(seg)
         for i, text in enumerate(("按系统与接口选择", "手指交给 macOS", "桥接为鼠标操作")):
-            v.addSubview_(_label(text, self._r(x + 20 + i * (w - 40) / 3, y + 74,
-                                               (w - 40) / 3 - 8, 16), size=11, dim=True))
-        self.c["touch_reason"] = _label("", self._r(x + 20, y + 94, w - 40, 16),
+            v.addSubview_(_label(text, self._r(x + 18 + i * (w - 36) / 3, y + 74,
+                                               (w - 36) / 3 - 8, 16), size=11, dim=True))
+        self.c["touch_reason"] = _label("", self._r(x + 18, y + 94, w - 36, 16),
                                         size=11, dim=True)
         v.addSubview_(self.c["touch_reason"])
-        self._preview(v, "route_preview", self._r(x + 20, y + 114, w - 40, 30))
-        y += card_h + 14
+        self._preview(v, "route_preview", self._r(x + 18, y + 114, w - 36, 30))
+        y += card_h + 18
 
-        # ---- 位置修正
-        def corr(rect):
-            sw = _Switch.alloc().initWithFrame_(rect)
-            sw.setBordered_(False)
-            sw.setTitle_("")
-            sw.setTarget_(self)
-            sw.setAction_("onCorr:")
-            self.c["edid_correct"] = sw
-            return sw
+        # ---- 接口开关
+        y = self._section_label(v, x, y, "接口")
+        self._card(v, y, 62, x=x, w=w)
+        v.addSubview_(_label("接收触摸接口", self._r(x + 18, y + 12, w - 90, 18),
+                             size=13, bold=True))
+        v.addSubview_(_label("接口接入开关，不修改系统手指手势",
+                             self._r(x + 18, y + 32, w - 90, 16), size=11.5, dim=True))
+        sw = _Switch.alloc().initWithFrame_(self._r(x + w - 18 - 36, y + 20, 36, 22))
+        sw.setBordered_(False)
+        sw.setTitle_("")
+        sw.setTarget_(self)
+        sw.setAction_("onEnhanced:")
+        self.c["enhanced"] = sw
+        v.addSubview_(sw)
+        y += 62 + 18
 
-        rows = [{"title": "设备位置修正 · 自动",
-                 "desc": "已验证设备自动应用；退出后恢复",
-                 "cw": 36, "control": corr}]
-        y = self._group(v, x, y, w, rows, title="位置")
-
-        self.c["edid_status"] = _label("", self._r(x + 20, y, w - 40, 16), size=11, dim=True)
-        v.addSubview_(self.c["edid_status"])
-        self.c["edid_status2"] = _label("", self._r(x + 20, y + 20, w - 40, 16), size=11, dim=True)
-        v.addSubview_(self.c["edid_status2"])
-        self.c["disp_settings_btn"] = _button("系统触控设置…",
-                                               self._r(x + w - 178, y + 44, 158, 26),
-                                               self, "onOpenDispSettings:")
+        # ---- 系统设置入口 (原来飘在外面, 现在也进面板行)
+        self._card(v, y, 62, x=x, w=w)
+        v.addSubview_(_label("系统触控设置", self._r(x + 18, y + 12, w - 140, 18),
+                             size=13, bold=True))
+        v.addSubview_(_label("原生触控需要在系统中开启手指手势",
+                             self._r(x + 18, y + 32, w - 140, 16), size=11.5, dim=True))
+        self.c["disp_settings_btn"] = _button("打开设置",
+                                              self._r(x + w - 18 - 96, y + 17, 96, 28),
+                                              self, "onOpenDispSettings:", small=True)
         v.addSubview_(self.c["disp_settings_btn"])
-        y += 80
-        illustration = _GeometryIllustration.alloc().initWithFrame_(self._r(x + 20, y, 186, 58))
-        v.addSubview_(illustration)
-        v.addSubview_(_label("偏移 → 对齐 · 原理示意，非实测",
-                             self._r(x + 222, y + 19, w - 400, 17), size=11, dim=True))
-        return y + 70
+        return y + 62
 
     @objc.python_method
     def _page_display(self, v, x, w, y):
@@ -2062,40 +2105,138 @@ class SettingsWindow(_Pane):
             self.app._sync_display(force=True)
         except Exception:
             pass
-        y = self._eyebrow(v, x, y, "DISPLAY SETTINGS / 03")
-        y = self._page_head(v, x, w, y, "显示设置",
-                            "设置屏幕输出与桥接笔的光标目标。",
-                            "重新扫描", "onDispRescan:")
-        v.addSubview_(_label("屏幕与坐标", self._r(x, y, w, 18), size=13, bold=True))
-        y += 27
-        self.c["disp_dev"] = _label("屏幕输出 · 分辨率", self._r(x, y, 240, 17), size=12, dim=True)
+        y = self._settings_head(v, x, w, y, "display", "显示器",
+                                "屏幕输出、位置校正与桥接笔的光标目标。",
+                                "重新扫描", "onDispRescan:")
+
+        # ---- 屏幕输出
+        y = self._section_label(v, x, y, "屏幕输出")
+        self._card(v, y, 96, x=x, w=w)
+        self.c["disp_dev"] = _label("屏幕输出 · 分辨率", self._r(x + 18, y + 12, 260, 16),
+                                    size=11, dim=True)
         v.addSubview_(self.c["disp_dev"])
-        self.c["disp_summary"] = _label("正在扫描…", self._r(x, y + 23, w - 130, 19), size=14, bold=True)
+        self.c["disp_summary"] = _label("正在扫描…", self._r(x + 18, y + 30, w - 180, 22),
+                                        size=16, bold=True)
         v.addSubview_(self.c["disp_summary"])
-        self.c["mode_change"] = _button("更改…", self._r(x + w - 108, y + 15, 108, 28), self, "onModePanel:")
+        self.c["disp_hint"] = _label("", self._r(x + 18, y + 58, w - 180, 16), size=11, dim=True)
+        v.addSubview_(self.c["disp_hint"])
+        self.c["mode_change"] = _button("更改…", self._r(x + w - 18 - 96, y + 34, 96, 28),
+                                        self, "onModePanel:", small=True)
         v.addSubview_(self.c["mode_change"])
         self._build_mode_panel()
-        y += 54
-        self.c["disp_hint"] = _label("", self._r(x, y, w, 16), size=11, dim=True)
-        v.addSubview_(self.c["disp_hint"])
-        y += 26
-        v.addSubview_(_label("笔的光标基准屏", self._r(x, y + 3, 166, 18), size=13, bold=True))
-        self.c["target_auto"] = _button("自动", self._r(x + 176, y, 68, 26), self, "onTargetAuto:")
+        y += 96 + 18
+
+        # ---- 笔的光标基准屏
+        y = self._section_label(v, x, y, "笔的光标基准屏")
+        self._card(v, y, 62, x=x, w=w)
+        v.addSubview_(_label("光标落在哪块屏", self._r(x + 18, y + 12, 200, 18),
+                             size=13, bold=True))
+        self.c["target_note"] = _label("仅影响桥接笔；不改变系统原生手指映射",
+                                       self._r(x + 18, y + 32, w - 340, 16), size=11.5, dim=True)
+        v.addSubview_(self.c["target_note"])
+        self.c["target_auto"] = _button("自动", self._r(x + w - 18 - 170 - 8 - 62, y + 17, 62, 28),
+                                        self, "onTargetAuto:", small=True)
         v.addSubview_(self.c["target_auto"])
-        self.c["target"] = _popup(self._r(x + 256, y, w - 256, 26), [t for _, t in self.app.target_choices()])
+        self.c["target"] = _MenuChoiceButton.alloc().initWithFrame_(
+            self._r(x + w - 18 - 170, y + 17, 170, 28))
+        self.c["target"].setBordered_(False)
+        self.c["target"].addItemsWithTitles_([t for _, t in self.app.target_choices()])
         self.c["target"].setTarget_(self)
         self.c["target"].setAction_("onTarget:")
         self.c["target"].setToolTip_("仅影响桥接笔的坐标；不改变系统原生手指映射。")
         v.addSubview_(self.c["target"])
-        y += 36
-        self._preview(v, "monitor_preview", self._r(x, y, w, 150))
-        y += 160
-        self.c["target_result"] = _label("", self._r(x, y, w, 18), size=12, bold=True)
+        y += 62 + 18
+
+        # ---- 屏幕排列预览
+        self._card(v, y, 214, x=x, w=w)
+        self.c["target_result"] = _label("", self._r(x + 18, y + 12, w - 36, 18),
+                                         size=12, bold=True)
         v.addSubview_(self.c["target_result"])
-        self.c["target_note"] = _label("", self._r(x, y + 26, w, 18), size=11, dim=True)
-        v.addSubview_(self.c["target_note"])
-        y += 55
-        return y
+        v.addSubview_(_label("高亮 = 引擎当前光标基准屏，示意比例",
+                             self._r(x + 18, y + 32, w - 36, 16), size=11, dim=True))
+        self._preview(v, "monitor_preview", self._r(x + 18, y + 56, w - 36, 146))
+        y += 214 + 18
+
+        # ---- 位置
+        y = self._section_label(v, x, y, "位置")
+        self._card(v, y, 62, x=x, w=w)
+        v.addSubview_(_label("设备位置修正 · 自动", self._r(x + 18, y + 12, w - 90, 18),
+                             size=13, bold=True))
+        v.addSubview_(_label("已验证设备自动应用；退出后恢复",
+                             self._r(x + 18, y + 32, w - 90, 16), size=11.5, dim=True))
+        corr = _Switch.alloc().initWithFrame_(self._r(x + w - 18 - 36, y + 20, 36, 22))
+        corr.setBordered_(False)
+        corr.setTitle_("")
+        corr.setTarget_(self)
+        corr.setAction_("onCorr:")
+        self.c["edid_correct"] = corr
+        v.addSubview_(corr)
+        y += 62 + 12
+        self.c["edid_status"] = _label("", self._r(x + 2, y, w - 4, 16), size=11, dim=True)
+        v.addSubview_(self.c["edid_status"])
+        self.c["edid_status2"] = _label("", self._r(x + 2, y + 20, w - 4, 16), size=11, dim=True)
+        v.addSubview_(self.c["edid_status2"])
+        return y + 44
+
+    _TILE_TINTS = {
+        "touchcanvas": ((0.93, 0.42, 0.35), "note.text"),
+        "touchkeys": ((0.30, 0.45, 0.80), "keyboard"),
+        "touchbar": ((0.45, 0.35, 0.70), "slider.horizontal.3"),
+        "aiworkshop": ((0.16, 0.52, 0.55), "sparkles"),
+    }
+
+    @objc.python_method
+    def _plugin_tile(self, pid, meta, size=54.0):
+        """设计稿的 54pt 图标块: 淡色底 + 系统符号; 有预览图时点按放大。"""
+        try:
+            rgb, symbol = self._TILE_TINTS.get(
+                pid, ((0.42, 0.45, 0.50), meta.get("symbol") or "puzzlepiece.extension"))
+            if meta.get("symbol"):
+                symbol = meta["symbol"]
+            tint = NSColor.colorWithCalibratedRed_green_blue_alpha_(rgb[0], rgb[1], rgb[2], 1.0)
+            btn = _FirstMouseButton.alloc().initWithFrame_(NSMakeRect(0, 0, size, size))
+            btn.setTitle_("")
+            btn.setBordered_(False)
+            btn.setWantsLayer_(True)
+            btn.layer().setCornerRadius_(13.0)
+            btn.layer().setMasksToBounds_(True)
+            btn.layer().setBackgroundColor_(tint.colorWithAlphaComponent_(0.13).CGColor())
+            try:
+                from Quartz import CAGradientLayer
+                grad = CAGradientLayer.layer()
+                grad.setFrame_(NSMakeRect(0, 0, size, size))
+                grad.setColors_([NSColor.whiteColor().colorWithAlphaComponent_(0.5).CGColor(),
+                                 tint.colorWithAlphaComponent_(0.10).CGColor()])
+                btn.layer().insertSublayer_atIndex_(grad, 0)
+            except Exception:
+                pass
+            img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, None)
+            if img is not None:
+                try:
+                    from AppKit import NSImageSymbolConfiguration
+                    img = img.imageWithSymbolConfiguration_(
+                        NSImageSymbolConfiguration.configurationWithPointSize_weight_(24.0, 0.3))
+                except Exception:
+                    pass
+                iv = NSImageView.alloc().initWithFrame_(
+                    NSMakeRect((size - 26) / 2, (size - 26) / 2, 26, 26))
+                iv.setImage_(img)
+                iv.setContentTintColor_(tint)
+                iv.setAccessibilityElement_(False)
+                btn.addSubview_(iv)
+            try:
+                import plugin_icons
+                has_preview = pid in plugin_icons.ICONS
+            except Exception:
+                has_preview = False
+            if has_preview:
+                btn.setTarget_(self)
+                btn.setAction_("onPluginPreview:")
+                btn.setRepresentedObject_(pid)
+                btn.setToolTip_("查看界面预览")
+            return btn
+        except Exception:
+            return None
 
     @objc.python_method
     def _plugin_icon(self, pid, w=96.0, h=64.0):
@@ -2148,12 +2289,46 @@ class SettingsWindow(_Pane):
         return y + avail
 
     @objc.python_method
+    def _extensions_head(self, v, x, w, y):
+        """扩展页页头: 短横 + EXTENSIONS + 30pt 标题 (设计稿的 eyebrow / h1)。"""
+        v.addSubview_(_fill_view(self._r(x, y + 6, 14, 2), brand_color(), ident="line"))
+        v.addSubview_(_label("EXTENSIONS", self._r(x + 22, y, 180, 14), size=10, bold=True,
+                             color=_color("secondaryLabelColor")))
+        self.c["page_title"] = _label("为触控而生的工具", self._r(x, y + 18, w - 160, 40),
+                                      size=30, bold=True)
+        v.addSubview_(self.c["page_title"])
+        v.addSubview_(_label("按需安装，保持主程序轻量。插件与第三方工具各自独立。",
+                             self._r(x, y + 60, w - 150, 20), size=13, dim=True))
+        self.c["head_btn"] = _button("检查更新", self._r(x + w - 104, y + 34, 104, 32),
+                                     self, "onMarketCheck:", small=True)
+        icon = _icon("arrow.clockwise", 12)
+        if icon is not None:
+            icon.setFrame_(NSMakeRect(12, 10, 12, 12))
+            self.c["head_btn"].addSubview_(icon)
+        self.c["head_btn"].setTitle_("        检查更新")
+        v.addSubview_(self.c["head_btn"])
+        return y + 92
+
+    @objc.python_method
     def _page_plugins(self, v, x, w, y, bottom):
         """固定页头，仅滚动插件与工具列表。"""
-        y = self._eyebrow(v, x, y, "PLUGINS & TOOLS / 05")
-        y = self._page_head(v, x, w, y, "插件与工具",
-                            "插件按需安装：从 Release 下载并校验 SHA256；检查更新只读发版信息，不会自动装。",
-                            "检查更新", "onMarketCheck:")
+        y = self._extensions_head(v, x, w, y)
+        active = getattr(self, "_extension_filter", 0)
+        for i, title in enumerate(("全部", "已安装", "第三方工具")):
+            button = _FilterButton.alloc().initWithFrame_(self._r(x + i * 78, y, 74, 34))
+            button.setButtonType_(NSButtonTypeMomentaryChange)
+            button.setBordered_(False)
+            button.setTitle_(title)
+            button.setFont_(NSFont.systemFontOfSize_weight_(13, 0.5 if active == i else 0.25))
+            button.setState_(1 if active == i else 0)
+            button.setTarget_(self)
+            button.setAction_("onExtensionFilter:")
+            button.setTag_(i)
+            v.addSubview_(button)
+            self.c["extension_filter_%d" % i] = button
+        y += 40
+        v.addSubview_(_line_view(self._r(x, y, w, 1)))
+        y += 8
         scroll = NSScrollView.alloc().initWithFrame_(self._r(x - 6, y, w + 28, bottom - y))
         scroll.setDrawsBackground_(False)
         scroll.setHasVerticalScroller_(True)
@@ -2162,8 +2337,6 @@ class SettingsWindow(_Pane):
         doc = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, width, self._H))
         end = self._market_cards(doc, 6, w, 6)
         height = max(end, scroll.contentSize().height)
-        # _r() lays out from the top of the window; translate the finished
-        # rows into the scroll document's own bottom-left coordinate space.
         for row in doc.subviews():
             origin = row.frame().origin
             row.setFrameOrigin_((origin.x, origin.y + height - self._H))
@@ -2177,13 +2350,86 @@ class SettingsWindow(_Pane):
         scroll.reflectScrolledClipView_(clip)
 
     @objc.python_method
+    def _extension_group(self, v, x, w, y, title, count):
+        width = self._text_width(title, 13.5, True)
+        label = _label(title, self._r(x, y + 4, max(20.0, width + 2), 18), size=13.5, bold=True)
+        v.addSubview_(label)
+        v.addSubview_(_label(str(count), self._r(x + width + 8, y + 6, 40, 16),
+                             size=11, dim=True))
+        return y + 30
+
+    @objc.python_method
+    def _extension_row_actions(self, v, x, w, y, pid, rec, shown, local):
+        """右对齐的一排操作: 打开 / 更新 / ⋯ 或 安装 / ↗。"""
+        right = x + w
+        menu = _IconButton.alloc().initWithFrame_(self._r(right - 30, y + 33, 30, 30))
+        menu.setTitle_("")
+        menu.setBordered_(False)
+        menu.setToolTip_("更多操作")
+        menu.setAccessibilityLabel_("更多操作")
+        ic = _icon("ellipsis", 14)
+        if ic is not None:
+            ic.setFrame_(NSMakeRect(8, 8, 14, 14))
+            menu.addSubview_(ic)
+        if rec:
+            menu.setTarget_(self)
+            menu.setAction_("onMarketMenuPid:")
+            menu.setRepresentedObject_(pid)
+            self.c["mk_%s_del" % pid] = menu
+            v.addSubview_(menu)
+            if not local:
+                upd = _button("更新", self._r(right - 30 - 8 - 62, y + 33, 62, 30),
+                              self, "onMarketUpdatePid:", small=True, dark=True)
+                upd.setRepresentedObject_(pid)
+                self.c["mk_%s_upd" % pid] = upd
+                v.addSubview_(upd)
+                open_x = right - 30 - 8 - 62 - 8 - 64
+            else:
+                open_x = right - 30 - 8 - 64
+            main = _button("收起" if shown else "打开", self._r(open_x, y + 33, 64, 30),
+                           self, "onMarketTogglePid:", small=True)
+            main.setRepresentedObject_(pid)
+            self.c["mk_%s_main" % pid] = main
+            v.addSubview_(main)
+            return open_x
+        # 未安装: 安装 (ink) + 发行页图标
+        link = _IconButton.alloc().initWithFrame_(self._r(right - 30, y + 33, 30, 30))
+        link.setTitle_("")
+        link.setBordered_(False)
+        link.setToolTip_("打开项目主页")
+        link.setAccessibilityLabel_("打开项目主页")
+        ic = _icon("arrow.up.right", 13)
+        if ic is not None:
+            ic.setFrame_(NSMakeRect(8, 8, 13, 13))
+            link.addSubview_(ic)
+        link.setTarget_(self)
+        link.setAction_("onMarketOpenPid:")
+        link.setRepresentedObject_(pid)
+        self.c["mk_%s_open" % pid] = link
+        v.addSubview_(link)
+        install_x = right - 30 - 8 - 74
+        install = _button("安装", self._r(install_x, y + 33, 74, 30), self,
+                          "onMarketInstallPid:", small=True, dark=True)
+        install.setRepresentedObject_(pid)
+        self.c["mk_%s_main" % pid] = install
+        v.addSubview_(install)
+        return install_x
+
+    @objc.python_method
     def _market_cards(self, v, x, w, y):
         import dptouch_plugin as PLUG
         busy = getattr(self.app, "_plug_busy", "") or ""
         ctls = getattr(self.app, "_plug_ctls", {}) or {}
-        for meta in PLUG.registry():
+        active = getattr(self, "_extension_filter", 0)
+        records = [(meta, PLUG.installed(meta["id"])) for meta in PLUG.registry()]
+        installed = [pair for pair in records if pair[1]]
+        pending = [pair for pair in records if not pair[1]]
+        tools = PLUG.tools() if active != 1 else []
+
+        def plugin_row(meta, rec):
+            nonlocal y
             pid = meta["id"]
-            rec = PLUG.installed(pid)
+            local = meta.get("source") == "local"
             ctl = ctls.get(pid)
             try:
                 _pm = PLUG.page_meta(pid)
@@ -2191,173 +2437,130 @@ class SettingsWindow(_Pane):
                 _pm = None
             shown = (self.page == "plugin:%s" % pid) if _pm else (
                 ctl is not None and bool(getattr(ctl, "is_visible", False)))
-            card_h = 88.0
-            self._card(v, y, card_h, x, w)
-
-            icon = self._plugin_icon(pid, 96.0, 64.0)
-            if icon is not None:
-                icon.setFrame_(self._r(x + 20, y + 12, 96, 64))
-                v.addSubview_(icon)
-
-            tx = x + 20 + 96 + 16
-            tw = x + w - 20 - tx
-
-            local = meta.get("source") == "local"
-            v.addSubview_(_label("%s · %s" % (meta["name"], meta["brand"]),
-                                 self._r(tx, y + 8, tw - 150, 20), size=15, bold=True))
-
-            if busy == "check":
-                st, col = "正在检查…", _color("secondaryLabelColor")
-            elif busy == "install":
-                st, col = "正在安装…", brand_color()
+            row_h = 92.0
+            tile = self._plugin_tile(pid, meta, 54.0)
+            if tile is not None:
+                tile.setFrame_(self._r(x + 2, y + 18, 54, 54))
+                v.addSubview_(tile)
+            tx = x + 72
+            _nw = self._text_width(meta["name"], 14.0, True) + 6.0
+            v.addSubview_(_label(meta["name"], self._r(tx, y + 14, max(24.0, _nw), 20),
+                                 size=14, bold=True))
+            v.addSubview_(_label(meta["brand"], self._r(tx + _nw + 4, y + 17, 160, 16),
+                                 size=11, dim=True))
+            v.addSubview_(_label(meta["blurb"], self._r(tx, y + 36, w - 300, 16),
+                                 size=12, dim=True))
+            if busy == "install" and not rec:
+                status, col = "正在安装…", brand_color()
             elif rec:
-                st, col = "已安装 %s" % rec.get("version", "?"), _color("systemGreenColor")
+                status, col = "已安装 %s" % rec.get("version", "?"), _color("systemGreenColor")
+                if local:
+                    status = "本地插件 · 已在主界面"
+            elif busy == "check":
+                status, col = "正在检查…", _color("secondaryLabelColor")
             else:
-                st, col = "未安装", _color("secondaryLabelColor")
-            v.addSubview_(_label(st, self._r(x + w - 20 - 150, y + 10, 150, 18),
-                                 size=12, color=col, right=True))
+                status, col = "未安装", _color("secondaryLabelColor")
+            v.addSubview_(_label(status, self._r(tx, y + 55, w - 300, 16), size=11, color=col))
+            self._extension_row_actions(v, x, w, y, pid, rec, shown, local)
+            v.addSubview_(_line_view(self._r(x, y + row_h, w, 1)))
+            y += row_h
 
-            v.addSubview_(_label(meta["blurb"], self._r(tx, y + 28, tw, 16), size=11, dim=True))
-            if local:
-                v.addSubview_(_label("本地插件 · 由 AI 许愿工坊生成，代码在本机",
-                                     self._r(tx, y + 44, tw, 12), size=10, dim=True))
-            elif pid == "touchcanvas":
-                v.addSubview_(_label("来源" + meta["repo"], self._r(tx, y + 44, tw, 12), size=10, dim=True))
-            else:
-                v.addSubview_(_label("来源 %s · 安装前校验发版正文里的 SHA256" % meta["repo"],
-                                     self._r(tx, y + 44, tw, 12), size=10, dim=True))
-
-            by = y + 58
-            if rec:
-                self.c["mk_%s_main" % pid] = _button(
-                    "收起" if shown else "显示", self._r(tx, by, 84, 26), self, "onMarketTogglePid:",
-                    primary=not shown, small=True)
-                self.c["mk_%s_main" % pid].setRepresentedObject_(pid)
-                v.addSubview_(self.c["mk_%s_main" % pid])
-                if not local:
-                    self.c["mk_%s_upd" % pid] = _button(
-                        "更新", self._r(tx + 92, by, 84, 26), self, "onMarketUpdatePid:")
-                    self.c["mk_%s_upd" % pid].setRepresentedObject_(pid)
-                    v.addSubview_(self.c["mk_%s_upd" % pid])
-                self.c["mk_%s_del" % pid] = _button(
-                    "卸载", self._r(tx + 184, by, 84, 26), self, "onMarketUninstallPid:",
-                    danger=True)
-                self.c["mk_%s_del" % pid].setRepresentedObject_(pid)
-                v.addSubview_(self.c["mk_%s_del" % pid])
-            else:
-                self.c["mk_%s_main" % pid] = _button(
-                    "安装", self._r(tx, by, 96, 26), self, "onMarketInstallPid:",
-                    primary=True, small=True)
-                self.c["mk_%s_main" % pid].setRepresentedObject_(pid)
-                v.addSubview_(self.c["mk_%s_main" % pid])
-
-            if not local:
-                self.c["mk_%s_open" % pid] = _button(
-                    "发行页 ↗", self._r(x + w - 20 - 92, by, 92, 26), self, "onMarketOpenPid:")
-                self.c["mk_%s_open" % pid].setRepresentedObject_(pid)
-                v.addSubview_(self.c["mk_%s_open" % pid])
-
-            y += card_h + 10
-
-        # ---- 外部工具：不装进 App，只给官方下载/官网 ----
-        tlist = PLUG.tools()
-        if tlist:
-            y += 6
-            v.addSubview_(_label("工具", self._r(x, y, w, 18), size=13, bold=True))
-            y += 24
-        for tmeta in tlist:
+        def tool_row(tmeta):
+            nonlocal y
             tid = tmeta["id"]
             tbusy = getattr(self.app, "_tool_busy", "") == tid
             done, total = getattr(self.app, "_tool_progress", (0, 0))
-            card_h = 88.0
-            self._card(v, y, card_h, x, w)
-
-            _shot = tmeta.get("shot")
-            icon = self._shot_button(_shot, tid, 96.0, 64.0) if _shot else None
-            if icon is None:
-                icon = self._tool_icon(tid, 64.0) or self._symbol_icon(tmeta.get("symbol") or "display")
-            if icon is not None:
-                # 图标槽固定 96pt：64pt 图标居中，保证所有工具卡的文字列对齐
-                ix = x + 20 if _shot else x + 20 + 16
-                icon.setFrame_(self._r(ix, y + 12, 96.0 if _shot else 64.0, 64))
-                v.addSubview_(icon)
-
-            tx = x + 20 + 96 + 16
-            tw = x + w - 20 - tx
-            _nw = self._text_width(tmeta["name"], 15.0, True) + 8.0
-            _nw = min(_nw, tw - 70)          # 给标签留位，但不截断标题
-            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 8, _nw, 20), size=15, bold=True))
+            row_h = 96.0
+            tile = self._plugin_tile(tid, tmeta, 54.0)
+            if tile is not None:
+                tile.setFrame_(self._r(x + 2, y + 20, 54, 54))
+                v.addSubview_(tile)
+            tx = x + 72
+            _nw = self._text_width(tmeta["name"], 14.0, True) + 6.0
+            _nw = min(_nw, w - 300)
+            v.addSubview_(_label(tmeta["name"], self._r(tx, y + 12, _nw, 20), size=14, bold=True))
             tag = self._tag_badge(tmeta.get("tag") or "")
             if tag is not None:
-                tag.setFrame_(self._r(tx + _nw + 8, y + 11, 56, 16))
+                tag.setFrame_(self._r(tx + _nw + 6, y + 15, 56, 16))
                 v.addSubview_(tag)
-            # 官方说明是一整句, 长度随文案变; 按宽度折成两行, 免得被裁
             _f = NSFont.systemFontOfSize_(11.0)
-            for _i, _ln in enumerate(self._split_two(tmeta["blurb"], _f, tw)):
-                v.addSubview_(_label(_ln, self._r(tx, y + 30 + _i * 14, tw, 14), size=11, dim=True))
-
-            by = y + 58
+            for _i, _ln in enumerate(self._split_two(tmeta["blurb"], _f, w - 300)):
+                v.addSubview_(_label(_ln, self._r(tx, y + 36 + _i * 15, w - 300, 15),
+                                     size=11, dim=True))
+            right = x + w
             _link_only = tmeta.get("kind") == "link"
-            if not _link_only:
-                if tbusy and total:
-                    title = "下载中… %d%%" % int(done * 100 / total)
-                elif tbusy:
-                    title = "下载中…"
-                else:
-                    title = "下载"
-                self.c["mk_%s_dl" % tid] = _button(title, self._r(tx, by, 110, 26),
-                                                  self, "onToolDownload:")
-                self.c["mk_%s_dl" % tid].setRepresentedObject_(tid)
-                self.c["mk_%s_dl" % tid].setEnabled_(not tbusy)
-                v.addSubview_(self.c["mk_%s_dl" % tid])
-
             if _link_only:
-                # 链接型：主操作放左（与其它工具卡的「下载」同列），发行页放右
-                self.c["mk_%s_main" % tid] = _button(
-                    "项目主页 ↗", self._r(tx, by, 110, 26), self, "onToolOpen:")
-                self.c["mk_%s_main" % tid].setRepresentedObject_(tid)
-                v.addSubview_(self.c["mk_%s_main" % tid])
-                if tmeta.get("release"):
-                    self.c["mk_%s_rel" % tid] = _button(
-                        "发行页 ↗", self._r(x + w - 20 - 96, by, 96, 26),
-                        self, "onToolRelease:")
-                    self.c["mk_%s_rel" % tid].setRepresentedObject_(tid)
-                    v.addSubview_(self.c["mk_%s_rel" % tid])
+                main = _button("项目主页", self._r(right - 8 - 96, y + 34, 96, 30),
+                               self, "onToolOpen:", small=True)
+                main.setRepresentedObject_(tid)
+                self.c["mk_%s_main" % tid] = main
+                v.addSubview_(main)
+                rel_x = right - 8 - 96 - 8 - 84
+                rel = _button("发行页 ↗", self._r(rel_x, y + 34, 84, 30),
+                              self, "onToolRelease:", small=True)
+                rel.setRepresentedObject_(tid)
+                self.c["mk_%s_rel" % tid] = rel
+                v.addSubview_(rel)
+                y += row_h
+                v.addSubview_(_line_view(self._r(x, y, w, 1)))
+                return
+            title = "下载中… %d%%" % int(done * 100 / total) if tbusy and total else (
+                "下载中…" if tbusy else "下载")
+            dl = _button(title, self._r(right - 8 - 96, y + 34, 96, 30),
+                         self, "onToolDownload:", small=True, dark=True)
+            dl.setRepresentedObject_(tid)
+            dl.setEnabled_(not tbusy)
+            self.c["mk_%s_dl" % tid] = dl
+            v.addSubview_(dl)
+            site = _button("官网 ↗", self._r(right - 8 - 96 - 8 - 76, y + 34, 76, 30),
+                           self, "onToolOpen:", small=True)
+            site.setRepresentedObject_(tid)
+            self.c["mk_%s_site" % tid] = site
+            v.addSubview_(site)
+            y += row_h
+            v.addSubview_(_line_view(self._r(x, y, w, 1)))
+
+        y += 10
+        if active in (0, 1):
+            y = self._extension_group(v, x, w, y, "已安装", len(installed))
+            if installed:
+                for meta, rec in installed:
+                    plugin_row(meta, rec)
             else:
-                self.c["mk_%s_site" % tid] = _button(
-                    "官网 ↗", self._r(x + w - 20 - 92, by, 92, 26), self, "onToolOpen:")
-                self.c["mk_%s_site" % tid].setRepresentedObject_(tid)
-                v.addSubview_(self.c["mk_%s_site" % tid])
-            y += card_h + 10
+                v.addSubview_(_label("尚未安装插件", self._r(x, y + 10, w, 20), size=13, dim=True))
+                y += 44
+            y += 18
+        if active in (0, 1) and pending:
+            y = self._extension_group(v, x, w, y, "可探索的插件", len(pending))
+            for meta, rec in pending:
+                plugin_row(meta, rec)
+            y += 18
+        if active in (0, 2) and tools:
+            y = self._extension_group(v, x, w, y, "第三方工具", len(tools))
+            for tmeta in tools:
+                tool_row(tmeta)
+        return y + 14
 
-        return y + 10
-
-    @objc.python_method
     def _page_runtime(self, v, x, w, y):
-        y = self._eyebrow(v, x, y, "APP SETTINGS / 06")
-        y = self._page_head(v, x, w, y, "运行与诊断", "后台行为、启动方式与问题排查。",
-                            "高级选项", "onAdvanced:")
-        v.addSubview_(_label("常规", self._r(x, y, 200, 16), size=11, bold=True,
+        y = self._settings_head(v, x, w, y, "waveform.path", "诊断",
+                                "查看运行状态与排查问题。", "查看日志", "onLog:")
+        v.addSubview_(_label("日志", self._r(x, y, 200, 16), size=11, bold=True,
                              color=_color("secondaryLabelColor")))
         y += 16 + 10
         v.addSubview_(_line_view(self._r(x, y, w, 1)))
         y += 1
-        for key, title, sub, act in (
-                ("enable", "笔桥接", "将触控笔输入转换为 Mac 鼠标行为", "onEnable:"),
-                ("autostart", "开机自启", "登录 macOS 后自动运行", "onAutostart:"),
-                ("debug", "详细日志", "记录设备检测与输入映射的诊断信息", "onDebug:")):
-            v.addSubview_(_label(title, self._r(x, y + 16, 300, 18), size=13, bold=True))
-            v.addSubview_(_label(sub, self._r(x, y + 36, w - 185, 15), size=11, dim=True))
-            self.c[key] = _Switch.alloc().initWithFrame_(self._r(x + w - 36, y + 20, 36, 22))
-            self.c[key].setBordered_(False)
-            self.c[key].setTitle_("")
-            self.c[key].setTarget_(self)
-            self.c[key].setAction_(act)
-            v.addSubview_(self.c[key])
-            self._preview(v, "state_" + key, self._r(x + w - 170, y + 15, 115, 32))
-            v.addSubview_(_line_view(self._r(x, y + 58, w, 1)))
-            y += 58
-        y += 18
+        v.addSubview_(_label("详细日志", self._r(x, y + 16, 300, 18), size=13, bold=True))
+        v.addSubview_(_label("记录设备检测与输入映射的诊断信息",
+                             self._r(x, y + 36, w - 185, 15), size=11, dim=True))
+        self.c["debug"] = _Switch.alloc().initWithFrame_(self._r(x + w - 36, y + 20, 36, 22))
+        self.c["debug"].setBordered_(False)
+        self.c["debug"].setTitle_("")
+        self.c["debug"].setTarget_(self)
+        self.c["debug"].setAction_("onDebug:")
+        v.addSubview_(self.c["debug"])
+        self._preview(v, "state_debug", self._r(x + w - 170, y + 15, 115, 32))
+        v.addSubview_(_line_view(self._r(x, y + 58, w, 1)))
+        y += 58 + 18
         v.addSubview_(_label("诊断", self._r(x, y, 200, 16), size=11, bold=True,
                              color=_color("secondaryLabelColor")))
         y += 16 + 10
@@ -2393,7 +2596,7 @@ class SettingsWindow(_Pane):
         v.addSubview_(_line_view(self._r(x, y + 60, w, 1)))
         y += 60
         v.addSubview_(_label("启动引导", self._r(x, y + 16, 300, 18), size=13, bold=True))
-        v.addSubview_(_label("重看欢迎、权限、连接与完成四步",
+        v.addSubview_(_label("欢迎、权限、连接与完成四步",
                              self._r(x, y + 36, 420, 15), size=11, dim=True))
         self.c["onboarding"] = _button("打开引导", self._r(x + w - 108, y + 16, 108, 26),
                                        self, "onOnboarding:")
@@ -2588,6 +2791,23 @@ class SettingsWindow(_Pane):
     def onToolRelease_(self, sender):
         self.app.actToolRelease_(sender.representedObject())
 
+    def onMarketMenuPid_(self, sender):
+        """行尾 ⋯: 项目主页 / 卸载 (设计稿的更多菜单)。"""
+        from AppKit import NSMenu, NSMenuItem
+        pid = sender.representedObject()
+        menu = NSMenu.alloc().initWithTitle_("")
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("项目主页", "onMarketOpenPid:", "")
+        item.setTarget_(self)
+        item.setRepresentedObject_(pid)
+        menu.addItem_(item)
+        menu.addItem_(NSMenuItem.separatorItem())
+        drop = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("卸载", "onMarketUninstallPid:", "")
+        drop.setTarget_(self)
+        drop.setRepresentedObject_(pid)
+        menu.addItem_(drop)
+        pt = NSMakePoint(0, sender.bounds().size.height + 4)
+        menu.popUpMenuPositioningItem_atLocation_inView_(None, pt, sender)
+
     def onMarketOpenPid_(self, sender):
         import dptouch_plugin as PLUG
         from Foundation import NSURL
@@ -2662,10 +2882,36 @@ class SettingsWindow(_Pane):
                 ctl is not None and bool(getattr(ctl, "is_visible", False)))
             b.setTitle_("收起" if shown else "显示")
 
+    def onPrefsGeneral_(self, sender):
+        PR.on_general(self, sender)
+
+    def onPrefsAppearance_(self, sender):
+        PR.on_appearance(self, sender)
+
+    def onPrefsPermission_(self, sender):
+        PR.on_permission(self, sender)
+
+    def onPrefsPenMode_(self, sender):
+        PR.on_pen_mode(self, sender)
+
+    def onExtensionFilter_(self, sender):
+        if sender.tag() != getattr(self, "_extension_filter", 0):
+            self._extension_filter = sender.tag()
+            self.c.pop("market_scroll", None)  # filter results start at their top
+            self._relayout(animate=False)
+
     def onNav_(self, sender):
-        """侧栏切页 (⌘1–6 同效)。整窗重建 —— 和权限态切换走同一条路。"""
+        """顶部导航和深链共用一个路由；记住上次打开的设置分类。"""
         key = getattr(sender, "key", "")
+        if key.startswith("tab:"):
+            target = key[4:]
+            if target == top_destination(self.page):
+                return
+            key = {"device": "overview", "extensions": "plugins",
+                   "settings": getattr(self, "_settings_page", "general")}.get(target, "")
         if key and key != self.page:
+            if top_destination(key) == "settings":
+                self._settings_page = key
             self.page = key
             self._relayout(animate=False)
 
@@ -2674,10 +2920,7 @@ class SettingsWindow(_Pane):
         from AppKit import NSApp, NSAppearance
         try:
             dark = "Dark" in str(NSApp.effectiveAppearance().name())
-            NSApp.setAppearance_(NSAppearance.appearanceNamed_(
-                "NSAppearanceNameAqua" if dark else "NSAppearanceNameDarkAqua"))
-            # 底色是烘焙进 CALayer 的，切外观后必须整窗重建
-            self._relayout(animate=False)
+            self.app.set_appearance_mode("light" if dark else "dark")
             self.toast("已切换为%s外观" % ("浅色" if dark else "深色"))
         except Exception as e:
             self.app.log("切换外观失败: %r" % (e,))
@@ -2888,12 +3131,17 @@ class SettingsWindow(_Pane):
             return
         mode_main, mode_detail = input_mode_text(st or {}, a.enabled)
         route = get("selected_mode")
+        if "toolbar_status" in self.c:
+            running = bool(get("running")) and get("rc") == 0
+            self.c["toolbar_status"].setStringValue_("● 后台运行中" if running else
+                                                     "○ 等待权限" if a.enabled else "○ 桥接已暂停")
+            self.c["toolbar_status"].setTextColor_(_color("systemGreenColor" if running else
+                                                         "secondaryLabelColor"))
         for key, text in (("ov_mode", mode_main), ("ov_mode_detail", mode_detail),
                           ("ov_hero", "设备已连接。" if get("devices") else "等待设备接入。"),
                           ("sum_scope", "当前笔与手指手势配置" if route == "legacy" else "当前笔手势配置"),
-                          ("mapping_title", "手势映射" if route == "legacy" else "笔手势映射"),
                           ("mapping_scope", "手指手势由系统处理，以下设置仅影响笔" if route == "native" else
-                           "以下设置影响笔与兼容手指触控" if route == "legacy" else "以下设置仅影响笔"),
+                           "以下手势也会应用于兼容模拟的手指触控" if route == "legacy" else "以下设置仅影响笔"),
                           ("enhanced_hint", "系统原生处理" if route == "native" else "应用兼容模拟" if route == "legacy" else "仅笔 · 未接入手指接口"),
                           ("ov_touch_sub", "需开启系统触控手势" if route == "native" else "不修改系统手势设置")):
             if key in self.c:
@@ -2995,7 +3243,8 @@ class SettingsWindow(_Pane):
 
             for g, _t, opts, _d in BIND_ROWS:
                 if ("bind_%s" % g) in self.c:
-                    self._select(self.c["bind_%s" % g], list(opts), binds.get(g))
+                    # 动作按钮不是下拉: 标题与可用性由 _apply_gesture_lock 统一写
+                    pass
             if "nat" in self.c:
                 self._select(self.c["nat"], [k for k, _ in NAT_LABELS], a.cfg["natural"])
                 from dptouch_engine import GAINS
@@ -3048,7 +3297,8 @@ class SettingsWindow(_Pane):
             if "autostart" in self.c:
                 self.c["autostart"].setState_(1 if s["enabled"] else 0)
             self._sync_display()
-        self.c["ver"].setStringValue_("v%s" % self.version)
+        if "ver" in self.c:
+            self.c["ver"].setStringValue_("v%s" % self.version)
         # Visual feedback consumes the same current state as the native controls.
         if "scroll_preview" in self.c:
             natural = a.cfg["natural"] == "on" or (a.cfg["natural"] == "system" and self._sys_natural())
@@ -3106,11 +3356,6 @@ class SettingsWindow(_Pane):
             self.c["mini_disp"].setStringValue_("正常" if _d else "—")
             self.c["mini_touch"].setStringValue_("可用" if get("touch_iface") else "未检测到")
             self.c["mini_events"].setStringValue_("%d" % get("events", 0))
-        if "strip" in self.c:
-            self.c["strip"].setStringValue_(
-                ("设备在线 · %s" % _d[0]) if _d else "等待平板接入")
-            self.c["strip_dot"].setTextColor_(_color("systemGreenColor") if _d
-                                              else _color("tertiaryLabelColor"))
         if "ov_disp" in self.c:
             self.c["ov_disp"].setStringValue_(("%d × %d" % _tgt_wh) if all(_tgt_wh)
                                               else "未识别到平板屏")
@@ -3123,7 +3368,14 @@ class SettingsWindow(_Pane):
         for _g, _t, _o, _dd in BIND_ROWS:
             if ("sum_%s" % _g) in self.c:
                 self.c["sum_%s" % _g].setStringValue_(HB.action_title(_g, binds.get(_g)))
+        if self.page == "gestures":
+            self._apply_gesture_lock()
         # (旧的「详情」按钮已被右上角图标按钮取代, 见 onDetails_)
+        try:
+            WB.refresh(self, st)
+            PR.refresh(self, st, force=force)
+        except Exception as e:
+            self.app.log("新界面刷新失败: %r" % (e,))
 
     @objc.python_method
     def _edid_status_text(self, a, es):
@@ -3405,6 +3657,75 @@ class SettingsWindow(_Pane):
         g, _t, opts, _d = BIND_ROWS[i]
         self.app.set_bind(g, opts[max(0, int(sender.indexOfSelectedItem()))])
         self.refresh_all()
+
+    _BIND_GROUPS = (
+        ("指针与点击", ("left", "right", "middle", "double")),
+        ("滚动与拖拽", ("scroll", "drag")),
+        ("键盘与导航", ("space", "back", "screen")),
+        ("停用", ("none",)),
+    )
+
+    def onBindMenu_(self, sender):
+        """动作按钮: 按语义分组弹出原生菜单 (设计稿的行内选择, 不用下拉框)。"""
+        from AppKit import NSMenu, NSMenuItem
+        g = getattr(sender, "gesture", "")
+        if not g:
+            return
+        opts = set(HB.gesture_actions(g))
+        current = HB.binds_from_cfg(self.app.cfg).get(g)
+        menu = NSMenu.alloc().initWithTitle_("")
+        for heading, actions in self._BIND_GROUPS:
+            keys = [a for a in actions if a in opts]
+            if not keys:
+                continue
+            head = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(heading, None, "")
+            head.setEnabled_(False)
+            menu.addItem_(head)
+            for a in keys:
+                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                    HB.action_title(g, a), "onBindPick:", "")
+                item.setTarget_(self)
+                item.setRepresentedObject_("%s|%s" % (g, a))
+                item.setState_(1 if a == current else 0)
+                menu.addItem_(item)
+            menu.addItem_(NSMenuItem.separatorItem())
+        if menu.numberOfItems():
+            menu.removeItemAtIndex_(menu.numberOfItems() - 1)
+        menu.popUpMenuPositioningItem_atLocation_inView_(
+            None, NSMakePoint(0, sender.bounds().size.height + 4), sender)
+
+    def onBindPick_(self, sender):
+        if self._syncing:
+            return
+        try:
+            g, a = str(sender.representedObject()).split("|", 1)
+        except Exception:
+            return
+        if self.app.cfg.get("pro_pen") is True:
+            return                      # 专业笔接管时导航手势不可改
+        self.app.set_bind(g, a)
+        self.refresh_all()
+
+    @objc.python_method
+    def _apply_gesture_lock(self):
+        """专业笔模式下, 下方触控动作与滚动整体变灰并停用。"""
+        pro = self.app.cfg.get("pro_pen") is True
+        for sv in getattr(self, "_gest_views", []) or []:
+            try:
+                sv.setAlphaValue_(0.45 if pro else 1.0)
+            except Exception:
+                pass
+        binds = HB.binds_from_cfg(self.app.cfg)
+        for g, _t, _o, _d in BIND_ROWS:
+            btn = self.c.get("bind_%s" % g)
+            if btn is not None:
+                btn.setTitle_(HB.action_title(g, binds.get(g)))
+                btn.setEnabled_(not pro)
+                btn.setNeedsDisplay_(True)
+        if pro:                      # 反方向不抢现有可用性判定 (滚动未绑定时本来就是灰的)
+            for key in ("nat", "gain", "gain_default"):
+                if key in self.c:
+                    self.c[key].setEnabled_(False)
 
     def onResetBinds_(self, sender):
         self.app.reset_binds()

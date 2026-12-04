@@ -68,7 +68,8 @@ fi
 
 echo "==> 语法检查"
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
-  src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
+  src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py \
+  src/dptouch_workbench.py src/dptouch_workbench_art.py src/dptouch_preferences.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
 
 # 原生 EDID 助手: 必须编译成功且自检通过, 否则直接失败 —— 不能静默吞掉。
 # 助手派生自 github.com/arlint/vedid (MIT, tools/native/LICENSE), 职责:
@@ -101,6 +102,7 @@ echo "==> import 检查 (打之前先能导入)"
 import sys
 sys.path.insert(0, "src")
 import dptouch, dptouch_edid, dptouch_calibration, dptouch_engine, dptouch_display, dptouch_window
+import dptouch_workbench, dptouch_workbench_art, dptouch_preferences
 import dptouch_autostart, dptouch_update, dptouch_mode, hid_bridge
 import dptouch_edid as ED
 # 模块能导入 + 纯逻辑可用 (不碰显示器): 非法 EDID 必须被拒
@@ -157,6 +159,8 @@ echo "==> PyInstaller 打包"
   --hidden-import struct --hidden-import threading \
   --hidden-import dptouch_sdk \
   --hidden-import dptouch_onboarding \
+  --hidden-import dptouch_workbench --hidden-import dptouch_workbench_art \
+  --hidden-import dptouch_preferences \
   --hidden-import dptouch_art --hidden-import dptouch_motion \
   --hidden-import dptouch_touchviz \
   --hidden-import plugin_icons \

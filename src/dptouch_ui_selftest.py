@@ -30,7 +30,7 @@ def verify_native_controls(app, report):
                 with patch.object(module, 'CFG_PATH', str(config)), patch.object(module, '_migrate_legacy_paths'):
                     assert module.load_cfg()['edid_correct'] is expected
                 assert json.loads(config.read_text()) == raw
-        win.page = 'touch'
+        win.page = 'display'
         win._relayout(animate=False)
         assert '设备位置修正' in win.c['edid_status'].stringValue()
         forbidden = ('测量', '标定', '校准', '无需逐人')
@@ -90,14 +90,26 @@ def verify_native_controls(app, report):
         assert app.cfg['gain'] == 1.0
         assert not win.c['gain_default'].isEnabled()
         assert '默认' in win.c['gain_value'].stringValue()
+        from AppKit import NSMenuItem
         for row, (gesture, _, options, _) in enumerate(HB.BIND_GESTURES):
             for index, action in enumerate(options):
                 ctrl = win.c['bind_' + gesture]
                 assert not ctrl.isBordered()
-                ctrl.selectItemAtIndex_(index)
-                fire(ctrl)
+                # 菜单项是真实入口: 用 AppKit 派发选中的那一项, 不是直接调 Python
+                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('', 'onBindPick:', '')
+                item.setTarget_(win)
+                item.setRepresentedObject_('%s|%s' % (gesture, action))
+                assert dispatch(item.action(), item.target(), item)
                 assert app.cfg[HB.bind_key(gesture)] == action
-                assert ctrl.indexOfSelectedItem() == index
+                assert ctrl.title() == HB.action_title(gesture, action)
+        # 专业笔模式下, 下方触控动作必须停用并变灰
+        app.cfg['pro_pen'] = True
+        win._apply_gesture_lock()
+        assert not win.c['bind_tap'].isEnabled()
+        assert win.c['bind_tap'].alphaValue() < 0.6
+        app.cfg['pro_pen'] = False
+        win._apply_gesture_lock()
+        assert win.c['bind_tap'].isEnabled() and win.c['bind_tap'].alphaValue() > 0.9
         assert not UI.check_layout(win.win.contentView(), UI.W, UI.H)
         report('原生控件 AppKit: 方向分段/全部增益/精确默认/全部分组动作保存 通过')
         win.page = 'display'
