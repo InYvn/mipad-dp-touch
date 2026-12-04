@@ -10,12 +10,14 @@ import AppKit as A
 import objc
 from Foundation import NSData
 
-from dptouch_workbench_art import SVG
+import dptouch_host as HOST
+from dptouch_workbench_art import HOST_CENTER, svg_for
 
 
-@lru_cache(maxsize=8)
-def _diagram(display, touch, pen):
-    svg = SVG.replace('@DISPLAY@', str(int(display))).replace('@OFF@', str(int(not display)))
+@lru_cache(maxsize=16)
+def _diagram(display, touch, pen, family):
+    svg = svg_for(family)
+    svg = svg.replace('@DISPLAY@', str(int(display))).replace('@OFF@', str(int(not display)))
     svg = svg.replace('@TOUCH@', str(int(touch))).replace('@PEN@', str(int(pen)))
     data = svg.encode('utf-8')
     return A.NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(data, len(data)))
@@ -23,12 +25,14 @@ def _diagram(display, touch, pen):
 
 class _WorkbenchArt(A.NSImageView):
     state = None
+    family = "MacBook"
 
     @objc.python_method
     def update(self, state):
-        if self.state != state:
-            self.state = state
-            self.setImage_(_diagram(*state))
+        key = state + (self.family,)
+        if self.state != key:
+            self.state = key
+            self.setImage_(_diagram(*key))
 
 
 class _WorkbenchMetric(A.NSButton):
@@ -94,15 +98,18 @@ def build(owner, v, x, w, y):
           size=11, dim=True, right=True)
     art_width = art_h * 960 / 310
     art_x = x + (w - art_width) / 2
+    host_family = HOST.family()
     art = _WorkbenchArt.alloc().initWithFrame_(owner._r(art_x, y + 32, art_width, art_h))
+    art.family = host_family
     art.setImageScaling_(A.NSImageScaleProportionallyUpOrDown)
     art.setIdentifier_('ico')
     art.setAccessibilityElement_(False)  # the three metrics are the textual equivalent
     v.addSubview_(art)
     c['wb_art'] = art
 
-    for i, (title, sub) in enumerate((('此 Mac', '本机 · 主机'), ('小米平板', ''))):
-        center = art_x + art_width * (256 if i == 0 else 723) / 960
+    for i, (title, sub) in enumerate(((HOST.label(host_family), '本机 · 主机'), ('小米平板', ''))):
+        anchor = HOST_CENTER.get(host_family, 256.0) if i == 0 else 723
+        center = art_x + art_width * anchor / 960
         caption_w = min(w * 0.43, 306)
         title_field = label(title, center - caption_w / 2, y + art_h + 32,
                             caption_w, 19, size=13, bold=True)
