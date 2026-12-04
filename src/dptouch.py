@@ -1223,7 +1223,8 @@ class DPApp(NSObject):
                             self.win._last_st = dict(_fake)     # _layout 的判定读的是这一份
                             if os.environ.get("DPTOUCH_SHOT_PRO") == "1":
                                 self.cfg["pro_pen"] = True
-                                _fake["pro_pen_ready"] = True
+                                _fake["pro_pen_ready"] = os.environ.get(
+                                    "DPTOUCH_SHOT_PRO_READY", "1") == "1"
                             self.win.page = os.environ.get("DPTOUCH_SHOT_PAGE", "overview")
                             self.win._relayout(animate=False)   # 出图要确定尺寸, 不走动画
                             # show() 之前那次重排的动画可能还在跑, 收尾时会把我刚钉的尺寸

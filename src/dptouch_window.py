@@ -3707,7 +3707,8 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _apply_gesture_lock(self):
         """专业笔模式下, 下方触控动作与滚动整体变灰并停用。"""
-        pro = self.app.cfg.get("pro_pen") is True
+        # 只有专业笔**真的接管**时手势才停用; 选中但未接管 = 仍然回退到导航手势
+        pro = not PR.pen_gestures_active(self, self._last_st or {})
         for sv in getattr(self, "_gest_views", []) or []:
             try:
                 sv.setAlphaValue_(0.45 if pro else 1.0)

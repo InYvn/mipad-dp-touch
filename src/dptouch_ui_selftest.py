@@ -102,14 +102,21 @@ def verify_native_controls(app, report):
                 assert dispatch(item.action(), item.target(), item)
                 assert app.cfg[HB.bind_key(gesture)] == action
                 assert ctrl.title() == HB.action_title(gesture, action)
-        # 专业笔模式下, 下方触控动作必须停用并变灰
+        # 专业笔**真的接管**时, 下方触控动作才停用并变灰
         app.cfg['pro_pen'] = True
+        win._last_st = dict(win._last_st or {}, pro_pen_ready=True)
         win._apply_gesture_lock()
         assert not win.c['bind_tap'].isEnabled()
         assert win.c['bind_tap'].alphaValue() < 0.6
-        app.cfg['pro_pen'] = False
+        # 选中专业笔但未接管 -> 引擎回退导航, 手势必须仍然可用, 文案要如实说
+        win._last_st = dict(win._last_st or {}, pro_pen_ready=False)
         win._apply_gesture_lock()
         assert win.c['bind_tap'].isEnabled() and win.c['bind_tap'].alphaValue() > 0.9
+        import dptouch_preferences as PRF
+        PRF._refresh_pen(win, dict(win._last_st, devices=[('小米平板', 1, 2, True)]))
+        assert win.c['prefs_pen_hint'].stringValue().startswith('专业笔未接管，已回退至导航交互')
+        app.cfg['pro_pen'] = False
+        win._apply_gesture_lock()
         assert not UI.check_layout(win.win.contentView(), UI.W, UI.H)
         report('原生控件 AppKit: 方向分段/全部增益/精确默认/全部分组动作保存 通过')
         win.page = 'display'

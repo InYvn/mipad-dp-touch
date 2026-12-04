@@ -234,10 +234,11 @@ def _refresh_pen(owner, st):
         hint = "导航模式使用下方笔手势配置。手指触控不受笔模式切换影响。"
     elif not pen_gestures_active(owner, st):
         hint = "专业笔已接管 · 导航手势暂停。手指触控不受影响。"
-    elif st.get("devices"):
-        hint = "专业笔未接管 · 需要可独占的受支持笔接口；导航手势已暂停。"
     else:
-        hint = "专业笔未接管 · 连接具有可独占笔接口的受支持平板后可用；导航手势已暂停。"
+        # 选了专业笔但没接管: 引擎仍在用导航手势, 文案必须与真实行为一致
+        hint = "专业笔未接管，已回退至导航交互。"
+        if not st.get("devices"):
+            hint += " 连接具有可独占笔接口的受支持平板后可用。"
     owner.c["prefs_pen_hint"].setStringValue_(hint)
 
 
