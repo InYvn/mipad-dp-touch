@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.3.1-test5
-versionCode=20305
+version=2.3.0
+versionCode=20300
 author=InYvn
-description=小米平板 9 Pro Max DP-in 双接口测试：指定固件将触屏与笔分开；保留 v4 双指抬手修正。未匹配固件沿用原路径。
+description=解锁小米平板 9 Pro Max 的 DP-in 手指多点触控，支持笔手双接口及兼容模式切换。
