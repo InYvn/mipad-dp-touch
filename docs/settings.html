@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" href="favicon.ico?v=2.2.5-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.2.5-site1">
+<link rel="icon" href="favicon.ico?v=2.3.0-site1" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.3.0-site1">
 <meta name="theme-color" content="#0b0d10">
 <title>配置说明 — Mipad DP Touch Enhanced</title>
 <meta name="description" content="Mipad DP Touch Enhanced 各配置项的作用：按键绑定（轻点 / 快速滑动 / 停住再滑 / 停住不动）、滚动方向与速度、显示缩放、运行与日志、高级选项。">
@@ -102,7 +102,7 @@
 
 <nav aria-label="主导航">
   <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.2.5-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
+    <a class="brand" href="index.html"><img src="logo.png?v=2.3.0-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
     <div class="links">
       <a href="index.html">首页</a>
       <a href="tutorial.html">操作教程</a>
@@ -117,99 +117,69 @@
   <div class="wrap">
     <div class="kicker">配置说明</div>
     <h1>每个设置项是干什么的</h1>
-    <p class="lead">2.2.5 设置窗口分为六页：设备概览 / 触控与位置 / 手势映射 / 显示设置 / 插件与工具 / 运行与诊断。侧栏采用系统玻璃材质，⌘1–6 切页；菜单栏与窗口共用配置，自动保存在 <code>~/Library/Application Support/MipadDPTouch/config.json</code>。</p>
+    <p class="lead">窗口顶部是「设备 / 扩展 / 设置」三个入口；进入设置后，左侧分为通用、外观、显示器、手指触控、触控笔、权限、诊断七类。以下界面为 2.3.0；2.2.5 发行版仍是旧的六页布局。菜单栏与窗口共用配置，自动保存在 <code>~/Library/Application Support/MipadDPTouch/config.json</code>。</p>
   </div>
 </header>
 
 <main class="wrap" id="main-content">
 
-<section id="status-zone">
-  <h2>状态 <span class="where">设备概览</span></h2>
+<section id="device">
+  <h2>设备 <span class="where">设备工作台</span></h2>
   <div class="item">
-    <div class="name">连接状态<small>LIVE</small></div>
-    <div class="desc"><p>显示当前运行状态：「运行中」「未运行」「等平板上线」。</p></div>
+    <div class="name">连接关系<small>LINK</small></div>
+    <div class="desc"><p>Mac 与平板的示意图居中显示，上方一行写明「显示连接正常 / 未识别到显示连接」和当前链路（USB-C · DisplayPort）。右侧状态点同时反映输入桥接是否在跑。</p></div>
   </div>
   <div class="item">
-    <div class="name">事件计数<small>COUNTERS</small></div>
-    <div class="desc"><p>设备概览的 <span class="mark">输入事件</span> 实时计数，菜单栏「清零计数」可归零。可在此查看笔输入事件。</p></div>
+    <div class="name">三项独立状态<small>DISPLAY · TOUCH · PEN</small></div>
+    <div class="desc"><p>示意图下方并排列出显示器、手指触控、触控笔：显示器给出当前分辨率，手指触控与触控笔各自给出「系统原生处理 / 应用兼容模拟 / 未检测到」。点任意一项直接跳到对应设置页。手指与笔互不依赖，只接一种也能用。</p></div>
   </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-overview.png?v=2.2.5-site1" alt="2.2.5 设备概览页" width="1960" height="1456"><figcaption>设备概览</figcaption></figure>
+  <div class="item">
+    <div class="name">直达入口<small>SHORTCUTS</small></div>
+    <div class="desc"><p>右上「设备配置」进通用页；底部「系统权限」进权限页；标题下的说明只在需要时提示「可独立使用，无需同时配置」。</p></div>
+  </div>
+<figure class="shot"><img loading="lazy" src="assets/settings-overview.png?v=2.3.0-site1" alt="设备工作台" width="1960" height="1456"><figcaption>设备工作台</figcaption></figure>
 </section>
 
-<section id="permissions">
-  <h2>权限 <span class="where">设备概览 · 只做一次</span></h2>
+<section id="extensions">
+  <h2>扩展 <span class="where">插件与第三方工具</span></h2>
   <div class="item">
-    <div class="name">权限授权<small>PERMISSIONS</small></div>
+    <div class="name">筛选与分组<small>FILTERS</small></div>
+    <div class="desc"><p>页面上方是「全部 / 已安装 / 第三方工具」三个筛选，下面是「已安装」「可探索的插件」「第三方工具」三组，数量写在标题旁。每行是 54pt 图标 + 名称 + 品牌 + 一句说明 + 状态。</p></div>
+  </div>
+  <div class="item">
+    <div class="name">插件操作<small>PLUGINS</small></div>
     <div class="desc">
-      <p>按顺序完成辅助功能与输入监控授权。完成第 ① 步后，第 ② 步可用；窗口自动更新权限状态。</p>
-      <div class="opts"><span class="opt rec">① 辅助功能</span><span class="opt rec">② 输入监控</span></div>
-      <p style="margin-top:10px">① <b>辅助功能</b>：允许合成点击与拖拽 —— <span class="hi">不开，笔能移光标但点了没反应</span>。按 App 的入口前往系统设置，允许该 App 的辅助功能权限。</p>
-      <p>② <b>输入监控</b>：读取平板笔的原始数据 —— <span class="hi">不开，收不到任何笔事件</span>。</p>
+      <p>已安装的插件给「打开 / 收起」「更新」和行尾「⋯」菜单（项目主页、卸载）；未安装的给「安装」和项目主页入口。插件从 GitHub Release 现场下载并校验发版正文里的 SHA256，卸载会删除插件目录。</p>
+      <p>插件跑在 App 进程内，不额外产生 Dock 图标或菜单栏入口。TouchBar 跟随前台 App，可拖动、吸附侧边、调透明度。</p>
     </div>
   </div>
   <div class="item">
-    <div class="name">立即重启 / 重新检测<small>TCC</small></div>
-    <div class="desc">
-      <p>macOS 的权限判定发生在<b>进程启动时</b>，授权后点「立即重启」才生效（不用手动退出再打开）。「重新检测」会重新连接并更新状态。</p>
-      <div class="tip"><p><b>更新 App 后权限失效？</b> 本 App 是 ad-hoc 签名，按代码哈希记身份，重新打包哈希必变 —— 关掉开关再开没用。终端重置再重启：<code>tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch</code> + <code>tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch</code>。</p></div>
-    </div>
+    <div class="name">第三方工具<small>TOOLS</small></div>
+    <div class="desc"><p>只提供官方入口，不打包、不镜像、不静默安装。例如 DpinWindow：平板侧预览 DP-in 画面；小米互联服务：跨端文件互传与桌面共享。</p></div>
   </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-plugins.png?v=2.3.0-site1" alt="扩展页" width="1960" height="1456"><figcaption>扩展</figcaption></figure>
 </section>
 
-<section id="touch"><h2>触控与位置 <span class="where">触控方式与自动位置修正</span></h2>
-<div class="item"><div class="name">自动 · 推荐<small>TOUCH MODE</small></div><div class="desc"><p>用原生分段控件选择「自动 · 推荐」「原生触控」「兼容模拟」。默认按系统版本与触摸接口选路：macOS 27.2 及以下模拟鼠标，27.3 及以上优先系统原生；笔继续使用 App 映射。</p></div></div>
-<div class="item"><div class="name">系统触控设置<small>SYSTEM TOUCH</small></div><div class="desc"><p>macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。请安装平板模块 2.2.5，<a href="index.html#quickstart">查看安装步骤</a>。</p></div></div>
-<div class="item"><div class="name">自动位置修正<small>POSITION</small></div><div class="desc"><p>App + 模块的原生模式下，已验证设备默认自动应用位置修正（B），本页显示实际修正状态。退出 App 后恢复。</p></div></div>
-<figure class="shot"><img loading="lazy" src="assets/settings-touch.png?v=2.2.5-site1" alt="2.2.5 触控与位置页" width="1960" height="1456"><figcaption>触控与位置</figcaption></figure></section>
-
-<section id="pen-input">
-  <h2>手势映射 <span class="where">原生模式下为笔手势映射</span></h2>
+<section id="general">
+  <h2>设置 · 通用与外观 <span class="where">启动、连接行为与界面主题</span></h2>
   <div class="item">
-    <div class="name">增强模式<small>ENHANCED</small></div>
-    <div class="desc"><p>匹配平板触摸接口，默认开启。原生模式下手指由系统处理，本页动作、滚动方向和速度继续用于笔。</p></div>
+    <div class="name">启动与连接<small>STARTUP</small></div>
+    <div class="desc"><p><b>开机启动</b>登录 macOS 后在后台就绪，状态以系统登录项为准；<b>自动启用桥接</b>决定打开 App 时是否直接开始转发；<b>保持唤醒</b>在平板接入期间阻止显示器休眠；<b>断开锁屏</b>在平板拔掉后锁定 Mac。</p></div>
   </div>
   <div class="item">
-    <div class="name">按键绑定<small>BINDINGS</small></div>
-    <div class="desc">
-      <p>点当前动作，打开轻量分组菜单更换绑定。一支笔按<b>形态</b>分成四类手势，每一类可绑定一个动作。默认动作见下表；点右上角「恢复默认」可恢复默认绑定。</p>
-      <table>
-        <tr><th>手势</th><th>怎么算</th><th>默认动作</th></tr>
-        <tr><td class="rec"><b>轻点</b></td><td>笔尖点一下就走</td><td>左键单击</td></tr>
-        <tr><td><b>快速滑动</b></td><td>一笔划过去（位移 ≥ 12px）</td><td>滚动翻页</td></tr>
-        <tr><td><b>停住再滑</b></td><td>笔尖先停住一小会儿，然后再划</td><td>拖拽 · 移动窗口</td></tr>
-        <tr><td><b>停住不动</b></td><td>笔尖停住又没划走，抬手时算</td><td>右键菜单</td></tr>
-      </table>
-      <p style="margin-top:10px">可绑的动作：<b>关</b> / 左键单击 / 右键菜单 / 中键单击 / 双击 / 滚动翻页 / 拖拽 / 空格键 / 返回 / <b>切换屏幕</b>。同一个「拖拽」在两个手势下叫法不同 —— 绑在<b>快速滑动</b>上叫<b>「拖拽 · 选中文字」</b>（起手就划，快进快出划选一段），绑在<b>停住再滑</b>上叫<b>「拖拽 · 移动窗口」</b>（先按住在挪）。每类手势列出可用动作（轻点没有位移，就绑不了滚动和拖拽）。</p>
-      <p><b>想每一笔都是拖拽？</b>把「快速滑动」的动作改成<b>「拖拽 · 选中文字」</b> —— 这就是老版本的「滑动选择」模式，现在不需要单独的开关了。</p>
-      <p>「滚动翻页」发送滚动事件。</p>
-      <p><b>切换屏幕</b> = 把<a href="#display">光标基准屏</a>换到<b>下一块</b>在线屏：顺序按桌面排列从左到右、到头绕回第一块，循环。<b>只换笔的落点</b>，不改任何一块屏的分辨率 / 排列 / 镜像；只接了一块屏时按了不动作（日志会写一句）。接了两块以上屏、又不想每次都去点菜单栏时，把它绑到一类手势上（例如「停住不动」）就行了。</p>
-      <p>组合起来就是一套自己的手感，例如：轻点 = 双击、停住不动 = 空格键（翻 PPT）、快速滑动 = 拖拽；多屏时「停住不动 = 切换屏幕」也很顺手。改完立即生效，不用重启。</p>
-    </div>
+    <div class="name">软件更新<small>UPDATE</small></div>
+    <div class="desc"><p>可开关自动检查，也可手动「检查更新」。有更新时下载 → 校验 SHA256 → 退出 → 替换 App（旧版先备份，失败回滚）→ 重新打开。</p></div>
   </div>
   <div class="item">
-    <div class="name">滚动方向<small>SCROLL DIR</small></div>
-    <div class="desc">
-      <p>通过原生分段控件切换，默认<span class="mark">跟随系统</span> —— 跟你 Mac「系统设置 → 鼠标/触控板 → 自然滚动」走的设置。觉得方向反了，选「始终自然」或「始终传统」覆盖即可。</p>
-      <div class="opts"><span class="opt rec">跟随系统（默认）</span><span class="opt">始终自然</span><span class="opt">始终传统</span></div>
-    </div>
+    <div class="name">外观<small>APPEARANCE</small></div>
+    <div class="desc"><p>跟随系统 / 浅色 / 深色三张卡片，选中即时应用到整个窗口，并记住选择。</p></div>
   </div>
-  <div class="item">
-    <div class="name">滚动速度<small>SCROLL SPEED</small></div>
-    <div class="desc"><p>拖动滑条选择滚动速度，显示具体倍率与默认标记；点恢复默认可回到默认速度。</p></div>
-  </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-gestures.png?v=2.2.5-site1" alt="2.2.5 笔手势映射页" width="1960" height="1456"><figcaption>笔手势映射</figcaption></figure>
-</section>
-
-<section id="bridge">
-  <h2>运行 <span class="where">运行与诊断 · 常用开关</span></h2>
-  <div class="item">
-    <div class="name">启用笔桥接<small>BRIDGE</small></div>
-    <div class="desc"><p>总开关。临时停用不用拔线；菜单栏也有同名勾选项，两边状态同步。其余不常用的开关都在「高级选项…」小窗里。</p></div>
-  </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-general.png?v=2.3.0-site1" alt="通用设置" width="1960" height="1456"><figcaption>通用</figcaption></figure>
+  <figure class="shot"><img loading="lazy" src="assets/settings-appearance.png?v=2.3.0-site1" alt="外观设置" width="1960" height="1456"><figcaption>外观</figcaption></figure>
 </section>
 
 <section id="display">
-  <h2>显示设置 <span class="where">分辨率与笔目标屏</span></h2>
+  <h2>设置 · 显示器 <span class="where">分辨率、笔的光标基准屏与位置修正</span></h2>
   <div class="item">
     <div class="name">HiDPI 缩放<small>HIDPI</small></div>
     <div class="desc">
@@ -223,90 +193,115 @@
       </table>
     </div>
   </div>
-
   <div class="item">
     <div class="name">更改分辨率<small>DISPLAY MODES</small></div>
-    <div class="desc"><p>主页面显示当前逻辑分辨率、HiDPI 与刷新率摘要。点「更改…」打开独立模式面板，选择档位后点「应用」才切换；笔坐标基准随之更新。显示设置无需平板模块。</p></div>
-  </div>  <div class="item">
-    <div class="name">光标基准屏<small>TARGET SCREEN</small></div>
-    <div class="desc"><p>点击真实在线屏幕排列图，选择笔的光标基准屏；保留「自动」与列表选择入口。也可用菜单栏切换，或把「切换屏幕」绑定到笔手势。这里只改变笔的目标屏。</p></div>
+    <div class="desc"><p>「屏幕输出」面板显示当前逻辑分辨率、HiDPI 与刷新率摘要。点「更改…」打开独立模式面板，选择档位后点「应用」才切换；笔坐标基准随之更新。显示设置无需平板模块。</p></div>
   </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-display.png?v=2.2.5-site1" alt="2.2.5 显示设置页" width="1960" height="1456"><figcaption>显示设置</figcaption></figure>
+  <div class="item">
+    <div class="name">笔的光标基准屏<small>TARGET SCREEN</small></div>
+    <div class="desc"><p>右侧选择和其它页同款：显示当前目标，点开是分组菜单（自动 / 各在线屏幕）。也可以点下方屏幕排列图里的屏幕，或用菜单栏切换，或把「切换屏幕」绑到笔手势。这里只改变笔的落点。</p></div>
+  </div>
+  <div class="item">
+    <div class="name">位置修正<small>POSITION</small></div>
+    <div class="desc"><p>App + 模块的原生模式下，已验证设备默认自动应用位置修正（B），面板里显示实际状态与读回尺寸；退出 App 后恢复。开关关闭时保留现有手动策略。</p></div>
+  </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-display.png?v=2.3.0-site1" alt="显示器设置" width="1960" height="1456"><figcaption>显示器</figcaption></figure>
 </section>
 
-<section id="plugins">
-  <h2>插件与工具 <span class="where">按需安装 · 外部工具只给官方入口</span></h2>
+<section id="touch">
+  <h2>设置 · 手指触控 <span class="where">触控方式与接口</span></h2>
   <div class="item">
-    <div class="name">插件<small>PLUGINS</small></div>
+    <div class="name">触控方式<small>TOUCH MODE</small></div>
+    <div class="desc"><p>用原生分段控件选择「自动 · 推荐」「原生触控」「兼容模拟」。默认按系统版本与触摸接口选路：macOS 27.2 及以下模拟鼠标，27.3 及以上优先系统原生；笔继续使用 App 映射。下方一行报告当前实际路径与原因。</p></div>
+  </div>
+  <div class="item">
+    <div class="name">接收触摸接口<small>ENHANCED</small></div>
+    <div class="desc"><p>接口接入开关，默认开启。关闭后只认笔接口（与 1.1 行为相同），用于排查或只想要笔的场景；不修改系统手指手势。</p></div>
+  </div>
+  <div class="item">
+    <div class="name">系统触控设置<small>SYSTEM TOUCH</small></div>
+    <div class="desc"><p>macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</p></div>
+  </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-touch.png?v=2.3.0-site1" alt="手指触控设置" width="1960" height="1456"><figcaption>手指触控</figcaption></figure>
+</section>
+
+<section id="pen-input">
+  <h2>设置 · 触控笔 <span class="where">导航交互 / 专业笔模式与手势绑定</span></h2>
+  <div class="item">
+    <div class="name">输入模式<small>PEN MODE</small></div>
     <div class="desc">
-      <p>屏幕键盘 TouchKeys 与浮动工具栏 TouchBar 都是<b>可选插件</b>，App 本体不打包它们：点「安装」时才从 GitHub Release 现场下载，校验发版正文里的 SHA256 通过后才落到本机；「更新」只读发版信息，确认后才下载；「卸载」会删除插件目录。</p>
-      <p>插件跑在 App 进程内，不额外产生 Dock 图标或菜单栏入口。TouchBar 跟随前台 App，按钮来自它自己的工具栏，可拖动、吸附侧边、调透明度。</p>
+      <p>两张图示卡片二选一：<b>导航交互</b>（点击、拖拽、滚动，适合日常桌面）或<b>专业笔模式</b>（压感、倾斜与精细书写，适合绘画和笔记）。切换即时生效。</p>
+      <p>专业笔需要可独占的受支持笔接口。选了专业笔但引擎还没接管时，会明确显示「<b>专业笔未接管，已回退至导航交互</b>」——此时手势仍可修改；真正接管后，下方手势区变灰停用，避免改了不生效。</p>
     </div>
   </div>
   <div class="item">
-    <div class="name">工具<small>TOOLS</small></div>
+    <div class="name">手势绑定<small>BINDINGS</small></div>
     <div class="desc">
-      <p><b>小米互联服务</b>（小米官方）：运行在苹果设备上，能与小米设备之间进行文件互传、数据流转和桌面共享等跨端协同和控制。它属于<b>平板与 Mac 的无线互联</b>，是 DP-in 之外的补充方案。本页只提供官方下载与官网入口，不打包、不镜像、不静默安装。</p>
-      <p>点「下载」会从官方地址取安装包到「下载」文件夹，校验 DMG 与代码签名后再打开，需要你手动拖进「应用程序」。</p>
+      <p>每行右侧显示当前动作和折叠箭头，点开是按语义分组的菜单：<b>指针与点击</b>（左键 / 右键 / 中键 / 双击）、<b>滚动与拖拽</b>、<b>键盘与导航</b>（空格键 / 返回 / 切换屏幕）、<b>停用</b>。当前项带勾选；点右上角「恢复默认」恢复默认绑定。</p>
+      <table>
+        <tr><th>手势</th><th>怎么算</th><th>默认动作</th></tr>
+        <tr><td class="rec"><b>轻点</b></td><td>笔尖点一下就走</td><td>左键单击</td></tr>
+        <tr><td><b>快速滑动</b></td><td>一笔划过去（位移 ≥ 12px）</td><td>滚动翻页</td></tr>
+        <tr><td><b>停住再滑</b></td><td>笔尖先停住一小会儿，然后再划</td><td>拖拽 · 移动窗口</td></tr>
+        <tr><td><b>停住不动</b></td><td>笔尖停住又没划走，抬手时算</td><td>右键菜单</td></tr>
+      </table>
+      <p style="margin-top:10px">同一个「拖拽」在两个手势下叫法不同 —— 绑在<b>快速滑动</b>上叫<b>「拖拽 · 选中文字」</b>（起手就划，快进快出划选一段），绑在<b>停住再滑</b>上叫<b>「拖拽 · 移动窗口」</b>（先按住在挪）。每类手势只列可用动作（轻点没有位移，就绑不了滚动和拖拽）。</p>
+      <p><b>切换屏幕</b> = 把光标基准屏换到<b>下一块</b>在线屏，顺序按桌面排列从左到右、到头绕回第一块；只换笔的落点，不改任何屏的分辨率 / 排列 / 镜像。</p>
     </div>
   </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-plugins.png?v=2.2.5-site1" alt="2.2.5 插件与工具页" width="1960" height="1456"><figcaption>插件与工具</figcaption></figure>
+  <div class="item">
+    <div class="name">滚动方向与速度<small>SCROLL</small></div>
+    <div class="desc"><p>方向用原生分段控件切换，默认<b>跟随系统</b>（跟「系统设置 → 鼠标/触控板 → 自然滚动」走）；速度用滑条选择并显示具体倍率，可恢复默认。原生模式下这两项只影响笔。</p></div>
+  </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-gestures.png?v=2.3.0-site1" alt="触控笔设置" width="1960" height="1456"><figcaption>触控笔</figcaption></figure>
 </section>
 
-<section id="advanced">
-  <h2>高级选项 <span class="where">独立小窗</span></h2>
+<section id="permissions">
+  <h2>设置 · 权限 <span class="where">只做一次</span></h2>
   <div class="item">
-    <div class="name">高级选项入口<small>ADVANCED</small></div>
-    <div class="desc"><p>在「运行与诊断」打开「高级选项…」。高级选项与主窗口共享配置，改完立即生效。</p></div>
-  </div>
-
-  <div class="item">
-    <div class="name">拖拽位置跟随笔尖<small>DRAG SOURCE</small></div>
-    <div class="desc"><p>拖拽时拿什么当落点。<b>关</b>（默认）= 以按下那一刻的光标为起点、跟着笔尖的位移走 —— 和「轻点」的落点一致；<b>开</b> = 直接用笔尖在平板上的绝对位置，笔到哪就拖到哪。只在「拖拽的起点总是不对」时才需要开。</p></div>
-  </div>
-
-  <div class="item">
-    <div class="name">允许管理未实测的显示器<small>ALLOW+</small></div>
-    <div class="desc"><p>多屏时「显示缩放」整组变灰说明没认出平板那块屏 —— 勾上这个才允许操作 EDID/名字不匹配的屏。开启前确认列出的目标屏是平板。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">自动检查更新<small>UPDATE</small></div>
-    <div class="desc"><p>开启后，在启动时静默查一次 GitHub 上的最新版本，之后每天一次；查到了就弹窗告诉你有新版。关闭后停止自动检查。</p><p>更新流程是：下载 → 按发版正文里的 <code>SHA256</code> 校验 → 退出程序 → 替换 App（旧版先备份，替换失败时回滚）→ 重新打开。设置和日志都在你自己的 <code>~/Library/</code> 下，更新不动它们。<b>检查版本与下载安装包时会联网</b>（<code>api.github.com</code> 查版本、<code>github.com</code> 取安装包）。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">立即检查更新<small>CHECK NOW</small></div>
-    <div class="desc"><p>手动查一次。有新版本会给出更新说明和「下载并安装」；没有则提示已是最新。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">停住再滑 / 停住不动的判定时长<small>THRESHOLDS</small></div>
+    <div class="name">权限授权<small>PERMISSIONS</small></div>
     <div class="desc">
-      <p>「停住再滑」默认 <b>0.25s</b> 算停住（四档：0.2 / 0.25 / 0.35 / 0.5s）；「停住不动」默认 <b>0.8s</b>（可 0.6 / 1.0s，选「关」则该手势不再触发）。太灵敏就调慢。停住之后又划走仍算拖拽。</p>
+      <p>按顺序完成辅助功能与输入监控授权，窗口自动更新状态；两项都完成后出现「重新启动应用」。</p>
+      <p>① <b>辅助功能</b>：允许合成点击与拖拽 —— <span class="hi">不开，笔能移光标但点了没反应</span>。</p>
+      <p>② <b>输入监控</b>：读取平板的原始数据 —— <span class="hi">不开，收不到任何笔事件</span>。</p>
     </div>
   </div>
+  <div class="item">
+    <div class="name">授权后重启<small>TCC</small></div>
+    <div class="desc">
+      <p>macOS 的权限判定发生在<b>进程启动时</b>，授权后点「重新启动应用」才生效。</p>
+      <div class="tip"><p><b>更新 App 后权限失效？</b> 本 App 是 ad-hoc 签名，按代码哈希记身份，重新打包哈希必变 —— 关掉开关再开没用。终端重置再重启：<code>tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch</code> + <code>tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch</code>。</p></div>
+    </div>
+  </div>
+<figure class="shot"><img loading="lazy" src="assets/settings-permissions.png?v=2.3.0-site1" alt="权限设置" width="1960" height="1456"><figcaption>权限</figcaption></figure>
 </section>
 
-<section id="startup">
-  <h2>启动与日志</h2>
-  <div class="item">
-    <div class="name">登录时自动启动<small>LAUNCH AT LOGIN</small></div>
-    <div class="desc"><p>登一下开关，登录后自动就绪。以系统实际状态为准并在旁边显示「已登记为登录项」；在「系统设置 → 通用 → 登录项」里可见、随时能关。</p></div>
-  </div>
+<section id="bridge">
+  <h2>设置 · 诊断 <span class="where">日志、可视化与高级选项</span></h2>
   <div class="item">
     <div class="name">详细日志<small>VERBOSE</small></div>
-    <div class="desc"><p>排查用。开了之后日志会列出笔的坐标和系统光标的差值：<b>差得明显</b> = 光标没跟上笔；<b>差值为 0 却点不动</b> = 事件发出去了、系统没认。日志在 <code>~/Library/Logs/MipadDPTouch.log</code>，用于查看输入与运行状态。</p></div>
+    <div class="desc"><p>排查用。开了之后日志会列出笔的坐标和系统光标的差值：<b>差得明显</b> = 光标没跟上笔；<b>差值为 0 却点不动</b> = 事件发出去了、系统没认。日志在 <code>~/Library/Logs/MipadDPTouch.log</code>。</p></div>
   </div>
   <div class="item">
-    <div class="name">诊断…<small>SELFTEST</small></div>
-    <div class="desc"><p>跑一遍自检，把结果写进日志。「什么都不对」时先点它。也支持无头自检，命令见 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">INSTALL.md</a>。</p></div>
+    <div class="name">触控可视化<small>TOUCH VIZ</small></div>
+    <div class="desc"><p>在屏幕上实时画出触点与笔的落点。本应用与覆盖层共用主线程，本应用内的轨迹可能滞后；切到其他应用正常。</p></div>
   </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-runtime.png?v=2.2.5-site1" alt="2.2.5 运行与诊断页" width="1960" height="1456"><figcaption>运行与诊断</figcaption></figure>
+  <div class="item">
+    <div class="name">高级诊断<small>ADVANCED</small></div>
+    <div class="desc"><p>点「查看选项」打开独立小窗，与主窗口共享配置：拖拽位置是否跟随笔尖、是否允许管理未实测的显示器、自动检查更新、停住再滑 / 停住不动的判定时长。改完立即生效。</p></div>
+  </div>
+  <div class="item">
+    <div class="name">启动引导<small>GUIDE</small></div>
+    <div class="desc"><p>打开四步引导：欢迎与外观、系统权限、连接检测、完成。随时可从这里再走一遍。</p></div>
+  </div>
+  <figure class="shot"><img loading="lazy" src="assets/settings-runtime.png?v=2.3.0-site1" alt="诊断设置" width="1960" height="1456"><figcaption>诊断</figcaption></figure>
 </section>
 
 <section>
   <h2>隐私与卸载</h2>
   <div class="why">
     <span class="tag">PRIVACY</span>
-    <p>笔桥接使用两项权限：输入监控（读笔）+ 辅助功能（发鼠标事件）。卸载 = 菜单退出 → 删 App → 删 <code>~/Library/Application Support/MipadDPTouch/</code>，平板模块在 平板的模块管理器中卸载。</p>
+    <p>笔桥接使用两项权限：输入监控（读笔）+ 辅助功能（发鼠标事件）。卸载 = 菜单退出 → 删 App → 删 <code>~/Library/Application Support/MipadDPTouch/</code>，平板模块在平板的模块管理器中卸载。</p>
   </div>
 </section>
 

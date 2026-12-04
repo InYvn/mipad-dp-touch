@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>疑难解答 — Mipad DP Touch Enhanced</title>
 <meta name="description" content="Mipad DP Touch Enhanced 疑难解答：右键菜单、拖拽、权限、更新失效、显示缩放、日志诊断等常见情形与处理办法。">
-<link rel="icon" href="favicon.ico?v=2.2.5-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.2.5-site1">
+<link rel="icon" href="favicon.ico?v=2.3.0-site1" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.3.0-site1">
 <meta name="theme-color" content="#0b0d10">
 <style>
   :root {
@@ -122,7 +122,7 @@
 
 <nav aria-label="主导航">
   <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.2.5-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
+    <a class="brand" href="index.html"><img src="logo.png?v=2.3.0-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
     <div class="links">
       <a href="index.html">首页</a>
       <a href="tutorial.html">操作教程</a>
@@ -144,9 +144,9 @@
 <main class="wrap" id="main-content">
 
 <section>
-  <h2>各种情形</h2><p class="lead">以下设置位置对应 2.2.5 六页界面；下载见 <a href="https://github.com/InYvn/mipad-dp-touch/releases">Releases（2.2.5）</a>。</p>
+  <h2>各种情形</h2><p class="lead">以下设置位置对应最新界面；下载见 <a href="https://github.com/InYvn/mipad-dp-touch/releases">Releases（2.2.5）</a>。</p>
   <div class="faq-list">
-    <details><summary>原生触控的位置修正在哪里看？</summary><div class="body">App + 模块在 macOS 27.3 及以上的原生模式下，对已验证设备自动应用位置修正（B）。打开「触控与位置」查看实际状态，退出 App 后恢复。macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</div></details>
+    <details><summary>原生触控的位置修正在哪里看？</summary><div class="body">App + 模块在 macOS 27.3 及以上的原生模式下，对已验证设备自动应用位置修正（B）。打开「显示器」查看实际状态，退出 App 后恢复。macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</div></details>
 
     <details>
       <summary>想弹右键菜单</summary>
@@ -154,11 +154,11 @@
     </details>
     <details>
       <summary>笔能点、能翻页，就是拖不动窗口 / 划不了选</summary>
-      <div class="body">拖窗口：<b>把笔尖停住约 0.25 秒再划</b>（拖拽默认绑在「停住再滑」上，判定时长在「高级选项」里调）。划选文字：把<b>快速滑动</b>的动作改成<b>「拖拽 · 选中文字」</b>（起手就划，快进快出）—— 默认它绑的是<b>滚动翻页</b>，划动只滚动、一个鼠标按键都不发。改坏了点「恢复默认」。详见 <a href="settings.html#pen-input">配置说明 → 手势映射</a>。</div>
+      <div class="body">拖窗口：<b>把笔尖停住约 0.25 秒再划</b>（拖拽默认绑在「停住再滑」上，判定时长在「高级选项」里调）。划选文字：把<b>快速滑动</b>的动作改成<b>「拖拽 · 选中文字」</b>（起手就划，快进快出）—— 默认它绑的是<b>滚动翻页</b>，划动只滚动、一个鼠标按键都不发。改坏了点「恢复默认」。详见 <a href="settings.html#pen-input">配置说明 → 触控笔</a>。</div>
     </details>
     <details>
       <summary>笔点了没反应</summary>
-      <div class="body">先检查权限。打开「设备概览」的权限引导，分步做完两步（辅助功能 + 输入监控），然后点「立即重启」。按 App 提供的入口进入系统设置完成授权。</div>
+      <div class="body">先检查权限。打开「设置 → 权限」，分步做完两步（辅助功能 + 输入监控），然后点「重新启动应用」。按 App 提供的入口进入系统设置完成授权。</div>
     </details>
     <details>
       <summary>更新完 App 就失效了</summary>
@@ -170,11 +170,11 @@
     </details>
     <details>
       <summary>字太小 / 太糊</summary>
-      <div class="body">在「显示设置」点「更改…」，选择后点「应用」，可切到 <code>1704×1136</code>（带「像素 1:1 最锐」标注）。别去系统设置里拉低分辨率，那样会糊。原理见 <a href="settings.html#display">配置说明 → 显示缩放</a>。</div>
+      <div class="body">在「显示器」点「更改…」，选择后点「应用」，可切到 <code>1704×1136</code>（带「像素 1:1 最锐」标注）。别去系统设置里拉低分辨率，那样会糊。原理见 <a href="settings.html#display">配置说明 → 显示缩放</a>。</div>
     </details>
     <details>
       <summary>找不到窗口，只有一个菜单栏图标</summary>
-      <div class="body">这就是菜单栏应用，没有 Dock 窗口。点菜单栏图标 →「设置…」（⌘,）。</div>
+      <div class="body">这就是菜单栏应用，没有 Dock 窗口。点菜单栏图标 →「打开主界面…」（⌘,），顶部切到「设置」。</div>
     </details>
     <details>
       <summary>光标不跟着笔走</summary>
@@ -186,11 +186,11 @@
     </details>
     <details>
       <summary>点击、滚动都正常，手指没反应</summary>
-      <div class="body">先按<a href="index.html#quickstart">安装步骤</a>安装平板模块 <code>mipad-dp-touch-module-v2.2.5.zip</code>、启用并使用热重启模块完成热重启，再重新连接 USB-C 或进入 DP-in。仅 App 无模块时笔映射与显示设置可用，手指无效果。macOS 27.2 及以下由 App 模拟鼠标；macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。在「设备概览」查看当前运行方式，「触控与位置」保持「自动 · 推荐」。<a href="index.html#touch">查看操作步骤</a>。</div>
+      <div class="body">先按<a href="index.html#quickstart">安装步骤</a>安装平板模块 <code>mipad-dp-touch-module-v2.2.5.zip</code>、启用并使用热重启模块完成热重启，再重新连接 USB-C 或进入 DP-in。仅 App 无模块时笔映射与显示器设置可用，手指无效果。macOS 27.2 及以下由 App 模拟鼠标；macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。在「设备」查看当前运行方式，「手指触控」保持「自动 · 推荐」。<a href="index.html#touch">查看操作步骤</a>。</div>
     </details>
     <details>
       <summary>滚动方向反了 / 太快太慢</summary>
-      <div class="body">「手势映射」页 →「滚动方向」选另一个；速度在滑条里调，可恢复默认。原生模式下这些选项只影响笔，手指由系统处理。默认「跟随系统」，一般不用动。</div>
+      <div class="body">「触控笔」页 →「滚动方向」选另一个；速度在滑条里调，可恢复默认。原生模式下这些选项只影响笔，手指由系统处理。默认「跟随系统」，一般不用动。</div>
     </details>
     <details>
       <summary>接了第二块屏，笔只能在一块屏上用</summary>
@@ -198,7 +198,7 @@
     </details>
     <details>
       <summary>多屏时想让笔上按一下换屏</summary>
-      <div class="body">把某一类手势绑成<b>切换屏幕</b>（「手势映射」页，常用「停住不动」——默认它绑的是右键菜单）。笔上按一下 = 光标基准屏换到<b>下一块</b>屏，顺序按桌面排列从左到右、到头绕回第一块，循环。只换笔的落点，不改任何屏的分辨率 / 排列 / 镜像；只接了一块屏时按了不动作。详见 <a href="settings.html#pen-input">配置说明 → 手势映射</a>。</div>
+      <div class="body">把某一类手势绑成<b>切换屏幕</b>（「触控笔」页，常用「停住不动」——默认它绑的是右键菜单）。笔上按一下 = 光标基准屏换到<b>下一块</b>屏，顺序按桌面排列从左到右、到头绕回第一块，循环。只换笔的落点，不改任何屏的分辨率 / 排列 / 镜像；只接了一块屏时按了不动作。详见 <a href="settings.html#pen-input">配置说明 → 触控笔</a>。</div>
     </details>
     <details>
       <summary>多屏时「显示缩放」整组变灰</summary>
@@ -210,7 +210,7 @@
     </details>
     <details>
       <summary>什么都不对 / 想全面自检</summary>
-      <div class="body">用 ⌘, 打开设置窗口 →「运行与诊断」→「诊断…」跑一遍自检，结果写进日志；「打开日志」看 <code>~/Library/Logs/MipadDPTouch.log</code>。</div>
+      <div class="body">用 ⌘, 打开设置窗口 →「诊断」，打开「详细日志」复现一次，再点右上「查看日志」看 <code>~/Library/Logs/MipadDPTouch.log</code>；「高级诊断 → 查看选项」里还有光标基准屏与判定时长。</div>
     </details>
   </div>
 

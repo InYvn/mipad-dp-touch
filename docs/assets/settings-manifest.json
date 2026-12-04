@@ -1,7 +1,6 @@
 {
-  "version": "2.2.5",
-  "renderer": "Source run: DPTOUCH_SELFTEST_WINDOW=shot:<path> (AppKit offscreen render)",
-  "binary_sha256": "6fd30ec0f0b27b210d5f9900fec460fd05b7de14f3aa86d7471dbf2042136313",
+  "version": "2.3.0",
+  "renderer": "Installed build: DPTOUCH_SELFTEST_WINDOW=shot:<path> (AppKit offscreen render)",
   "environment": {
     "DPTOUCH_SHOT_DONE": "1",
     "DPTOUCH_SHOT_APPEARANCE": "light",
@@ -10,40 +9,17 @@
     "DPTOUCH_TEST_DIR": "<isolated directory>",
     "DPTOUCH_SELFTEST_LOG": "<isolated log>"
   },
-  "fixture": "Existing permission-ready native-mode documentation fixture; not live hardware verification. Display settings can reflect read-only host enumeration. Offscreen render does not demonstrate desktop refraction.",
-  "optimization": "Lossless IDAT zlib recompression; identical decoded scanlines; no resize.",
+  "fixture": "Documentation fixture with permission-ready native mode; not live hardware verification. Display settings reflect read-only host enumeration.",
   "images": [
     {
-      "page": "overview",
-      "file": "settings-overview.png",
+      "page": "appearance",
+      "file": "settings-appearance.png",
       "dimensions": [
         1960,
         1456
       ],
-      "bytes": 370615,
-      "sha256": "5d843637e2591bf435326e6352d5e98e76f556aef215bc18fcb1819e0b11ef4d",
-      "selftest_rc": 0
-    },
-    {
-      "page": "touch",
-      "file": "settings-touch.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 376865,
-      "sha256": "fc449d7d2a945a4fd41a56e31baf8ae0e6524e655da231722f359f8c3dfde02a",
-      "selftest_rc": 0
-    },
-    {
-      "page": "gestures",
-      "file": "settings-gestures.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 380741,
-      "sha256": "e8fdd3f844994ad53530d5c3b9306419ebf455f538fdd9e6fb524b302f095e08",
+      "bytes": 171910,
+      "sha256": "8f6881de662f62443dd0d5beac316ed0644a1d2e584628356e74bb7ea94db758",
       "selftest_rc": 0
     },
     {
@@ -53,8 +29,52 @@
         1960,
         1456
       ],
-      "bytes": 335073,
-      "sha256": "accc94cf5602a9365bc6ace39e5b36bd01e65349e1862837619e023931146e5d",
+      "bytes": 221104,
+      "sha256": "a0f5bb19f19abf7e3635b28e81513e71ba494054fd8fb58f64ed4e34d2e4929e",
+      "selftest_rc": 0
+    },
+    {
+      "page": "general",
+      "file": "settings-general.png",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 235991,
+      "sha256": "34b06b66af2e42e8e70d36bcc498cdbc72e293c58589fb2de7507b87988f9f23",
+      "selftest_rc": 0
+    },
+    {
+      "page": "gestures",
+      "file": "settings-gestures.png",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 276289,
+      "sha256": "545d52ad4f1634514fdea15b02bcb95349df49ce0f9916c823d9b1154470d498",
+      "selftest_rc": 0
+    },
+    {
+      "page": "overview",
+      "file": "settings-overview.png",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 310893,
+      "sha256": "342ed462bd84753aed0349fec30f6e65caedb8e5e12f355f4ce5cb6f434b256c",
+      "selftest_rc": 0
+    },
+    {
+      "page": "permissions",
+      "file": "settings-permissions.png",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 202128,
+      "sha256": "0a0b8b0ba9857ee9654da4973911adda92b05928d40b8c59a0a8905e14bce1ea",
       "selftest_rc": 0
     },
     {
@@ -64,8 +84,8 @@
         1960,
         1456
       ],
-      "bytes": 473328,
-      "sha256": "8b7347cc0fb750bc47070f255403e0b388c7da55046453ba525bf5cffd0835d6",
+      "bytes": 293689,
+      "sha256": "53159a6ac5f6bcddf4494932cd8c94090dad2fe58062bd1870be41adc39b2ceb",
       "selftest_rc": 0
     },
     {
@@ -75,8 +95,19 @@
         1960,
         1456
       ],
-      "bytes": 373138,
-      "sha256": "74492522c0c8203a8f44d215d598a2fc8d97447e3bcd1f24d9fdaa26629d36ae",
+      "bytes": 214067,
+      "sha256": "8ca7cac9032d0c3d54f7feb1ae3431f26bd1a4954bb68b85c1a2fe9c1274cf6e",
+      "selftest_rc": 0
+    },
+    {
+      "page": "touch",
+      "file": "settings-touch.png",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 237181,
+      "sha256": "c6ae8a971627995d166c321c86fc319eae4df92d3080e6af0ce27d3e901315ed",
       "selftest_rc": 0
     }
   ]
