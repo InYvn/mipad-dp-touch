@@ -157,6 +157,7 @@ echo "==> PyInstaller 打包"
   --hidden-import struct --hidden-import threading \
   --hidden-import dptouch_sdk \
   --hidden-import dptouch_onboarding \
+  --hidden-import dptouch_art --hidden-import dptouch_motion \
   --hidden-import dptouch_touchviz \
   --hidden-import plugin_icons \
   --hidden-import tool_icons \

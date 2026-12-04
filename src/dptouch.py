@@ -133,6 +133,8 @@ DEFAULTS = {
     "edid_correct": True,  # strict verified factory profile only; persisted manual False wins
     # 首启引导: 权限不齐时自动打开设置窗口 —— 只做一次(开机自启每次登录都弹会烦)
     "onboarded": False,
+    # 引导停在第几步 (0-3): 授权后系统要求重启 App 时, 回来能接着走
+    "onb_step": 0,
     # 外观: system / light / dark（启动引导第一步可选，之后跟随这里）
     "appearance": "system",
     # 检查更新: 启动后静默查一次 + 之后每天一次。只有这一处会联网。
@@ -656,6 +658,32 @@ class DPApp(NSObject):
                         _onb.action(), _onb.target(), _onb)
                     _show_onb.assert_called_once()
                 _p("运行与诊断 -> 启动引导 入口派发通过")
+                import dptouch_motion as _onb_motion
+                with _ui_patch.object(_onb_motion, "reduce_motion", return_value=False):
+                    _guide = self.win.open_onboarding()
+                    for _index in range(4):
+                        assert _guide.index == _index
+                        _primary = _guide.c["primary"]
+                        assert NSApplication.sharedApplication().sendAction_to_from_(
+                            _primary.action(), _primary.target(), _primary)
+                _content = self.win.win.contentView()
+                assert self.win._onboarding is None and "onboarding" in self.win.c
+                assert _content.alphaValue() == 1.0 and _content.subviews()
+                assert load_cfg().get("onboarded") and load_cfg().get("onb_step") == 0
+                _p("启动引导 -> 主窗口：完成当帧恢复界面，进度已保存")
+                if getattr(sys, "frozen", False):
+                    # 同一条助手启动路径，命令只做内部自检，不读写在线显示器。
+                    _probe = self.edid._spawn(["selftest"])
+                    try:
+                        assert _probe.wait(timeout=5) == 0
+                        assert "pass" in getattr(_probe, "_edid_lines").get(timeout=2)
+                    finally:
+                        if _probe.poll() is None:
+                            _probe.terminate()
+                            _probe.wait(timeout=2)
+                        if _probe.stdin is not None:
+                            _probe.stdin.close()
+                    _p("打包版位置校正助手：启动自检通过")
                 self.win.page = "gestures"       # 后面几段用 bind_tap, 切回来
                 self.win._relayout(animate=False)
                 # Real AppKit dispatch, not a direct Python action call.
@@ -907,7 +935,7 @@ class DPApp(NSObject):
             _onb_real = self.cfg.get("onboarded")
             _guide_real = self.show_onboarding
             self.open_settings = lambda: _calls.append("窗口")
-            self.show_onboarding = lambda: _calls.append("引导") or None
+            self.show_onboarding = lambda *a, **k: _calls.append("引导") or None
             globals()["save_cfg"] = lambda cfg: None          # 别真写进用户配置
             globals()["open_prefs"] = \
                 lambda urls: _calls.append("系统设置:%s" % (urls[0][:30],))
@@ -1227,9 +1255,13 @@ class DPApp(NSObject):
                             _onb.index = max(0, min(3, int(os.environ.get(
                                 "DPTOUCH_SHOT_ONB_STEP", "0") or 0)))
                             self.win._relayout(animate=False)
+                            # 品牌动画要跑完才看得出最终版式；需要时手动延长等待
+                            _wait = float(os.environ.get("DPTOUCH_ONB_WAIT", "0") or 0)
                             NSRunLoop.currentRunLoop().runUntilDate_(
-                                NSDate.dateWithTimeIntervalSinceNow_(0.2))
-                            _p("启动引导出图: 第 %d 步" % (_onb.index + 1))
+                                NSDate.dateWithTimeIntervalSinceNow_(max(0.2, _wait)))
+                            _p("启动引导出图: 第 %d 步 (等 %.2fs, 舞台 t=%.0fms)"
+                               % (_onb.index + 1, max(0.2, _wait),
+                                  getattr(getattr(_onb, "_stage", None), "t_ms", -1)))
                         if os.environ.get("DPTOUCH_SHOT_ADVANCED") == "1":
                             self.win.adv.show()
                             _shot_window = self.win.adv.win
@@ -1707,7 +1739,7 @@ class DPApp(NSObject):
             log("手动启动 (开机 %.0f 秒) -> 打开启动引导%s"
                 % (_up, ("（还缺: %s）" % "、".join(miss)) if miss else ""))
             try:
-                self.show_onboarding()
+                self.show_onboarding(resume=True)
             except Exception as e:
                 log("启动引导打不开, 退回设置窗口: %r" % (e,))
                 self.open_settings()
@@ -1839,6 +1871,15 @@ class DPApp(NSObject):
         miss = [s["title"] for s in UI.perm_steps(
             bool(st["ax"]), bool(st["running"]) and st["rc"] == 0) if not s["ok"]]
         self.mi_grant.setHidden_(not miss)
+
+    @objc.python_method
+    def save_onb_step(self, step):
+        """只记引导进度, 不动引擎 (每翻一页都调, 不能牵动运行中的引擎)。"""
+        try:
+            self.cfg["onb_step"] = max(0, min(3, int(step)))
+            save_cfg(self.cfg)
+        except Exception:
+            pass
 
     @objc.python_method
     def _apply(self, **kw):
@@ -2417,12 +2458,13 @@ class DPApp(NSObject):
     # ---------------- 启动引导 ----------------
 
     @objc.python_method
-    def show_onboarding(self):
+    def show_onboarding(self, resume=False):
         """打开启动引导（首次启动自动，之后从「运行与诊断」重看）。
 
         引导是主窗口里的一层覆盖：整个应用窗口都被它占满，退出后回到设置页。
+        resume=True 时从配置里记住的那一步接着走（权限要重启才生效的场景）。
         """
-        ctl = self.win.open_onboarding()
+        ctl = self.win.open_onboarding(resume=resume)
         log("启动引导: 已打开 (第 %d 步)" % (ctl.index + 1))
         return ctl
 

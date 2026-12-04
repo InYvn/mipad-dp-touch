@@ -844,7 +844,11 @@ def perm_steps(ax_ok, input_ok):
     state: done = 已完成; next = 现在该做这一步; wait = 前一步做完才轮到它。
     纯函数 —— 没有 AppKit 依赖, 所以可以拿单测钉住"一次只推进一步"这条规矩。
     """
-    ok = {"ax": bool(ax_ok), "input": bool(input_ok)}
+    # 三态: True 已授权 / False 明确没授权 / None 还没读到 (引擎没起过)。
+    # 不能把 None 当成 False 之外的东西丢掉 —— 否则没启动时会显示成"未授权",
+    # 反过来更不能默认成功 (rc 读不到 ≠ 有权限)。
+    known = {"ax": ax_ok is not None, "input": input_ok is not None}
+    ok = {"ax": ax_ok is True, "input": input_ok is True}
     order = [k for k, _, _ in PERM_STEPS]
     pending = [k for k in order if not ok[k]]
     nxt = pending[0] if pending else None
@@ -852,7 +856,9 @@ def perm_steps(ax_ok, input_ok):
     for i, (key, title, why) in enumerate(PERM_STEPS, 1):
         st = "done" if ok[key] else ("next" if key == nxt else "wait")
         out.append({"n": i, "key": key, "title": title, "why": why,
-                    "state": st, "ok": ok[key]})
+                    "state": st, "ok": ok[key], "known": known[key],
+                    "label": ("已授权" if ok[key]
+                              else ("未授权" if known[key] else "尚未检测"))})
     return out
 
 
@@ -1512,6 +1518,8 @@ class SettingsWindow(_Pane):
         不然改高度窗口会往上长 (用户会觉得"跳了一下")。
         高度真变了就做 0.22s 的动画 + 内容淡入 (减弱动态效果开着时直接切)。
         """
+        if self._onboarding is not None and self._onboarding.intro_busy():
+            return          # 品牌动画在播: 重建会把动画打断并直接跳到终态
         v = self.win.contentView()
         self._market_offset = 0.0
         old_scroll = self.c.get("market_scroll")
@@ -3297,10 +3305,16 @@ class SettingsWindow(_Pane):
     # ---------------- 启动引导（覆盖整个窗口） ----------------
 
     @objc.python_method
-    def open_onboarding(self):
+    def open_onboarding(self, resume=False):
+        """resume=True: 首次启动自动打开, 从上次离开的那一步接着走。"""
         import dptouch_onboarding as OB
         if self._onboarding is None:
             self._onboarding = OB.OnboardingOverlay.alloc().initWithApp_(self.app)
+        try:
+            step = int(self.app.cfg.get("onb_step") or 0) if resume else 0
+        except Exception:
+            step = 0
+        self._onboarding.index = max(0, min(OB.STEPS - 1, step))
         self._onboarding.start()
         self.show()
         self._relayout(animate=False)
@@ -3308,6 +3322,7 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def close_onboarding(self):
+        """当帧恢复主界面，窗口的内容容器不参与淡出/淡入。"""
         if self._onboarding is not None:
             self._onboarding.stop()
         self._onboarding = None
