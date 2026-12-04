@@ -105,48 +105,49 @@ _BOOK = '''<ellipse cx="257" cy="274" rx="191" ry="10" fill="#1c273b" opacity=".
 # Mac mini / Mac Studio / Mac Pro are headless: the tablet can be their only
 # display, so draw the chassis alone with the cable leaving its own port.
 
-# Mac mini: a wide, low box (real front is ~5.5:1); the vent sits *under*
-# the body edge, not as a band painted on the front.
-_MINI = '''<ellipse cx="250" cy="272" rx="164" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
+# Mac mini (M4): 12.7 x 12.7 x 4.97 cm -> front is ~2.55:1, not a bar.
+# The vent is a strip under the body edge, never a band on the face.
+_MINI = '''<ellipse cx="250" cy="266" rx="132" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
-    <path d="M122 208 L134 199 H366 L378 208 Z" fill="#d9dbdf" stroke="#8a9098" stroke-width=".6" />
-    <rect x="110" y="206" width="280" height="48" rx="12" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
-    <rect x="110" y="208" width="280" height="11" rx="5.5" fill="#e6e8ea" opacity=".55" />
-    <rect x="146" y="222" width="8" height="16" rx="4" fill="#26282d" />
-    <rect x="163" y="222" width="8" height="16" rx="4" fill="#26282d" />
-    <circle cx="360" cy="230" r="2.4" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
-    <path d="M120 254 H380 L372 264 H128 Z" fill="#2b2d31" />
-    <path d="M140 257v5M154 257v5M168 257v5M182 257v5M196 257v5M210 257v5M224 257v5M238 257v5M252 257v5M266 257v5M280 257v5M294 257v5M308 257v5M322 257v5M336 257v5M350 257v5M364 257v5" stroke="#4a4d52" stroke-width="1.2" opacity=".8" />
+    <path d="M164 190 L176 184 H324 L336 190 Z" fill="#d9dbdf" stroke="#8a9098" stroke-width=".6" />
+    <rect x="152" y="190" width="196" height="64" rx="13" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
+    <rect x="152" y="192" width="196" height="11" rx="5.5" fill="#e6e8ea" opacity=".55" />
+    <rect x="180" y="209" width="8" height="14" rx="4" fill="#26282d" />
+    <rect x="197" y="209" width="8" height="14" rx="4" fill="#26282d" />
+    <circle cx="326" cy="216" r="2.3" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
+    <path d="M164 254 H336 L330 261 H170 Z" fill="#2b2d31" />
+    <path d="M182 256v4M196 256v4M210 256v4M224 256v4M238 256v4M252 256v4M266 256v4M280 256v4M294 256v4M308 256v4M322 256v4" stroke="#4a4d52" stroke-width="1.2" opacity=".8" />
   </g>'''
 
-# Mac Studio: ~2:1 front, vent along the bottom edge under the body.
-_STUDIO = '''<ellipse cx="250" cy="272" rx="172" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
+# Mac Studio: 19.7 x 19.7 x 9.5 cm -> front is ~2.07:1, clean face.
+_STUDIO = '''<ellipse cx="250" cy="266" rx="185" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
-    <rect x="108" y="136" width="284" height="122" rx="20" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
-    <rect x="108" y="138" width="284" height="24" rx="12" fill="#e6e8ea" opacity=".5" />
-    <rect x="146" y="186" width="9" height="22" rx="4.5" fill="#26282d" />
-    <rect x="167" y="186" width="9" height="22" rx="4.5" fill="#26282d" />
-    <rect x="192" y="195" width="62" height="7" rx="3.5" fill="#26282d" />
-    <circle cx="352" cy="197" r="2.6" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
-    <path d="M124 254 H376" stroke="#9aa0a8" stroke-width="1.2" opacity=".45" />
+    <path d="M114 118 L126 108 H374 L386 118 Z" fill="#d9dbdf" stroke="#8a9098" stroke-width=".6" />
+    <rect x="100" y="118" width="300" height="140" rx="22" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
+    <rect x="100" y="120" width="300" height="24" rx="12" fill="#e6e8ea" opacity=".5" />
+    <rect x="140" y="176" width="9" height="22" rx="4.5" fill="#26282d" />
+    <rect x="161" y="176" width="9" height="22" rx="4.5" fill="#26282d" />
+    <rect x="186" y="185" width="66" height="7" rx="3.5" fill="#26282d" />
+    <circle cx="374" cy="187" r="2.6" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
+    <path d="M116 252 H384" stroke="#9aa0a8" stroke-width="1.2" opacity=".45" />
   </g>'''
 
 # Mac Pro: tower only, grille front; no monitor.
 _PRO = '''<ellipse cx="260" cy="272" rx="120" ry="9" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
-    <rect x="198" y="14" width="124" height="244" rx="13" fill="url(#aluminum)" stroke="#858b94" stroke-width=".7" />
-    <rect x="198" y="16" width="124" height="26" rx="12" fill="#e3e5e8" opacity=".5" />
+    <rect x="204" y="14" width="104" height="244" rx="12" fill="url(#aluminum)" stroke="#858b94" stroke-width=".7" />
+    <rect x="204" y="16" width="104" height="26" rx="11" fill="#e3e5e8" opacity=".5" />
     <g fill="#8f959d" opacity=".55">
-      <circle cx="214" cy="62" r="8.5" /><circle cx="240" cy="62" r="8.5" /><circle cx="266" cy="62" r="8.5" /><circle cx="292" cy="62" r="8.5" />
-      <circle cx="214" cy="86" r="8.5" /><circle cx="240" cy="86" r="8.5" /><circle cx="266" cy="86" r="8.5" /><circle cx="292" cy="86" r="8.5" />
-      <circle cx="214" cy="110" r="8.5" /><circle cx="240" cy="110" r="8.5" /><circle cx="266" cy="110" r="8.5" /><circle cx="292" cy="110" r="8.5" />
-      <circle cx="214" cy="134" r="8.5" /><circle cx="240" cy="134" r="8.5" /><circle cx="266" cy="134" r="8.5" /><circle cx="292" cy="134" r="8.5" />
-      <circle cx="214" cy="158" r="8.5" /><circle cx="240" cy="158" r="8.5" /><circle cx="266" cy="158" r="8.5" /><circle cx="292" cy="158" r="8.5" />
-      <circle cx="214" cy="182" r="8.5" /><circle cx="240" cy="182" r="8.5" /><circle cx="266" cy="182" r="8.5" /><circle cx="292" cy="182" r="8.5" />
-      <circle cx="214" cy="206" r="8.5" /><circle cx="240" cy="206" r="8.5" /><circle cx="266" cy="206" r="8.5" /><circle cx="292" cy="206" r="8.5" />
-      <circle cx="214" cy="230" r="8.5" /><circle cx="240" cy="230" r="8.5" /><circle cx="266" cy="230" r="8.5" /><circle cx="292" cy="230" r="8.5" />
+      <circle cx="224" cy="60" r="7.5" /><circle cx="246" cy="60" r="7.5" /><circle cx="268" cy="60" r="7.5" /><circle cx="290" cy="60" r="7.5" />
+      <circle cx="224" cy="84" r="7.5" /><circle cx="246" cy="84" r="7.5" /><circle cx="268" cy="84" r="7.5" /><circle cx="290" cy="84" r="7.5" />
+      <circle cx="224" cy="108" r="7.5" /><circle cx="246" cy="108" r="7.5" /><circle cx="268" cy="108" r="7.5" /><circle cx="290" cy="108" r="7.5" />
+      <circle cx="224" cy="132" r="7.5" /><circle cx="246" cy="132" r="7.5" /><circle cx="268" cy="132" r="7.5" /><circle cx="290" cy="132" r="7.5" />
+      <circle cx="224" cy="156" r="7.5" /><circle cx="246" cy="156" r="7.5" /><circle cx="268" cy="156" r="7.5" /><circle cx="290" cy="156" r="7.5" />
+      <circle cx="224" cy="180" r="7.5" /><circle cx="246" cy="180" r="7.5" /><circle cx="268" cy="180" r="7.5" /><circle cx="290" cy="180" r="7.5" />
+      <circle cx="224" cy="204" r="7.5" /><circle cx="246" cy="204" r="7.5" /><circle cx="268" cy="204" r="7.5" /><circle cx="290" cy="204" r="7.5" />
+      <circle cx="224" cy="228" r="7.5" /><circle cx="246" cy="228" r="7.5" /><circle cx="268" cy="228" r="7.5" /><circle cx="290" cy="228" r="7.5" />
     </g>
-    <rect x="198" y="246" width="124" height="12" rx="4" fill="#9aa0a8" />
+    <rect x="204" y="246" width="104" height="12" rx="4" fill="#9aa0a8" />
   </g>'''
 
 # iMac: one piece, chin and stand, no separate host.
@@ -171,10 +172,10 @@ _IMAC = '''<ellipse cx="252" cy="280" rx="190" ry="10" fill="#1c273b" opacity=".
 
 _BODIES = {
     "MacBook": (_BOOK, 256.0, 443.0, 215.0),
-    "Mac mini": (_MINI, 250.0, 390.0, 230.0),
-    "Mac Studio": (_STUDIO, 250.0, 392.0, 205.0),
+    "Mac mini": (_MINI, 250.0, 348.0, 218.0),
+    "Mac Studio": (_STUDIO, 250.0, 400.0, 190.0),
     "iMac": (_IMAC, 250.0, 408.0, 215.0),
-    "Mac Pro": (_PRO, 260.0, 322.0, 190.0),
+    "Mac Pro": (_PRO, 256.0, 308.0, 190.0),
     "Mac": (_BOOK, 256.0, 443.0, 215.0),
 }
 HOST_CENTER = {k: v[1] for k, v in _BODIES.items()}
