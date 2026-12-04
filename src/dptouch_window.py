@@ -968,7 +968,7 @@ def _is_dark():
 
 
 def _page_bg():
-    """Oink 风格底色：浅色 #F9F9FB / 深色 #1B1A18。"""
+    """页面底色：浅色 #F9F9FB / 深色 #1B1A18。"""
     return NSColor.colorWithCalibratedWhite_alpha_(0.105 if _is_dark() else 0.976, 1.0)
 
 
@@ -977,7 +977,7 @@ def _card_bg():
 
 
 def _well_bg():
-    """控件底：Oink 的 --ok-well。"""
+    """控件底（well）底色。"""
     return NSColor.colorWithCalibratedWhite_alpha_(0.095 if _is_dark() else 0.926, 1.0)
 
 
@@ -1361,7 +1361,7 @@ class _Pane(NSObject):
 
     @objc.python_method
     def _group(self, v, x, y, w, rows, title=None, note=None, pad=20.0):
-        """Oink 风格设置组：圆角卡片 + 行分隔线 + 右侧控件。
+        """设置组：圆角卡片 + 行分隔线 + 右侧控件。
 
         rows 每项：{"title", "desc", "cw", "control": callable(rect)->view,
                     "full": callable(v, row_top, inner_w), "h": 覆盖行高}
@@ -1465,6 +1465,7 @@ class SettingsWindow(_Pane):
         self._disp_wh = None            # 平板屏当前档位 (由 _sync_display 缓存, 侧栏/概览读它)
         self._disp_name = ""           # 「详情」开关: 计数行默认收起
         self._laid_perm_done = None     # 上次排版时权限齐没齐 (变了要整页重排)
+        self._onboarding = None          # 启动引导覆盖层 (懒建)
         self._last_st = None            # 最后一次刷新看到的状态 (排版也用这份)
         self._build()
         return self
@@ -1571,6 +1572,10 @@ class SettingsWindow(_Pane):
         """
         v = self.win.contentView()
         self._H = H
+        if self._onboarding is not None:
+            # 引导覆盖整个应用窗口：不再画侧栏/内容区/状态条
+            self._onboarding.render(v, W, H)
+            return True
         cx = M + PAD
         done = self._perms_done()
         self._laid_perm_done = done
@@ -2379,6 +2384,14 @@ class SettingsWindow(_Pane):
         v.addSubview_(self.c["adv"])
         v.addSubview_(_line_view(self._r(x, y + 60, w, 1)))
         y += 60
+        v.addSubview_(_label("启动引导", self._r(x, y + 16, 300, 18), size=13, bold=True))
+        v.addSubview_(_label("重看欢迎、权限、连接与完成四步",
+                             self._r(x, y + 36, 420, 15), size=11, dim=True))
+        self.c["onboarding"] = _button("打开引导", self._r(x + w - 108, y + 16, 108, 26),
+                                       self, "onOnboarding:")
+        v.addSubview_(self.c["onboarding"])
+        v.addSubview_(_line_view(self._r(x, y + 60, w, 1)))
+        y += 60
         return y
 
     # ---------------- 交互: 切页 / 外观 / 详情 / 提示条 ----------------
@@ -2828,6 +2841,8 @@ class SettingsWindow(_Pane):
     # ---------------- 刷新(菜单与窗口共用的唯一渲染入口) ----------------
     @objc.python_method
     def refresh(self, st=None, force=False):
+        if self._onboarding is not None:
+            return                      # 引导覆盖整窗时没有可刷新的设置控件
         if self.win is None:
             return
         # 高级选项是独立小窗: 它自己判可见性 (主窗口关着、它开着的时候也得刷)
@@ -3121,7 +3136,7 @@ class SettingsWindow(_Pane):
         if st == "disabled":
             if not a.cfg.get("edid_correct"):
                 return "设备位置修正：手动关闭 · 未生效", "保留现有手动策略；开启后仅接受已验证设备", grey
-            return "设备位置修正：自动 · 未生效", "未连接触摸接口、非原生模式或应用已暂停", grey
+            return "设备位置修正：自动 · 未生效", "平板屏未接入或应用已暂停", grey
         if st == "unsupported":
             return "设备位置修正：自动 · 不可用", (detail or "原生助手未打包或无法执行"), \
                 _color("systemOrangeColor")
@@ -3275,6 +3290,34 @@ class SettingsWindow(_Pane):
     def onPerm_(self, sender):
         self.app.perm_step(int(sender.tag()))
         self.refresh(force=True)
+
+    def onOnboarding_(self, sender):
+        self.app.show_onboarding()
+
+    # ---------------- 启动引导（覆盖整个窗口） ----------------
+
+    @objc.python_method
+    def open_onboarding(self):
+        import dptouch_onboarding as OB
+        if self._onboarding is None:
+            self._onboarding = OB.OnboardingOverlay.alloc().initWithApp_(self.app)
+        self._onboarding.start()
+        self.show()
+        self._relayout(animate=False)
+        return self._onboarding
+
+    @objc.python_method
+    def close_onboarding(self):
+        if self._onboarding is not None:
+            self._onboarding.stop()
+        self._onboarding = None
+        self._relayout(animate=False)
+
+    @objc.python_method
+    def rehost_onboarding(self, animate=True):
+        if self._onboarding is None:
+            return
+        self._relayout(animate=animate)
 
     def onRecheck_(self, sender):
         self.app.actRecheck_(None)

@@ -55,6 +55,17 @@ case "$PYV" in
 esac
 echo "    构建解释器: Python $PYV"
 
+# 不许出现第三方项目的名字（注释也不行）: 打包后会进 .pyc / 用户日志里,
+# 被当成"抄来的界面"就说不清了。命中即失败, 不做静默放过。
+echo "==> 检查源码里有没有第三方项目名"
+# 只扫源码: __pycache__ 里是上一次编译留下的字节码, 顺手清掉免得跟着源码树外传。
+find src -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+if grep -riq --include='*.py' 'oink' src/ 2>/dev/null; then
+  echo "!! src/ 里仍然出现第三方项目名, 先删掉再打包:" >&2
+  grep -rin --include='*.py' 'oink' src/ | head -5 >&2
+  exit 1
+fi
+
 echo "==> 语法检查"
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
@@ -145,6 +156,7 @@ echo "==> PyInstaller 打包"
   --hidden-import typing --hidden-import pathlib --hidden-import collections \
   --hidden-import struct --hidden-import threading \
   --hidden-import dptouch_sdk \
+  --hidden-import dptouch_onboarding \
   --hidden-import dptouch_touchviz \
   --hidden-import plugin_icons \
   --hidden-import tool_icons \

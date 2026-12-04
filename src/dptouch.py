@@ -57,13 +57,20 @@ APP_NAME = "Mipad DP Touch"
 APP_VERSION = "2.3.0"          # 发版时改这里 + build_app.sh 的 VER (两处要一致)
 
 
-def _sync_system_appearance():
-    """按系统设置固定 App 外观，避免构建期底色与绘制期文字颜色不一致。"""
+def _sync_system_appearance(mode=None):
+    """固定 App 外观，避免构建期底色与绘制期文字颜色不一致。
+
+    mode: "system" / "light" / "dark"（缺省=跟随系统）。
+    """
     try:
         from AppKit import NSAppearance
         from Foundation import NSUserDefaults
-        style = NSUserDefaults.standardUserDefaults().stringForKey_("AppleInterfaceStyle")
-        dark = (style or "") == "Dark"
+        mode = str(mode or "system")
+        if mode in ("light", "dark"):
+            dark = mode == "dark"
+        else:
+            style = NSUserDefaults.standardUserDefaults().stringForKey_("AppleInterfaceStyle")
+            dark = (style or "") == "Dark"
         NSApplication.sharedApplication().setAppearance_(
             NSAppearance.appearanceNamed_(
                 "NSAppearanceNameDarkAqua" if dark else "NSAppearanceNameAqua"))
@@ -126,6 +133,8 @@ DEFAULTS = {
     "edid_correct": True,  # strict verified factory profile only; persisted manual False wins
     # 首启引导: 权限不齐时自动打开设置窗口 —— 只做一次(开机自启每次登录都弹会烦)
     "onboarded": False,
+    # 外观: system / light / dark（启动引导第一步可选，之后跟随这里）
+    "appearance": "system",
     # 检查更新: 启动后静默查一次 + 之后每天一次。只有这一处会联网。
     #   update_skip = 用户点了「以后再说」的那一版, 之后不再自动提醒 (手动查还查得到)
     "update_auto": True,
@@ -417,10 +426,11 @@ class DPApp(NSObject):
         self._viz = None              # 触控可视化覆盖层 (懒建)
         # 构建 UI 前先固定外观：init 阶段 NSApp 可能还没继承系统深色，
         # 底色会按浅色烘焙，而文字用 labelColor 解析成白色 → 白底白字。
-        _sync_system_appearance()
+        _sync_system_appearance(self.cfg.get("appearance"))
         # 设置窗口: 菜单栏应用也有一个看得见的主界面(状态 / 分步权限引导 / 全部选项)
         self.win = UI.SettingsWindow.alloc().initWithApp_appName_version_(
             self, APP_NAME, APP_VERSION)
+        self._onboarding = None       # 启动引导 (懒建)
         self._boot()
         self._timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "tick:", None, True)
@@ -635,6 +645,17 @@ class DPApp(NSObject):
                             _update.action(), _update.target(), _update)
                         _update_action.assert_called_once_with("touchcanvas")
                     _p("TouchCanvas 更新按钮 AppKit 派发通过")
+                # 运行与诊断 -> 启动引导（用户要求留一个重看入口）
+                self.win.page = "runtime"
+                self.win._relayout(animate=False)
+                assert "onboarding" in self.win.c, "运行与诊断里应有启动引导入口"
+                _onb = self.win.c["onboarding"]
+                assert _onb.title() == "打开引导" and str(_onb.action()) == "onOnboarding:"
+                with _ui_patch.object(self, "show_onboarding") as _show_onb:
+                    assert NSApplication.sharedApplication().sendAction_to_from_(
+                        _onb.action(), _onb.target(), _onb)
+                    _show_onb.assert_called_once()
+                _p("运行与诊断 -> 启动引导 入口派发通过")
                 self.win.page = "gestures"       # 后面几段用 bind_tap, 切回来
                 self.win._relayout(animate=False)
                 # Real AppKit dispatch, not a direct Python action call.
@@ -884,7 +905,9 @@ class DPApp(NSObject):
             _open_real, _save_real = self.open_settings, globals()["save_cfg"]
             _prefs_real = globals()["open_prefs"]
             _onb_real = self.cfg.get("onboarded")
+            _guide_real = self.show_onboarding
             self.open_settings = lambda: _calls.append("窗口")
+            self.show_onboarding = lambda: _calls.append("引导") or None
             globals()["save_cfg"] = lambda cfg: None          # 别真写进用户配置
             globals()["open_prefs"] = \
                 lambda urls: _calls.append("系统设置:%s" % (urls[0][:30],))
@@ -901,6 +924,7 @@ class DPApp(NSObject):
                 _third = list(_calls)
             finally:
                 self.open_settings, globals()["save_cfg"] = _open_real, _save_real
+                self.show_onboarding = _guide_real
                 globals()["open_prefs"] = _prefs_real
                 self.cfg["onboarded"] = _onb_real
                 if _noguide is not None:
@@ -909,8 +933,10 @@ class DPApp(NSObject):
             _p("  第一次(权限不齐) -> 动作 %s" % (_first or ["无"]))
             _p("  第二次(同一会话) -> 动作 %s" % (_second or ["无"]))
             _p("  权限已齐         -> 动作 %s" % (_third or ["无"]))
-            _p("  自检: %s" % ("通过" if (_first == ["窗口"] and _second == ["窗口"]
+            _p("  自检: %s" % ("通过" if (_first == ["引导"] and _second == ["引导"]
                                          and _third == ["窗口"]) else "不通过"))
+            assert _first == ["引导"] and _second == ["引导"] and _third == ["窗口"], \
+                (_first, _second, _third)
             _p("=== 重启命令 (「立即重启」会跑的那条) ===")
             _p("  %s" % (self.relaunch_cmd() or "(空)"))
             _p("=== 界面文案里的括号 (用户嫌多) ===")
@@ -1195,6 +1221,15 @@ class DPApp(NSObject):
                         NSRunLoop.currentRunLoop().runUntilDate_(
                             NSDate.dateWithTimeIntervalSinceNow_(0.8))
                         _shot_window = self.win.win
+                        if os.environ.get("DPTOUCH_SHOT_PAGE") == "onboarding":
+                            # 引导是整窗覆盖层: 冻结包里也能证明它能排四页
+                            _onb = self.show_onboarding()
+                            _onb.index = max(0, min(3, int(os.environ.get(
+                                "DPTOUCH_SHOT_ONB_STEP", "0") or 0)))
+                            self.win._relayout(animate=False)
+                            NSRunLoop.currentRunLoop().runUntilDate_(
+                                NSDate.dateWithTimeIntervalSinceNow_(0.2))
+                            _p("启动引导出图: 第 %d 步" % (_onb.index + 1))
                         if os.environ.get("DPTOUCH_SHOT_ADVANCED") == "1":
                             self.win.adv.show()
                             _shot_window = self.win.adv.win
@@ -1668,6 +1703,15 @@ class DPApp(NSObject):
             return
         miss = [s["title"] for s in UI.perm_steps(self.engine.ax_trusted(), rc == 0)
                 if not s["ok"]]
+        if not self.cfg.get("onboarded"):
+            log("手动启动 (开机 %.0f 秒) -> 打开启动引导%s"
+                % (_up, ("（还缺: %s）" % "、".join(miss)) if miss else ""))
+            try:
+                self.show_onboarding()
+            except Exception as e:
+                log("启动引导打不开, 退回设置窗口: %r" % (e,))
+                self.open_settings()
+            return
         log("手动启动 (开机 %.0f 秒) -> 打开设置窗口%s"
             % (_up, ("（还缺: %s）" % "、".join(miss)) if miss else ""))
         self.open_settings()
@@ -2369,6 +2413,33 @@ class DPApp(NSObject):
     @objc.python_method
     def open_settings(self):
         self.win.show()
+
+    # ---------------- 启动引导 ----------------
+
+    @objc.python_method
+    def show_onboarding(self):
+        """打开启动引导（首次启动自动，之后从「运行与诊断」重看）。
+
+        引导是主窗口里的一层覆盖：整个应用窗口都被它占满，退出后回到设置页。
+        """
+        ctl = self.win.open_onboarding()
+        log("启动引导: 已打开 (第 %d 步)" % (ctl.index + 1))
+        return ctl
+
+    @objc.python_method
+    def set_appearance_mode(self, mode):
+        """切换外观: system / light / dark。底色是烘焙进 CALayer 的，必须整窗重建。"""
+        mode = str(mode or "system")
+        if mode not in ("system", "light", "dark"):
+            mode = "system"
+        _sync_system_appearance(mode)
+        self._apply(appearance=mode)
+        try:
+            self.win._relayout(animate=False)
+        except Exception as e:
+            log("切换外观后重排失败: %r" % (e,))
+        log("外观 -> %s" % mode)
+        return mode
 
     def actToggleViz_(self, sender):
         self.toggle_viz()
