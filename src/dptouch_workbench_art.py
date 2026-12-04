@@ -105,29 +105,30 @@ _BOOK = '''<ellipse cx="257" cy="274" rx="191" ry="10" fill="#1c273b" opacity=".
 # Mac mini / Mac Studio / Mac Pro are headless: the tablet can be their only
 # display, so draw the chassis alone with the cable leaving its own port.
 
-# Mac mini: flat aluminium box, two USB-C, LED, bottom vent.
-_MINI = '''<ellipse cx="250" cy="272" rx="168" ry="9" fill="#1c273b" opacity=".13" filter="url(#ground)" />
+# Mac mini: a wide, low box (real front is ~5.5:1); the vent sits *under*
+# the body edge, not as a band painted on the front.
+_MINI = '''<ellipse cx="250" cy="272" rx="164" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
-    <rect x="118" y="166" width="264" height="94" rx="20" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
-    <rect x="118" y="168" width="264" height="24" rx="12" fill="#e6e8ea" opacity=".55" />
-    <rect x="152" y="204" width="11" height="26" rx="5.5" fill="#26282d" />
-    <rect x="175" y="204" width="11" height="26" rx="5.5" fill="#26282d" />
-    <circle cx="348" cy="216" r="3" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
-    <path d="M138 238 H362 L350 254 H150 Z" fill="#2b2d31" />
-    <path d="M158 241v10M170 241v10M182 241v10M194 241v10M206 241v10M218 241v10M230 241v10M242 241v10M254 241v10M266 241v10M278 241v10M290 241v10M302 241v10M314 241v10M326 241v10M338 241v10" stroke="#4a4d52" stroke-width="1.4" opacity=".8" />
+    <path d="M122 208 L134 199 H366 L378 208 Z" fill="#d9dbdf" stroke="#8a9098" stroke-width=".6" />
+    <rect x="110" y="206" width="280" height="48" rx="12" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
+    <rect x="110" y="208" width="280" height="11" rx="5.5" fill="#e6e8ea" opacity=".55" />
+    <rect x="146" y="222" width="8" height="16" rx="4" fill="#26282d" />
+    <rect x="163" y="222" width="8" height="16" rx="4" fill="#26282d" />
+    <circle cx="360" cy="230" r="2.4" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
+    <path d="M120 254 H380 L372 264 H128 Z" fill="#2b2d31" />
+    <path d="M140 257v5M154 257v5M168 257v5M182 257v5M196 257v5M210 257v5M224 257v5M238 257v5M252 257v5M266 257v5M280 257v5M294 257v5M308 257v5M322 257v5M336 257v5M350 257v5M364 257v5" stroke="#4a4d52" stroke-width="1.2" opacity=".8" />
   </g>'''
 
-# Mac Studio: same idea, taller body, two USB-C + SD slot.
-_STUDIO = '''<ellipse cx="250" cy="272" rx="182" ry="9" fill="#1c273b" opacity=".13" filter="url(#ground)" />
+# Mac Studio: ~2:1 front, vent along the bottom edge under the body.
+_STUDIO = '''<ellipse cx="250" cy="272" rx="172" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
-    <rect x="108" y="132" width="284" height="128" rx="22" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
-    <rect x="108" y="134" width="284" height="28" rx="14" fill="#e6e8ea" opacity=".5" />
-    <rect x="146" y="184" width="11" height="28" rx="5.5" fill="#26282d" />
-    <rect x="170" y="184" width="11" height="28" rx="5.5" fill="#26282d" />
-    <rect x="196" y="194" width="70" height="8" rx="4" fill="#26282d" />
-    <circle cx="354" cy="198" r="3" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
-    <path d="M128 230 H372 L360 248 H140 Z" fill="#2b2d31" />
-    <path d="M150 233v12M164 233v12M178 233v12M192 233v12M206 233v12M220 233v12M234 233v12M248 233v12M262 233v12M276 233v12M290 233v12M304 233v12M318 233v12M332 233v12M346 233v12" stroke="#4a4d52" stroke-width="1.2" opacity=".7" />
+    <rect x="108" y="136" width="284" height="122" rx="20" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
+    <rect x="108" y="138" width="284" height="24" rx="12" fill="#e6e8ea" opacity=".5" />
+    <rect x="146" y="186" width="9" height="22" rx="4.5" fill="#26282d" />
+    <rect x="167" y="186" width="9" height="22" rx="4.5" fill="#26282d" />
+    <rect x="192" y="195" width="62" height="7" rx="3.5" fill="#26282d" />
+    <circle cx="352" cy="197" r="2.6" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
+    <path d="M124 254 H376" stroke="#9aa0a8" stroke-width="1.2" opacity=".45" />
   </g>'''
 
 # Mac Pro: tower only, grille front; no monitor.
@@ -170,8 +171,8 @@ _IMAC = '''<ellipse cx="252" cy="280" rx="190" ry="10" fill="#1c273b" opacity=".
 
 _BODIES = {
     "MacBook": (_BOOK, 256.0, 443.0, 215.0),
-    "Mac mini": (_MINI, 250.0, 382.0, 210.0),
-    "Mac Studio": (_STUDIO, 250.0, 392.0, 200.0),
+    "Mac mini": (_MINI, 250.0, 390.0, 230.0),
+    "Mac Studio": (_STUDIO, 250.0, 392.0, 205.0),
     "iMac": (_IMAC, 250.0, 408.0, 215.0),
     "Mac Pro": (_PRO, 260.0, 322.0, 190.0),
     "Mac": (_BOOK, 256.0, 443.0, 215.0),
