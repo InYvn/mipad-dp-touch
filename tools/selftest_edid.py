@@ -406,32 +406,74 @@ def t_controller():
         ctl.tick()
     check("退避期内不再试", len(env.calls), n)
 
-    # --- 4.9 失败后退避: 不再每秒重试, 到点才允许再来一次 ---
+    # --- 4.9 失败后退避: 2s 起步逐次翻倍, 封顶 backoff (插线时显示器没就绪也不干等 20s) ---
     env = FakeEnv()
     env.next_lines = [json.dumps({"cmd": "guard", "stage": "applied", "rc": 5,
                                   "error": "boom"})]
     clock = [2000.0]
-    ctl, _logs = _mk_ctl(env, clock=lambda: clock[0], debounce=0.0, backoff=15.0)
+    ctl, _logs = _mk_ctl(env, clock=lambda: clock[0], debounce=0.0, backoff=20.0)
     ctl.set_desired(True, True, True)
     ctl.tick()
     n = len(env.calls)
     check("第一次失败", ctl.status()["state"], "failed")
-    for _ in range(3):
-        clock[0] += 1
-        ctl.tick()
-    check("退避期内不再试", len(env.calls), n)
-    clock[0] += 20
+    clock[0] += 1
     ctl.tick()
-    check("退避到期后重试一次", len(env.calls), n + 1)
+    check("首次失败 1s 内不重试", len(env.calls), n)
+    clock[0] += 1.2
+    ctl.tick()
+    check("~2s 后就重试 (不是等满 20s)", len(env.calls), n + 1)
+    clock[0] += 2
+    ctl.tick()
+    check("第二次失败 2s 内不重试", len(env.calls), n + 1)
+    clock[0] += 2.2
+    ctl.tick()
+    check("第二次失败 ~4s 后再试", len(env.calls), n + 2)
+    clock[0] += 3
+    ctl.tick()
+    check("第三次失败 4s 内不重试", len(env.calls), n + 2)
+    clock[0] += 5
+    ctl.tick()
+    check("第三次失败 ~8s 后再试", len(env.calls), n + 3)
 
-    # --- 4.10 未配置 (enabled/native/correct 任一为否) -> 不管理 ---
+    # --- 4.10 未启用 / 关掉校正 -> 不管理 (触控接口在不在不影响: 见 4.12) ---
     env = FakeEnv()
     ctl, _logs = _mk_ctl(env)
-    for flags in ((False, True, True), (True, False, True), (True, True, False)):
+    for flags in ((False, True, True), (True, True, False), (False, False, False)):
         ctl.set_desired(*flags)
         st = ctl.tick()
         check("未配置 %r -> disabled" % (flags,), st["state"], "disabled")
     check("从未 spawn", len(env.calls), 0)
+
+    # --- 4.12 触控接口还没起来 (或笔-only 模式) 也要先修正几何 ---
+    env = FakeEnv()
+    ctl, _logs = _mk_ctl(env)
+    ctl.set_desired(True, False, True)     # native off: 只等平板屏在线
+    st = ctl.tick()
+    check("触控接口未就绪也应用", st["state"], "applied")
+    check("仍然只 spawn 一次", len(env.calls), 1)
+
+    # --- 4.13 失败退避期间屏重新插上 -> 立刻重试, 不等退避 ---
+    env = FakeEnv()
+    env.next_lines = [json.dumps({"cmd": "guard", "stage": "applied", "rc": 5,
+                                  "error": "no unique AV registry identity"})]
+    infos = [_disp(2)]
+    clock = [5000.0]
+    ctl, _logs = _mk_ctl(env, clock=lambda: clock[0], displays=lambda: infos,
+                         debounce=0.0, backoff=20.0)
+    ctl.set_desired(True, True, True)
+    ctl.tick()
+    n = len(env.calls)
+    check("插上时先失败一次", (n, ctl.status()["state"]), (1, "failed"))
+    infos.clear()
+    clock[0] += 1
+    ctl.tick()                             # 拔掉: 目标消失, 不 spawn
+    env.next_lines = []                    # 再插上时助手正常
+    env.size = (588.9, 339.5)
+    infos.append(_disp(3))
+    clock[0] += 1
+    ctl.tick()
+    check("重插后立刻重试 (不等退避)", len(env.calls), n + 1)
+    check("重插后应用成功", ctl.status()["state"], "applied")
 
     # --- 4.11 助手缺失 -> unsupported, 特性安全禁用 ---
     ctl = ED.EDIDController(state_dir=tempfile.mkdtemp(prefix="dptouch-edid-test-"),

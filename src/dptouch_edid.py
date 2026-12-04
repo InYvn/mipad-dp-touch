@@ -16,8 +16,9 @@
      · 助手持有原生 IOAV 目标句柄, 父进程 stdin EOF/崩溃/正常退出时经**原句柄**恢复;
      · 应用前解析保留服务身份并对照工厂 EDID; 有第三方残留 override 一律拒绝覆盖;
      · 成功以**有效几何读回**为准, API rc 成功不算数; 恢复后也要读回验证;
-     · 拓扑变化 (拔插/睡眠唤醒) 只安全重解析并重应用一次; 歧义拒绝; 失败退避,
-       绝不在每个 UI tick 上反复 apply;
+     · 拓扑变化 (拔插/睡眠唤醒) 只安全重解析并重应用一次; 歧义拒绝; 失败按
+       2s/4s/8s 退避 (封顶 backoff), 插上后屏重新枚举就立刻重试;
+     · 只依赖「平板屏在线且唯一」, 不等触控接口枚举, 让 EDID 重配置并进初次接入;
      · 工厂 EDID 备份 + 会话 JSON 状态落在调用方给的支持目录, 不写死任何用户机器路径。
   3. 纯逻辑无 AppKit 依赖, 全部行为由 tools/selftest_edid.py 离线钉住。
 
@@ -405,7 +406,7 @@ class EDIDController(object):
 
     def __init__(self, state_dir, log=None, helper=None,
                  displays=None, dump=None, size=None, spawn=None,
-                 clock=None, debounce=1.5, backoff=20.0,
+                 clock=None, debounce=1.5, backoff=20.0, backoff_step=2.0,
                  geom=GEO_MM, tol_mm=READBACK_TOL_MM):
         self.state_dir = state_dir
         self.log = log if log is not None else (lambda m: None)
@@ -415,6 +416,10 @@ class EDIDController(object):
         self._clock = clock if clock is not None else time.time
         self.debounce = float(debounce)
         self.backoff = float(backoff)
+        # 失败重试从 backoff_step 起步、逐次翻倍，封顶 backoff。
+        # 插线时显示器的 AV 身份常有一两秒没好，固定等满 backoff 会让用户干看黑屏。
+        self.backoff_step = float(backoff_step) if backoff_step else float(backoff)
+        self._fails = 0
         self.geom = tuple(geom)
         self.tol_mm = float(tol_mm)
         if spawn is not None:
@@ -433,6 +438,7 @@ class EDIDController(object):
         self._backoff_until = 0.0
         self._debounce_until = 0.0
         self._sig = None                # 拓扑签名 (target id, size)
+        self._idle_sig = None           # 空闲时看到的在线屏签名 (用来发现拔插)
         self._readback_before = None
         self._readback_after = None
         self._applied_at = None
@@ -482,7 +488,11 @@ class EDIDController(object):
     # ---------------- 对外接口 ----------------
 
     def set_desired(self, app_enabled, native_on, correct_on):
-        """App 每拍把三个开关的现状送进来。变了会立刻在下一拍生效。"""
+        """App 每拍把三个开关的现状送进来。变了会立刻在下一拍生效。
+
+        `native_on` 只作为现状记录: 位置修正只依赖「平板屏在线且唯一」,
+        不再等触控接口枚举完 —— 等它会让屏幕先亮、几秒后再闪断一次。
+        """
         self._app_enabled = bool(app_enabled)
         self._native = bool(native_on)
         self._correct = bool(correct_on)
@@ -491,6 +501,15 @@ class EDIDController(object):
         """手动切开关后调用: 清退避/防抖, 让下一拍立即生效 (不干等)。"""
         self._backoff_until = 0.0
         self._debounce_until = 0.0
+        self._fails = 0
+
+    def _fail_backoff(self):
+        """记一次失败并按 2s/4s/8s… 排下一次重试, 封顶 self.backoff。"""
+        self._fails += 1
+        delay = self.backoff_step * (2 ** (self._fails - 1))
+        delay = min(delay, self.backoff)
+        self._backoff_until = self._clock() + max(delay, 0.0)
+        return delay
 
     def helper_ok(self):
         """助手是否存在/可执行/自检通过。结果缓存 (每会话探一次)。"""
@@ -555,7 +574,10 @@ class EDIDController(object):
 
     def tick(self):
         """每拍驱动一次 (由 App 的 1s 定时器调用)。内部全部按状态机短路。"""
-        want = self._app_enabled and self._native and self._correct
+        # 位置修正只关心「平板屏在线且唯一」: 不等触控接口枚举完。
+        # 等触控就绪再改 EDID, 会让屏幕先亮起来几秒、再黑一下 (用户感知为
+        # 「接入后过一会儿才闪/断一次」); 先改几何, 这次重配置并进初次接入。
+        want = self._app_enabled and self._correct
         if not want:
             if self._proc is not None:
                 self._restore("开关已关闭")
@@ -568,6 +590,13 @@ class EDIDController(object):
             return self._set_state("unsupported",
                                    "原生助手不可用 (vedid 未打包/无法执行)")
         now = self._clock()
+        if self._proc is None:
+            sig = self._displays_sig()
+            if sig != self._idle_sig:
+                # 拔插/唤醒: 之前那次失败多半是屏还没就绪, 立刻重试
+                self._idle_sig = sig
+                self._backoff_until = 0.0
+                self._fails = 0
         if self._proc is None and self._adopted:
             # 启动前就生效的 override：没有 guard 句柄可等，拓扑不变就不重复解析
             if self._topology_changed():
@@ -691,6 +720,7 @@ class EDIDController(object):
                                   "edid_sha256": hashlib.sha256(want).hexdigest()}
             self._restore_report = None
             self._last_error = ""
+            self._fails = 0
             return self._set_state(
                 "applied", "检测到已应用 %d×%d mm, 系统读回 %.1f×%.1f mm (无需重复写入)"
                 % (self.geom[0], self.geom[1], size[0], size[1]))
@@ -702,13 +732,13 @@ class EDIDController(object):
         self._set_state("checking", "解析目标并读回工厂 EDID")
         tgt, why = self._same_target_now()
         if tgt is None:
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             return self._set_state("ambiguous" if "多" in why else "failed", why)
         self._target = tgt
         try:
             factory = self._dump(tgt["id"])
         except Exception as e:
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = repr(e)
             return self._set_state("failed", "读不到工厂 EDID: %s" % e)
 
@@ -761,7 +791,7 @@ class EDIDController(object):
                 json.dump(meta, f, ensure_ascii=False, indent=2)
             os.replace(meta_path + ".tmp", meta_path)
         except Exception as e:
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = str(e)
             return self._set_state("failed", "工厂备份/override 校验失败: %s" % e)
 
@@ -779,7 +809,7 @@ class EDIDController(object):
             self._proc = self._spawn(argv)
         except Exception as e:
             self._proc = None
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = repr(e)
             return self._set_state("failed", "拉起助手失败: %s" % e)
 
@@ -795,7 +825,7 @@ class EDIDController(object):
         if doc.get("rc") != 0 or doc.get("stage") != "applied":
             err = doc.get("error") or ("rc=%s" % doc.get("rc"))
             restoration = self._close_and_collect()
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = "%s; apply=%r; restore=%r" % (err, doc, restoration)
             return self._set_state("failed", "助手拒绝应用: %s" % err)
 
@@ -806,7 +836,7 @@ class EDIDController(object):
         if not after or abs(after[0] - want[0]) > self.tol_mm \
                 or abs(after[1] - want[1]) > self.tol_mm:
             restoration = self._close_and_collect() or {}
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             restored = restoration.get("rc") == 0 and restoration.get("restored") and self._verify_restored()
             self._last_error = "readback %r; restore=%r" % (after, restoration)
             return self._set_state(
@@ -817,6 +847,7 @@ class EDIDController(object):
         self._applied_at = self._clock()
         self._debounce_until = self._clock() + self.debounce
         self._last_error = ""
+        self._fails = 0
         return self._set_state(
             "applied", "已应用 %d×%d mm, 系统读回 %.1f×%.1f mm"
             % (want[0], want[1], after[0], after[1]))
@@ -891,9 +922,9 @@ class EDIDController(object):
     def _on_guard_exit(self):
         """guard 进程自己退了 (EOF/信号/崩溃)。读它的恢复报告并验证。"""
         doc = self._close_and_collect() or {}
-        self._backoff_until = self._clock() + self.backoff
+        self._fail_backoff()
         if doc.get("rc") != 0 or doc.get("stage") != "restored" or not doc.get("restored"):
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = "guard 退出且未确认恢复: %r" % doc
             return self._set_state("failed", "guard 异常退出, 未确认恢复: %s"
                                    % (doc.get("error") or "无报告"))
@@ -913,11 +944,11 @@ class EDIDController(object):
         self.log("EDID 校正: 恢复工厂 EDID (%s)" % reason)
         doc = self._close_and_collect() or {}
         if doc.get("rc") != 0 or doc.get("stage") != "restored" or not doc.get("restored"):
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             self._last_error = "restore report: %r" % doc
             return self._set_state("failed", "助手未确认恢复: %s" % (doc.get("error") or doc))
         if verify and not self._verify_restored():
-            self._backoff_until = self._clock() + self.backoff
+            self._fail_backoff()
             return self._set_state("failed", "恢复读回验证失败")
         self._sig = None
         self._readback_after = None
