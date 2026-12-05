@@ -41,6 +41,12 @@ boot_apply() {
  [ ! -e "$MODDIR/update" ] && [ ! -e "$MODDIR/remove" ] && [ ! -e "$MODDIR/disable" ] &&
  [ ! -d /data/adb/modules_update/mipad_dptouch_fullsplit_local ] &&
  (cd "$MODDIR" && sha256sum -c files.sha256 >/dev/null) || return 1
+ # 首次启动且固件匹配：默认双接口（笔/触控拆分），之后沿用用户上次选择。
+ # 这样装完 + 软重启、插线即生效，不需要再进模块页点 ▶。
+ if [ ! -s "$STATE/pen-mode" ] && pen_split_profile_check; then
+  mkdir -p "$STATE" 2>/dev/null && chmod 700 "$STATE" 2>/dev/null || true
+  printf 'split\n' > "$STATE/pen-mode" 2>/dev/null || true
+ fi
  run_locked enable || return 1
  interposer_reconcile
 }
