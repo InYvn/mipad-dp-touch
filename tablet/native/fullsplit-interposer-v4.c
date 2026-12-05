@@ -13,13 +13,14 @@
 #include <poll.h>
 #include <android/log.h>
 #include "fullsplit-v4.c"
+#include "trackpad_gesture.c"
 
 #ifndef RX_TARGET_PATH
 #define RX_TARGET_PATH "/dev/hidg1"
 #endif
 
 static RX state;
-__attribute__((constructor)) static void init_state(void) { rx_reset(&state); }
+__attribute__((constructor)) static void init_state(void) { rx_reset(&state); tg_init(); }
 static int64_t now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -73,6 +74,7 @@ static void reset(const char *why, int fd) {
 ssize_t write(int fd, const void *b, size_t n) {
     struct stat s;
     int saved = errno;
+    tg_on_write(fd, b, n);
     if (entered) return syscall(SYS_write, fd, b, n);
     if (!target_fd(fd, &s)) {
 #ifdef MIPAD_PEN_SPLIT
@@ -122,6 +124,17 @@ ssize_t write(int fd, const void *b, size_t n) {
     return r;
 }
 
+ssize_t read(int fd, void *b, size_t n) {
+    ssize_t r = syscall(SYS_read, fd, b, n);
+    if (r > 0) tg_scan(fd, b, r);
+    return r;
+}
+
+ssize_t __read_chk(int fd, void *b, size_t n, size_t size) {
+    if (n > size) abort();
+    return read(fd, b, n);
+}
+
 ssize_t __write_chk(int fd, const void *b, size_t n, size_t size) {
     if (n > size) abort();
     return write(fd, b, n);
@@ -129,7 +142,7 @@ ssize_t __write_chk(int fd, const void *b, size_t n, size_t size) {
 
 int close(int fd) {
     struct stat s;
-    if (!target_fd(fd, &s)) return syscall(SYS_close, fd);
+    if (!target_fd(fd, &s)) { tg_on_close(fd); return syscall(SYS_close, fd); }
     if (entered) { errno = EDEADLK; return -1; }
     entered = 1;
     int r = syscall(SYS_close, fd), e = errno;
@@ -144,10 +157,16 @@ int open(const char *p, int flags, ...) {
     if (flags & O_CREAT || (flags & O_TMPFILE) == O_TMPFILE) {
         va_list a; va_start(a, flags); mode = va_arg(a, int); va_end(a);
     }
-    if (strcmp(p, RX_TARGET_PATH)) return syscall(SYS_openat, AT_FDCWD, p, flags, mode);
+    if (strcmp(p, RX_TARGET_PATH)) {
+        int r = syscall(SYS_openat, AT_FDCWD, p, flags, mode), e = errno;
+        if (r >= 0) tg_on_open(p, r);
+        errno = e;
+        return r;
+    }
     if (entered) { errno = EDEADLK; return -1; }
     entered = 1;
     int r = syscall(SYS_openat, AT_FDCWD, p, flags, mode), e = errno;
+    if (r >= 0) tg_on_open(p, r);
     if (r >= 0) { reset("target-open", r); owner_fd = -1; }
     entered = 0;
     errno = e;

@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.3.1
-versionCode=20301
+version=2.3.2
+versionCode=20302
 author=InYvn
-description=解锁小米平板 9 Pro Max 的 DP-in 手指多点触控，支持笔手双接口及兼容模式切换。
+description=触控板三指手势：三指上/下/左/右 -> 调度中心 / Exposé / 切换桌面（快捷键映射）。
