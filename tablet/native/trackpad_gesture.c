@@ -36,6 +36,11 @@ static int tg_fired = 0;
 static int64_t tg_start_ms = 0;
 static long tg_cx0 = 0, tg_cy0 = 0;
 static int64_t tg_last_fire_ms = 0;
+static int tg_tap_active = 0;
+static int tg_tap_moved = 0;
+static int64_t tg_tap_t0 = 0;
+static long tg_tap_cx0 = 0, tg_tap_cy0 = 0;
+static int64_t tg_rc_last_ms = 0;
 
 static int64_t tg_now_ms(void) {
     struct timespec t;
@@ -101,6 +106,19 @@ static void tg_emit(int usage) {
     syscall(SYS_write, tg_kbd_fd, up, sizeof(up));
 }
 
+static void tg_right_click(void) {
+    tg_ensure_kbd();
+    if (tg_kbd_fd < 0) return;
+    /* hid.usb0 report ID 2: buttons, rel X, rel Y, wheel (7 bytes).
+       Bit 1 = right button; zero deltas keep the cursor in place. */
+    unsigned char down[7] = {2, 0x02, 0, 0, 0, 0, 0};
+    unsigned char up[7] = {2, 0x00, 0, 0, 0, 0, 0};
+    syscall(SYS_write, tg_kbd_fd, down, sizeof(down));
+    usleep(30000);
+    syscall(SYS_write, tg_kbd_fd, up, sizeof(up));
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "right-click fd=%d", tg_kbd_fd);
+}
+
 static void tg_reset(void) {
     /* Only gesture state: slot tracking IDs persist across SYN_REPORTs. */
     tg_active = 0;
@@ -113,8 +131,34 @@ static void tg_eval(int64_t now) {
     for (int i = 0; i < TG_MAX_SLOT; i++) {
         if (tg_tid[i] >= 0) { n++; sx += tg_x[i]; sy += tg_y[i]; }
     }
+    long cx = n ? sx / n : 0, cy = n ? sy / n : 0;
+
+    /* Two-finger tap -> secondary click. A scroll cancels it by movement. */
+    if (n == 2 && !tg_tap_active && !tg_active) {
+        tg_tap_active = 1;
+        tg_tap_moved = 0;
+        tg_tap_t0 = now;
+        tg_tap_cx0 = cx;
+        tg_tap_cy0 = cy;
+    } else if (tg_tap_active && n == 2) {
+        long dx = cx - tg_tap_cx0, dy = cy - tg_tap_cy0;
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx > 60 || dy > 60) tg_tap_moved = 1;
+    } else if (tg_tap_active && n < 2) {
+        if (!tg_tap_moved && now - tg_tap_t0 <= 350 && now - tg_rc_last_ms > 400) {
+            tg_rc_last_ms = now;
+            tg_right_click();
+        }
+        tg_tap_active = 0;
+        tg_tap_moved = 0;
+    } else if (n > 2) {
+        tg_tap_active = 0;
+        tg_tap_moved = 0;
+    }
+
     if (n != 3) { tg_reset(); return; }
-    long cx = sx / 3, cy = sy / 3;
+    cx = sx / 3; cy = sy / 3;
     if (!tg_active) {
         tg_active = 1;
         tg_fired = 0;
