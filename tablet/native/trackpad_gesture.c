@@ -1,11 +1,16 @@
-/* Trackpad 3-finger gestures inside the vendor DP HAL.
+/* Trackpad gestures inside the vendor DP HAL.
  *
  * The HAL grabs the pogo trackpad (Xiaomi Touch, /dev/input/event*) and
  * forwards only mouse/keyboard HID to the Mac, so neither Android userspace
  * nor the Mac app can see finger counts. This observer runs inside the HAL:
  * it reads the same input_event stream (read() is interposed), recognises
- * 3-finger swipes, and emits Ctrl+Arrow HID keyboard reports through the
+ * trackpad gestures, and emits HID keyboard/mouse reports through the
  * keyboard gadget fd the HAL already uses.
+ *
+ * Gesture -> action mapping comes from the system property
+ * persist.mipad_dptouch.gestures: 13 slots x 4 hex chars (MMUU = modifier
+ * mask, HID usage). FF01 = right click, 0000 = disabled. Missing or invalid
+ * values fall back to the defaults below, so the module works out of the box.
  *
  * Everything here is passive: buffers are never modified, and failures are
  * swallowed (a gesture must never disturb normal touch forwarding).
@@ -15,15 +20,43 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <linux/input.h>
 #include <fcntl.h>
 #include <android/log.h>
+#include <sys/system_properties.h>
 
 #define TG_MAX_FD 8
 #define TG_MAX_SLOT 16
+#define TG_SLOTS 13
+#define TG_CFG_PROP "persist.mipad_dptouch.gestures"
+
+/* Slot order: 3up 3down 3left 3right 2tap 2swipeL 2swipeR pinchIn pinchOut
+ * 3tap 4spread 4pinch 5pinch. Defaults mirror the macOS gestures we can
+ * express as shortcuts. */
+static const uint16_t tg_defaults[TG_SLOTS] = {
+    0x0152, /* Ctrl+Up        Mission Control */
+    0x0151, /* Ctrl+Down      App Exposé */
+    0x0150, /* Ctrl+Left      space left */
+    0x014F, /* Ctrl+Right     space right */
+    0xFF01, /* right click */
+    0x0000, /* two-finger swipe left  (off by default) */
+    0x0000, /* two-finger swipe right (off by default) */
+    0x0000, /* pinch in               (off by default) */
+    0x0000, /* pinch out              (off by default) */
+    0x0000, /* three-finger tap       (off by default) */
+    0x0000, /* four-finger spread     (hardware reports max 3 contacts) */
+    0x0000, /* four-finger pinch      (hardware reports max 3 contacts) */
+    0x0000, /* five-finger pinch      (hardware reports max 3 contacts) */
+};
+
+static uint16_t tg_cfg[TG_SLOTS];
+static int tg_cfg_valid;
+static int64_t tg_cfg_log_ms;
+static int64_t tg_n_log_ms;
 
 static int tg_evfd[TG_MAX_FD];
 static int tg_kbd_fd = -1;
@@ -31,21 +64,120 @@ static int tg_slot = 0;
 static int tg_tid[TG_MAX_SLOT];
 static int tg_x[TG_MAX_SLOT];
 static int tg_y[TG_MAX_SLOT];
-static int tg_active = 0;
-static int tg_fired = 0;
-static int64_t tg_start_ms = 0;
-static long tg_cx0 = 0, tg_cy0 = 0;
-static int64_t tg_last_fire_ms = 0;
-static int tg_tap_active = 0;
-static int tg_tap_moved = 0;
-static int64_t tg_tap_t0 = 0;
-static long tg_tap_cx0 = 0, tg_tap_cy0 = 0;
-static int64_t tg_rc_last_ms = 0;
+static int64_t tg_t0[TG_MAX_SLOT];
+
+/* Gesture candidate (one at a time, for the finger count that started it). */
+static int tg_cand_n;
+static int tg_cand_fired;
+static int64_t tg_cand_t0;
+static long tg_cand_cx, tg_cand_cy, tg_cand_spread;
+
+static int64_t tg_last_fire_ms;
 
 static int64_t tg_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int tg_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Config can ride in a trailer appended to our own DSO file. The module
+ * rewrites only the bytes beyond the ELF (mapped pages stay untouched), so
+ * changes apply on the next gesture without a HAL restart. */
+static int tg_read_trailer(char *out, int cap) {
+    const char *path = "/odm/lib64/libanc_supermoon.so";
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) {
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "trailer open errno=%d", errno);
+        return -errno;
+    }
+    off_t sz = lseek(fd, 0, SEEK_END);
+    if (sz < 64) { syscall(SYS_close, fd); return -1; }
+    int n = sz > 512 ? 512 : (int)sz;
+    if (lseek(fd, sz - n, SEEK_SET) < 0) { syscall(SYS_close, fd); return -1; }
+    char buf[513];
+    ssize_t r = syscall(SYS_read, fd, buf, (size_t)n);
+    int e = errno;
+    syscall(SYS_close, fd);
+    if (r <= 0) { errno = e; return -1; }
+    buf[r] = 0;
+    char *p = memmem(buf, (size_t)r, "MIPADCFG:", 9);
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "trailer sz=%lld r=%zd magic=%d",
+                        (long long)sz, r, p ? 1 : 0);
+    if (!p) return -1;
+    p += 9;
+    int i = 0;
+    while (i < cap - 1 && p[i] && p[i] != '\n' && i < TG_SLOTS * 4) { out[i] = p[i]; i++; }
+    out[i] = 0;
+    return i;
+}
+
+static int tg_read_file(const char *path, char *buf, int cap) {
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) return -errno;
+    ssize_t r = syscall(SYS_read, fd, buf, (size_t)(cap - 1));
+    int e = errno;
+    syscall(SYS_close, fd);
+    if (r < 0) { errno = e; return -e; }
+    buf[r] = 0;
+    return (int)r;
+}
+
+/* Re-read on every gesture so edits apply immediately, no HAL restart.
+ * Sources in order: system property, vendor data file, module file.
+ * Invalid or missing values keep the defaults. */
+static void tg_load_cfg(void) {
+    if (!tg_cfg_valid) memcpy(tg_cfg, tg_defaults, sizeof(tg_cfg));
+    char buf[256];
+    memset(buf, 0, sizeof(buf));
+    int n = __system_property_get(TG_CFG_PROP, buf);
+    int src = 0;
+    if (n < TG_SLOTS * 4) {
+        n = tg_read_trailer(buf, sizeof(buf));
+        src = 1;
+    }
+    if (n < TG_SLOTS * 4) {
+        n = tg_read_file("/dev/mipad_gestures", buf, sizeof(buf));
+        src = 5;
+    }
+    if (n < TG_SLOTS * 4) {
+        n = tg_read_file("/config/usb_gadget/g1/strings/0x407/serialnumber", buf, sizeof(buf));
+        src = 2;
+    }
+    if (n < TG_SLOTS * 4) {
+        n = tg_read_file("/data/vendor/mipad_dptouch/gestures.conf", buf, sizeof(buf));
+        src = 3;
+    }
+    if (n < TG_SLOTS * 4) {
+        n = tg_read_file("/data/adb/modules/mipad_dptouch_fullsplit_local/gestures.conf", buf, sizeof(buf));
+        src = 4;
+    }
+    int64_t now = tg_now_ms();
+    if (now - tg_cfg_log_ms > 1500) {
+        tg_cfg_log_ms = now;
+        char probe[PROP_VALUE_MAX];
+        memset(probe, 0, sizeof(probe));
+        int pn = __system_property_get("ro.build.version.sdk", probe);
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                            "cfg src=%d n=%d probe=%d val=%.52s", src, n, pn, buf);
+    }
+    if (n < TG_SLOTS * 4) return;
+    uint16_t tmp[TG_SLOTS];
+    for (int i = 0; i < TG_SLOTS; i++) {
+        int a = tg_hex(buf[i * 4]), b = tg_hex(buf[i * 4 + 1]);
+        int c = tg_hex(buf[i * 4 + 2]), d = tg_hex(buf[i * 4 + 3]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) return;
+        tmp[i] = (uint16_t)((a << 12) | (b << 8) | (c << 4) | d);
+    }
+    memcpy(tg_cfg, tmp, sizeof(tg_cfg));
+    tg_cfg_valid = 1;
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "config loaded: %.52s", buf);
 }
 
 static int tg_is_evdev(int fd) {
@@ -76,9 +208,9 @@ static void tg_on_close(int fd) {
         if (tg_evfd[i] == fd) tg_evfd[i] = -1;
 }
 
-/* The HAL writes the HID keyboard report (ID 5, 9 bytes) to its gadget fd. */
+/* The HAL writes the HID keyboard report (report ID 1, 9 bytes) to its
+ * keyboard+mouse gadget fd; remember it so we can emit our own reports. */
 static void tg_on_write(int fd, const void *buf, size_t n) {
-    /* Keyboard gadget (hid.usb0) uses report ID 1, 9 bytes; touch is 7. */
     if (n == 9 && buf && ((const unsigned char *)buf)[0] == 1 && tg_kbd_fd != fd) {
         tg_kbd_fd = fd;
         __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard fd=%d", fd);
@@ -87,7 +219,6 @@ static void tg_on_write(int fd, const void *buf, size_t n) {
 
 static void tg_ensure_kbd(void) {
     if (tg_kbd_fd >= 0) return;
-    /* hid.usb0 is the keyboard+mouse combo (function1 -> /dev/hidg0). */
     int fd = (int)syscall(SYS_openat, AT_FDCWD, "/dev/hidg0", O_WRONLY | O_CLOEXEC, 0);
     if (fd < 0) fd = (int)syscall(SYS_openat, AT_FDCWD, "/dev/hidg1", O_WRONLY | O_CLOEXEC, 0);
     if (fd < 0) return;
@@ -95,22 +226,9 @@ static void tg_ensure_kbd(void) {
     __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard fd=%d (opened)", fd);
 }
 
-static void tg_emit(int usage) {
-    tg_ensure_kbd();
-    if (tg_kbd_fd < 0) return;
-    unsigned char down[9] = {1, 0x01, 0x00, 0, 0, 0, 0, 0, 0};   /* LCtrl */
-    unsigned char up[9] = {1, 0x00, 0x00, 0, 0, 0, 0, 0, 0};
-    down[3] = (unsigned char)usage;
-    syscall(SYS_write, tg_kbd_fd, down, sizeof(down));
-    usleep(12000);
-    syscall(SYS_write, tg_kbd_fd, up, sizeof(up));
-}
-
 static void tg_right_click(void) {
     tg_ensure_kbd();
     if (tg_kbd_fd < 0) return;
-    /* hid.usb0 report ID 2: buttons, rel X, rel Y, wheel (7 bytes).
-       Bit 1 = right button; zero deltas keep the cursor in place. */
     unsigned char down[7] = {2, 0x02, 0, 0, 0, 0, 0};
     unsigned char up[7] = {2, 0x00, 0, 0, 0, 0, 0};
     syscall(SYS_write, tg_kbd_fd, down, sizeof(down));
@@ -119,68 +237,144 @@ static void tg_right_click(void) {
     __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "right-click fd=%d", tg_kbd_fd);
 }
 
-static void tg_reset(void) {
-    /* Only gesture state: slot tracking IDs persist across SYN_REPORTs. */
-    tg_active = 0;
-    tg_fired = 0;
+static void tg_emit_action(uint16_t act) {
+    if (!act) return;
+    if (act == 0xFF01) { tg_right_click(); return; }
+    tg_ensure_kbd();
+    if (tg_kbd_fd < 0) return;
+    unsigned char down[9] = {1, (unsigned char)(act >> 8), 0x00, 0, 0, 0, 0, 0, 0};
+    unsigned char up[9] = {1, 0x00, 0x00, 0, 0, 0, 0, 0, 0};
+    down[3] = (unsigned char)(act & 0xFF);
+    syscall(SYS_write, tg_kbd_fd, down, sizeof(down));
+    usleep(12000);
+    syscall(SYS_write, tg_kbd_fd, up, sizeof(up));
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "action=0x%04x fd=%d", act, tg_kbd_fd);
+}
+
+static void tg_fire(int slot, long dx, long dy, long ds) {
+    tg_load_cfg();
+    int64_t now = tg_now_ms();
+    if (now - tg_last_fire_ms < 350) return;
+    tg_last_fire_ms = now;
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                        "gesture=%d dx=%ld dy=%ld ds=%ld act=0x%04x",
+                        slot, dx, dy, ds, tg_cfg[slot]);
+    tg_emit_action(tg_cfg[slot]);
+}
+
+static void tg_count(int *n, long *cx, long *cy) {
+    int c = 0;
+    long sx = 0, sy = 0;
+    for (int i = 0; i < TG_MAX_SLOT; i++) {
+        if (tg_tid[i] >= 0) { c++; sx += tg_x[i]; sy += tg_y[i]; }
+    }
+    *n = c;
+    *cx = c ? sx / c : 0;
+    *cy = c ? sy / c : 0;
+}
+
+/* Rough spread: mean Manhattan distance from the centroid. */
+static long tg_spread(int n, long cx, long cy) {
+    if (n < 2) return 0;
+    long s = 0;
+    for (int i = 0; i < TG_MAX_SLOT; i++) {
+        if (tg_tid[i] < 0) continue;
+        long dx = tg_x[i] - cx, dy = tg_y[i] - cy;
+        s += labs(dx) + labs(dy);
+    }
+    return s / n;
+}
+
+static int tg_fresh(int n, int64_t now) {
+    for (int i = 0; i < TG_MAX_SLOT; i++) {
+        if (tg_tid[i] >= 0 && now - tg_t0[i] > 160) return 0;
+    }
+    (void)n;
+    return 1;
+}
+
+static void tg_finish(int n, int64_t now, long cx, long cy, long sp) {
+    if (!tg_cand_n || tg_cand_fired) { tg_cand_n = 0; return; }
+    long dx = cx - tg_cand_cx, dy = cy - tg_cand_cy;
+    long adx = labs(dx), ady = labs(dy);
+    long ds = sp - tg_cand_spread;
+    long dur = now - tg_cand_t0;
+    if (tg_cand_n == 2 && dur <= 320 && adx < 45 && ady < 45 && labs(ds) < 35) {
+        tg_fire(4, dx, dy, ds);           /* two-finger tap */
+    } else if (tg_cand_n == 3 && dur <= 320 && adx < 45 && ady < 45) {
+        tg_fire(9, dx, dy, ds);           /* three-finger tap */
+    }
+    tg_cand_n = 0;
 }
 
 static void tg_eval(int64_t now) {
-    int n = 0;
-    long sx = 0, sy = 0;
-    for (int i = 0; i < TG_MAX_SLOT; i++) {
-        if (tg_tid[i] >= 0) { n++; sx += tg_x[i]; sy += tg_y[i]; }
+    int n; long cx, cy;
+    tg_count(&n, &cx, &cy);
+    if (n >= 4 && now - tg_n_log_ms > 1000) {
+        tg_n_log_ms = now;
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "contacts=%d", n);
     }
-    long cx = n ? sx / n : 0, cy = n ? sy / n : 0;
+    long sp = tg_spread(n, cx, cy);
 
-    /* Two-finger tap -> secondary click. A scroll cancels it by movement. */
-    if (n == 2 && !tg_tap_active && !tg_active) {
-        tg_tap_active = 1;
-        tg_tap_moved = 0;
-        tg_tap_t0 = now;
-        tg_tap_cx0 = cx;
-        tg_tap_cy0 = cy;
-    } else if (tg_tap_active && n == 2) {
-        long dx = cx - tg_tap_cx0, dy = cy - tg_tap_cy0;
-        if (dx < 0) dx = -dx;
-        if (dy < 0) dy = -dy;
-        if (dx > 60 || dy > 60) tg_tap_moved = 1;
-    } else if (tg_tap_active && n < 2) {
-        if (!tg_tap_moved && now - tg_tap_t0 <= 350 && now - tg_rc_last_ms > 400) {
-            tg_rc_last_ms = now;
-            tg_right_click();
-        }
-        tg_tap_active = 0;
-        tg_tap_moved = 0;
-    } else if (n > 2) {
-        tg_tap_active = 0;
-        tg_tap_moved = 0;
+    /* Start a candidate when a fresh multi-finger touch lands. */
+    if (!tg_cand_n && n >= 2 && tg_fresh(n, now)) {
+        tg_cand_n = n;
+        tg_cand_fired = 0;
+        tg_cand_t0 = now;
+        tg_cand_cx = cx;
+        tg_cand_cy = cy;
+        tg_cand_spread = sp;
     }
 
-    if (n != 3) { tg_reset(); return; }
-    cx = sx / 3; cy = sy / 3;
-    if (!tg_active) {
-        tg_active = 1;
-        tg_fired = 0;
-        tg_start_ms = now;
-        tg_cx0 = cx;
-        tg_cy0 = cy;
+    if (tg_cand_n && n < tg_cand_n) {
+        tg_finish(n, now, cx, cy, sp);
         return;
     }
-    if (tg_fired) return;
-    long dx = cx - tg_cx0, dy = cy - tg_cy0;
-    long adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
-    if (now - tg_start_ms > 1200) return;
-    if (adx < 150 && ady < 150) return;
-    if (now - tg_last_fire_ms < 500) return;
-    int usage;
-    if (adx > ady) usage = dx < 0 ? 0x50 : 0x4F;   /* Left / Right */
-    else           usage = dy < 0 ? 0x52 : 0x51;   /* Up / Down */
-    tg_fired = 1;
-    tg_last_fire_ms = now;
-    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "fire usage=0x%02x dx=%ld dy=%ld kbd=%d",
-                        usage, dx, dy, tg_kbd_fd);
-    tg_emit(usage);
+    if (tg_cand_n && n > tg_cand_n) {
+        tg_cand_n = 0;                    /* fingers added mid-gesture */
+        return;
+    }
+    if (!tg_cand_n) return;
+
+    long dx = cx - tg_cand_cx, dy = cy - tg_cand_cy;
+    long adx = labs(dx), ady = labs(dy);
+    long ds = sp - tg_cand_spread;
+    long dur = now - tg_cand_t0;
+    if (tg_cand_fired) return;
+
+    if (tg_cand_n == 2) {
+        /* Pinch: spread change dominates and the centroid stays put. */
+        if (dur < 700 && labs(ds) > 100 && labs(ds) > adx && adx < 90 && ady < 90) {
+            tg_cand_fired = 1;
+            tg_fire(ds < 0 ? 7 : 8, dx, dy, ds);      /* pinch in / out */
+            return;
+        }
+        /* Horizontal two-finger swipe: clearly sideways, not a scroll. */
+        if (dur < 700 && adx > 130 && adx > ady * 2 && labs(ds) < 70) {
+            tg_cand_fired = 1;
+            tg_fire(dx < 0 ? 5 : 6, dx, dy, ds);      /* left / right */
+            return;
+        }
+    } else if (tg_cand_n == 3) {
+        if (dur < 1200 && (adx > 150 || ady > 150)) {
+            tg_cand_fired = 1;
+            if (adx > ady) tg_fire(dx < 0 ? 2 : 3, dx, dy, ds);
+            else           tg_fire(dy < 0 ? 0 : 1, dx, dy, ds);
+            return;
+        }
+    } else if (tg_cand_n == 4) {
+        if (dur < 800 && labs(ds) > 120) {
+            tg_cand_fired = 1;
+            tg_fire(ds > 0 ? 10 : 11, dx, dy, ds);    /* spread / pinch */
+            return;
+        }
+    } else if (tg_cand_n == 5) {
+        if (dur < 800 && labs(ds) > 80) {
+            tg_cand_fired = 1;
+            tg_fire(12, dx, dy, ds);                  /* five-finger pinch */
+            return;
+        }
+    }
 }
 
 static void tg_scan(int fd, const void *buf, ssize_t len) {
@@ -194,7 +388,11 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
                 if (ev[i].value >= 0 && ev[i].value < TG_MAX_SLOT) tg_slot = ev[i].value;
             } else if (ev[i].code == ABS_MT_TRACKING_ID) {
                 int s = tg_slot;
-                if (s >= 0 && s < TG_MAX_SLOT) tg_tid[s] = ev[i].value;
+                if (s >= 0 && s < TG_MAX_SLOT) {
+                    int id = ev[i].value;
+                    if (id >= 0 && tg_tid[s] < 0) tg_t0[s] = tg_now_ms();
+                    tg_tid[s] = id;
+                }
             } else if (ev[i].code == ABS_MT_POSITION_X) {
                 int s = tg_slot;
                 if (s >= 0 && s < TG_MAX_SLOT) tg_x[s] = ev[i].value;
@@ -210,8 +408,10 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
 
 static void tg_init(void) {
     for (int i = 0; i < TG_MAX_FD; i++) tg_evfd[i] = -1;
-    for (int i = 0; i < TG_MAX_SLOT; i++) { tg_tid[i] = -1; tg_x[i] = 0; tg_y[i] = 0; }
-    tg_reset();
+    for (int i = 0; i < TG_MAX_SLOT; i++) { tg_tid[i] = -1; tg_x[i] = 0; tg_y[i] = 0; tg_t0[i] = 0; }
+    tg_cand_n = 0;
+    tg_last_fire_ms = 0;
+    tg_load_cfg();
 }
 
 #endif
