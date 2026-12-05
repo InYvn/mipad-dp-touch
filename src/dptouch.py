@@ -3580,6 +3580,9 @@ class DPApp(NSObject):
         NSApplication.sharedApplication().terminate_(None)
 
 
+_GESTURE_BRIDGE = None
+
+
 def main():
     # Window self-tests dispatch real actions: never write the user's config.
     global CFG_DIR, CFG_PATH, LOG_PATH
@@ -3615,6 +3618,14 @@ def main():
         if delegate is None:
             log("初始化失败")
             return 1
+        # 触控板保留热键桥：F13（右边缘双指滑）-> Fn+N 通知中心。
+        try:
+            import dptouch_gesture_bridge as _gb
+            global _GESTURE_BRIDGE
+            _GESTURE_BRIDGE = _gb.GestureBridge(log)
+            _GESTURE_BRIDGE.start()
+        except Exception as _e:
+            log("通知中心桥启动失败: %r" % (_e,))
         app.run()
     except Exception:
         import traceback

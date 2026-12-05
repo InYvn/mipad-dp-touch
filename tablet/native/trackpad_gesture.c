@@ -43,11 +43,11 @@ static const uint16_t tg_defaults[TG_SLOTS] = {
     0x0150, /* Ctrl+Left      space left */
     0x014F, /* Ctrl+Right     space right */
     0xFF01, /* right click */
-    0x0000, /* two-finger swipe left  (off by default) */
-    0x0000, /* two-finger swipe right (off by default) */
-    0x0000, /* pinch in               (off by default) */
-    0x0000, /* pinch out              (off by default) */
-    0x0000, /* three-finger tap       (off by default) */
+    0x0830, /* two-finger swipe left  -> page forward */
+    0x082F, /* two-finger swipe right -> page back */
+    0x082D, /* pinch in               -> zoom out */
+    0x082E, /* pinch out              -> zoom in */
+    0x0907, /* three-finger tap       -> look up */
     0x0000, /* four-finger spread     (hardware reports max 3 contacts) */
     0x0000, /* four-finger pinch      (hardware reports max 3 contacts) */
     0x0000, /* five-finger pinch      (hardware reports max 3 contacts) */
@@ -73,6 +73,8 @@ static int64_t tg_cand_t0;
 static long tg_cand_cx, tg_cand_cy, tg_cand_spread;
 
 static int64_t tg_last_fire_ms;
+static int tg_drag_on, tg_drag_armed;
+static long tg_drag_x, tg_drag_y;
 
 static int64_t tg_now_ms(void) {
     struct timespec t;
@@ -237,6 +239,15 @@ static void tg_right_click(void) {
     __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "right-click fd=%d", tg_kbd_fd);
 }
 
+static void tg_mouse(int buttons, int dx, int dy) {
+    tg_ensure_kbd();
+    if (tg_kbd_fd < 0) return;
+    unsigned char r[7] = {2, (unsigned char)buttons,
+                          (unsigned char)(dx & 0xFF), (unsigned char)((dx >> 8) & 0xFF),
+                          (unsigned char)(dy & 0xFF), (unsigned char)((dy >> 8) & 0xFF), 0};
+    syscall(SYS_write, tg_kbd_fd, r, sizeof(r));
+}
+
 static void tg_emit_action(uint16_t act) {
     if (!act) return;
     if (act == 0xFF01) { tg_right_click(); return; }
@@ -294,6 +305,12 @@ static int tg_fresh(int n, int64_t now) {
 }
 
 static void tg_finish(int n, int64_t now, long cx, long cy, long sp) {
+    if (tg_drag_on) {
+        tg_mouse(0x00, 0, 0);
+        tg_drag_on = 0;
+        tg_drag_armed = 0;
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "drag end");
+    }
     if (!tg_cand_n || tg_cand_fired) { tg_cand_n = 0; return; }
     long dx = cx - tg_cand_cx, dy = cy - tg_cand_cy;
     long adx = labs(dx), ady = labs(dy);
@@ -349,6 +366,16 @@ static void tg_eval(int64_t now) {
             tg_fire(ds < 0 ? 7 : 8, dx, dy, ds);      /* pinch in / out */
             return;
         }
+        /* Right-edge swipe: start near the right edge, move left. Emits F13,
+         * which the Mac app turns into Fn+N (Notification Center). */
+        if (dur < 700 && dx < 0 && adx > 130 && adx > ady * 2 &&
+            labs(ds) < 70 && tg_cand_cx > 3100) {
+            tg_cand_fired = 1;
+            __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                                "edge swipe -> F13 dx=%ld start_x=%ld", dx, tg_cand_cx);
+            tg_emit_action(0x0068);
+            return;
+        }
         /* Horizontal two-finger swipe: clearly sideways, not a scroll. */
         if (dur < 700 && adx > 130 && adx > ady * 2 && labs(ds) < 70) {
             tg_cand_fired = 1;
@@ -356,6 +383,24 @@ static void tg_eval(int64_t now) {
             return;
         }
     } else if (tg_cand_n == 3) {
+        if (tg_drag_on) {
+            long ddx = cx - tg_drag_x, ddy = cy - tg_drag_y;
+            if (ddx || ddy) {
+                tg_mouse(0x01, (int)ddx, (int)ddy);
+                tg_drag_x = cx;
+                tg_drag_y = cy;
+            }
+            return;
+        }
+        if (dur > 450 && adx < 30 && ady < 30) {
+            tg_drag_armed = 1;
+            tg_drag_on = 1;
+            tg_drag_x = cx;
+            tg_drag_y = cy;
+            tg_mouse(0x01, 0, 0);
+            __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "drag start");
+            return;
+        }
         if (dur < 1200 && (adx > 150 || ady > 150)) {
             tg_cand_fired = 1;
             if (adx > ady) tg_fire(dx < 0 ? 2 : 3, dx, dy, ds);

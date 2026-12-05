@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.3.3
-versionCode=20303
+version=2.3.4
+versionCode=20304
 author=InYvn
-description=触控板三指四向手势 + 双指右键；四/五指硬件不上报。
+description=三指四向/拖移、双指右键/翻页/缩放、右边缘滑通知中心（需 App 桥接）。
