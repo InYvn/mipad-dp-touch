@@ -28,6 +28,9 @@
 #include <fcntl.h>
 #include <android/log.h>
 #include <sys/system_properties.h>
+#include <sys/ioctl.h>
+#include <pthread.h>
+#include <errno.h>
 
 #define TG_MAX_FD 8
 #define TG_MAX_SLOT 16
@@ -60,6 +63,8 @@ static int64_t tg_n_log_ms;
 
 static int tg_evfd[TG_MAX_FD];
 static int tg_kbd_fd = -1;
+static int tg_kbd_evfd = -1;
+static pthread_mutex_t tg_kbd_mtx = PTHREAD_MUTEX_INITIALIZER;
 static int tg_slot = 0;
 static int tg_tid[TG_MAX_SLOT];
 static int tg_x[TG_MAX_SLOT];
@@ -194,6 +199,11 @@ static void tg_on_open(const char *path, int fd) {
         char name[64];
         memset(name, 0, sizeof(name));
         if (syscall(SYS_ioctl, fd, EVIOCGNAME(sizeof(name) - 1), name) < 0) return;
+        if (strstr(name, "Xiaomi Keyboard")) {
+            tg_kbd_evfd = fd;
+            __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard-evdev fd=%d", fd);
+            return;
+        }
         /* Trackpad only: "Xiaomi Touch"; the screen is "Xiaomi_Touch_Input_0". */
         if (!strstr(name, "Xiaomi Touch")) return;
         __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "trackpad fd=%d name=%s", fd, name);
@@ -206,6 +216,7 @@ static void tg_on_open(const char *path, int fd) {
 
 static void tg_on_close(int fd) {
     if (fd == tg_kbd_fd) tg_kbd_fd = -1;
+    if (fd == tg_kbd_evfd) tg_kbd_evfd = -1;
     for (int i = 0; i < TG_MAX_FD; i++)
         if (tg_evfd[i] == fd) tg_evfd[i] = -1;
 }
@@ -256,9 +267,11 @@ static void tg_emit_action(uint16_t act) {
     unsigned char down[9] = {1, (unsigned char)(act >> 8), 0x00, 0, 0, 0, 0, 0, 0};
     unsigned char up[9] = {1, 0x00, 0x00, 0, 0, 0, 0, 0, 0};
     down[3] = (unsigned char)(act & 0xFF);
+    pthread_mutex_lock(&tg_kbd_mtx);
     syscall(SYS_write, tg_kbd_fd, down, sizeof(down));
     usleep(12000);
     syscall(SYS_write, tg_kbd_fd, up, sizeof(up));
+    pthread_mutex_unlock(&tg_kbd_mtx);
     __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "action=0x%04x fd=%d", act, tg_kbd_fd);
 }
 
@@ -423,10 +436,28 @@ static void tg_eval(int64_t now) {
 }
 
 static void tg_scan(int fd, const void *buf, ssize_t len) {
-    if (!tg_is_evdev(fd) || !buf || len < (ssize_t)sizeof(struct input_event)) return;
+    if (!buf || len < (ssize_t)sizeof(struct input_event)) return;
     if (len % (ssize_t)sizeof(struct input_event) != 0) return;
     const struct input_event *ev = (const struct input_event *)buf;
     size_t cnt = (size_t)len / sizeof(struct input_event);
+    if (tg_kbd_evfd < 0 && fd >= 0) {
+        char nm[64];
+        memset(nm, 0, sizeof(nm));
+        if (syscall(SYS_ioctl, fd, EVIOCGNAME(sizeof(nm) - 1), nm) >= 0 &&
+            strstr(nm, "Xiaomi Keyboard")) {
+            tg_kbd_evfd = fd;
+            __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                                "keyboard-evdev fd=%d (detected)", fd);
+        }
+    }
+    if (fd == tg_kbd_evfd) {
+        for (size_t i = 0; i < cnt; i++)
+            if (ev[i].type == EV_KEY)
+                __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                                    "key10 code=%u value=%d", ev[i].code, ev[i].value);
+        return;
+    }
+    if (!tg_is_evdev(fd)) return;
     for (size_t i = 0; i < cnt; i++) {
         if (ev[i].type == EV_ABS) {
             if (ev[i].code == ABS_MT_SLOT) {
@@ -451,12 +482,135 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
     }
 }
 
+/* The keyboard's F11/F12 keys are wired as Consumer volume up/down, which
+ * Android consumes and the HAL never forwards. Grab the consumer node and
+ * turn those two keys into real HID F11/F12 for the Mac; other common media
+ * keys are forwarded as keyboard-page usages so grabbing does not lose them. */
+static int tg_find_event_by_name(const char *want) {
+    for (int i = 0; i < 32; i++) {
+        char path[40];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0);
+        if (fd < 0) continue;
+        char name[64] = {0};
+        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && strcmp(name, want) == 0)
+            return fd;
+        syscall(SYS_close, fd);
+    }
+    return -1;
+}
+
+/* Passive keyboard reader: the HAL does not read this node, so open it
+ * ourselves (no grab) to see what Fn+Fx actually emits. */
+static void *tg_keyboard_thread(void *arg) {
+    (void)arg;
+    int fd = tg_find_event_by_name("Xiaomi Keyboard");
+    if (fd < 0) {
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard not found");
+        return NULL;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard reader fd=%d", fd);
+    int mod_counts[4] = {0, 0, 0, 0};      /* ctrl, shift, alt, gui */
+    struct input_event ev;
+    for (;;) {
+        ssize_t r = syscall(SYS_read, fd, &ev, sizeof(ev));
+        if (r == (ssize_t)sizeof(ev)) {
+            if (ev.type != EV_KEY) continue;
+            int bit = -1;
+            switch (ev.code) {
+                case KEY_LEFTCTRL: case KEY_RIGHTCTRL: bit = 0; break;
+                case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: bit = 1; break;
+                case KEY_LEFTALT: case KEY_RIGHTALT: bit = 2; break;
+                case KEY_LEFTMETA: case KEY_RIGHTMETA: bit = 3; break;
+            }
+            if (bit >= 0) {
+                if (ev.value == 1) mod_counts[bit]++;
+                else if (ev.value == 0 && mod_counts[bit] > 0) mod_counts[bit]--;
+                continue;
+            }
+            if (ev.value != 1) continue;   /* press only; report sends its own up */
+            int usage = -1;
+            if (ev.code >= KEY_F1 && ev.code <= KEY_F10)
+                usage = 0x3A + (ev.code - KEY_F1);
+            else if (ev.code == KEY_F11) usage = 0x44;
+            else if (ev.code == KEY_F12) usage = 0x45;
+            if (usage >= 0) {
+                uint16_t mods = 0;
+                if (mod_counts[0]) mods |= 0x01;
+                if (mod_counts[1]) mods |= 0x02;
+                if (mod_counts[2]) mods |= 0x04;
+                if (mod_counts[3]) mods |= 0x08;
+                __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                                    "fn-key code=%u -> 0x%04x", ev.code,
+                                    (unsigned)((mods << 8) | usage));
+                tg_emit_action((uint16_t)((mods << 8) | usage));
+            }
+        } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            usleep(20000);
+        } else {
+            usleep(10000);
+        }
+    }
+    return NULL;
+}
+
+static void *tg_consumer_thread(void *arg) {
+    (void)arg;
+    int fd = tg_find_event_by_name("Xiaomi Consumer");
+    if (fd < 0) {
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "consumer not found");
+        return NULL;
+    }
+    if (ioctl(fd, EVIOCGRAB, 1) < 0) {
+        __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                            "consumer grab failed errno=%d", errno);
+        syscall(SYS_close, fd);
+        return NULL;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "consumer grabbed fd=%d", fd);
+    struct input_event ev;
+    for (;;) {
+        ssize_t r = syscall(SYS_read, fd, &ev, sizeof(ev));
+        if (r == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_KEY && ev.value == 1) {
+                uint16_t act = 0;
+                switch (ev.code) {
+                    case KEY_VOLUMEDOWN:     act = 0x0081; break;  /* volume down */
+                    case KEY_VOLUMEUP:       act = 0x0080; break;  /* volume up */
+                    case KEY_MUTE:           act = 0x007F; break;
+                    case KEY_PLAYPAUSE:      act = 0x00B3; break;
+                    case KEY_NEXTSONG:       act = 0x00B5; break;
+                    case KEY_PREVIOUSSONG:   act = 0x00B6; break;
+                    case KEY_STOPCD:         act = 0x00B7; break;
+                    case KEY_BRIGHTNESSDOWN: act = 0x0070; break;
+                    case KEY_BRIGHTNESSUP:   act = 0x006F; break;
+                    default: break;
+                }
+                if (act) {
+                    __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
+                                        "consumer key=%d -> 0x%04x", ev.code, act);
+                    tg_emit_action(act);
+                }
+            }
+        } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            usleep(20000);
+        } else {
+            usleep(10000);
+        }
+    }
+    return NULL;
+}
+
 static void tg_init(void) {
     for (int i = 0; i < TG_MAX_FD; i++) tg_evfd[i] = -1;
     for (int i = 0; i < TG_MAX_SLOT; i++) { tg_tid[i] = -1; tg_x[i] = 0; tg_y[i] = 0; tg_t0[i] = 0; }
     tg_cand_n = 0;
     tg_last_fire_ms = 0;
     tg_load_cfg();
+    pthread_t cth;
+    if (pthread_create(&cth, NULL, tg_consumer_thread, NULL) == 0) pthread_detach(cth);
+    pthread_t kth;
+    if (pthread_create(&kth, NULL, tg_keyboard_thread, NULL) == 0) pthread_detach(kth);
 }
 
 #endif
