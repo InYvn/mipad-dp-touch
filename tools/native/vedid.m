@@ -210,90 +210,212 @@ static NSString *CheckPatch(NSData *factory, NSData *patched) {
 
 #pragma mark - IOKit / display resolution
 
-static io_service_t CopyAVServiceForDisplay(CGDirectDisplayID display) {
-    if (CGDisplayIsBuiltin(display)) return MACH_PORT_NULL;     // never touch builtin
-    CFDictionaryRef info = CoreDisplay_DisplayCreateInfoDictionary(display);
-    if (!info) return MACH_PORT_NULL;
-    CFStringRef loc = CFDictionaryGetValue(info, CFSTR("IODisplayLocation"));
-    char wantPath[1024] = {0};
-    if (!loc || CFGetTypeID(loc) != CFStringGetTypeID() || !CFStringGetCString(loc, wantPath, sizeof(wantPath), kCFStringEncodingUTF8)) {
-        CFRelease(info); return MACH_PORT_NULL;
+// Path matching is advisory only: it may break a tie between otherwise
+// identical panels, but a missing or unparsable IODisplayLocation must never
+// prevent the identity-based global search below.
+static BOOL AVPathHint(io_service_t s, const char *wantPath) {
+    if (!wantPath || !wantPath[0]) return NO;
+    char unit[128] = {0}, scan[1024];
+    strlcpy(scan, wantPath, sizeof(scan));
+    for (char *tok = scan; tok && *tok; ) {
+        char *end = strchr(tok, '/');
+        if (end) *end = 0;
+        char *at = strchr(tok, '@');
+        if (at) { *at = 0; strlcpy(unit, tok, sizeof(unit)); }
+        tok = end ? end + 1 : NULL;
     }
-    // On Apple Silicon the framebuffer shim and AV proxy are siblings under
-    // one controller, not descendants. Scope to that exact controller only.
-    if (strlen(wantPath) >= sizeof(io_string_t)) { CFRelease(info); return MACH_PORT_NULL; }
-    char *last = strrchr(wantPath, '/');
-    if (last && strcmp(last + 1, "IOMobileFramebufferShim") == 0) *last = 0;
-    CFRetain(loc); CFRelease(info);
+    if (!unit[0]) {
+        const char *last = strrchr(wantPath, '/');
+        strlcpy(unit, last ? last + 1 : wantPath, sizeof(unit));
+    }
+    if (unit[0]) {
+        char epic[256];
+        snprintf(epic, sizeof(epic), "/%s:dcpav-service-epic:", unit);
+        io_string_t path = {0};
+        if (IORegistryEntryGetPath(s, kIOServicePlane, path) == KERN_SUCCESS &&
+            strstr(path, epic) != NULL) return YES;
+    }
+    io_string_t path = {0};
+    if (IORegistryEntryGetPath(s, kIOServicePlane, path) == KERN_SUCCESS) {
+        size_t len = strlen(wantPath);
+        if (len > 0 && len < sizeof(path) &&
+            strncmp(path, wantPath, len) == 0 && (path[len] == '/' || path[len] == 0)) return YES;
+    }
+    return NO;
+}
 
+typedef struct {
+    io_service_t service;      // +1; released by the collector or handed to the caller
+    uint32_t vendor;
+    uint32_t product;
+    uint32_t serial;
+    uint64_t registryID;
+    BOOL pathHint;
+} AVCand;
+
+static NSString *gAVMatchDiag = nil;
+static NSString *AVMatchDiag(void) { return gAVMatchDiag ?: @""; }
+
+static io_service_t CopyAVServiceForDisplayUncached(CGDirectDisplayID display) {
+    gAVMatchDiag = nil;
+    if (CGDisplayIsBuiltin(display)) { gAVMatchDiag = @"builtin display"; return MACH_PORT_NULL; }
+    uint32_t cv = CGDisplayVendorNumber(display);
+    uint32_t cp = CGDisplayModelNumber(display);
+    uint32_t cs = CGDisplaySerialNumber(display);
+
+    char wantPath[1024] = {0};
+    BOOL havePath = NO;
+    CFDictionaryRef info = CoreDisplay_DisplayCreateInfoDictionary(display);
+    if (info) {
+        CFStringRef loc = CFDictionaryGetValue(info, CFSTR("IODisplayLocation"));
+        if (loc && CFGetTypeID(loc) == CFStringGetTypeID())
+            havePath = CFStringGetCString(loc, wantPath, sizeof(wantPath), kCFStringEncodingUTF8);
+        CFRelease(info);
+    }
+    if (havePath) {
+        char *last = strrchr(wantPath, '/');
+        if (last && strcmp(last + 1, "IOMobileFramebufferShim") == 0) *last = 0;
+    }
+
+    AVCand cands[64];
+    int n = 0;
+    memset(cands, 0, sizeof(cands));
     io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
     io_iterator_t it = IO_OBJECT_NULL;
     kern_return_t kr = IORegistryEntryCreateIterator(root, kIOServicePlane,
             kIORegistryIterateRecursively, &it);
     IOObjectRelease(root);
-    if (kr != KERN_SUCCESS) { CFRelease(loc); return MACH_PORT_NULL; }
-    io_service_t result = MACH_PORT_NULL; io_service_t s; unsigned matches = 0;
+    if (kr != KERN_SUCCESS) { gAVMatchDiag = @"IOKit iterator failed"; return MACH_PORT_NULL; }
+
+    io_service_t s;
     while ((s = IOIteratorNext(it)) != IO_OBJECT_NULL) {
-        io_string_t path = {0};
-        size_t len = strlen(wantPath);
-        BOOL controllerMatch = NO;
-        // macOS 26/27 (Apple Silicon) 把 DCPAVServiceProxy 从显示控制器子树
-        // (dispN@.../...) 移到独立的 dcpextN@... 节点下，AV 服务与 IODisplayLocation
-        // 不再共享路径前缀，且 location 末尾会多出 AppleCLCD2 一层。因此改为按 DCP
-        // 单元名匹配 epic 服务节点：单元名取 location 中最深的 "名称@地址" 节点
-        // （disp0@8A000000 → disp0、dispext0@88000000 → dispext0），对应 AV 节点
-        // "<单元>:dcpav-service-epic:N"；不再要求路径落在控制器子树内。
-        char unit[128] = {0}, scan[1024];
-        strlcpy(scan,wantPath,sizeof(scan));
-        for (char *tok = scan; tok && *tok; ) {
-            char *end = strchr(tok,'/');
-            if (end) *end = 0;
-            char *at = strchr(tok,'@');
-            if (at) { *at = 0; strlcpy(unit,tok,sizeof(unit)); }
-            tok = end ? end + 1 : NULL;
+        io_name_t name = {0};
+        if (IORegistryEntryGetName(s, name) != KERN_SUCCESS ||
+            strcmp(name, "DCPAVServiceProxy") != 0) {
+            IOObjectRelease(s);
+            continue;
         }
-        if (!unit[0]) {
-            char *lastSlash = strrchr(wantPath,'/');
-            strlcpy(unit, lastSlash ? lastSlash + 1 : wantPath, sizeof(unit));
-        }
-        char epic[256]; snprintf(epic,sizeof(epic),"/%s:dcpav-service-epic:",unit);
-        kern_return_t pathRC = IORegistryEntryGetPath(s, kIOServicePlane, path);
-        controllerMatch = pathRC == KERN_SUCCESS && unit[0] && strstr(path,epic)!=NULL;
-        if (pathRC == KERN_SUCCESS &&
-            (controllerMatch || (strncmp(path, wantPath, len) == 0 && (path[len] == '/' || path[len] == 0)))) {
-            io_name_t name = {0};
-            if (IORegistryEntryGetName(s, name) == KERN_SUCCESS &&
-                strcmp(name, "DCPAVServiceProxy") == 0) {
-                CFTypeRef l = IORegistryEntrySearchCFProperty(s, kIOServicePlane,
-                    CFSTR("Location"), kCFAllocatorDefault, kIORegistryIterateRecursively);
-                bool external = l && CFGetTypeID(l) == CFStringGetTypeID() &&
-                    CFStringCompare((CFStringRef)l, CFSTR("External"), 0) == kCFCompareEqualTo;
-                if (l) CFRelease(l);
-                BOOL identity = NO;
-                if (external) {
-                    IOAVServiceRef probe = IOAVServiceCreateWithService(kCFAllocatorDefault, s);
-                    CFDataRef data = NULL;
-                    if (probe && IOAVServiceCopyEDID(probe, &data) == kIOReturnSuccess && data) {
-                        const uint8_t *b = CFDataGetBytePtr(data); size_t n = CFDataGetLength(data);
-                        if (ValidEDID(b,n)) {
-                            uint32_t serial = b[12]|((uint32_t)b[13]<<8)|((uint32_t)b[14]<<16)|((uint32_t)b[15]<<24);
-                            identity = ((uint32_t)((b[8]<<8)|b[9]) == CGDisplayVendorNumber(display) &&
-                                (uint32_t)(b[10]|(b[11]<<8)) == CGDisplayModelNumber(display) && serial == CGDisplaySerialNumber(display));
-                        }
-                    }
-                    if (data) CFRelease(data); if (probe) CFRelease(probe);
-                }
-                if (external && identity) {
-                    matches++;
-                    if (!result) { result = s; IOObjectRetain(result); }
-                }
+        CFTypeRef loc = IORegistryEntrySearchCFProperty(s, kIOServicePlane,
+            CFSTR("Location"), kCFAllocatorDefault, kIORegistryIterateRecursively);
+        BOOL external = loc && CFGetTypeID(loc) == CFStringGetTypeID() &&
+            CFStringCompare((CFStringRef)loc, CFSTR("External"), 0) == kCFCompareEqualTo;
+        if (loc) CFRelease(loc);
+        if (!external) { IOObjectRelease(s); continue; }
+
+        IOAVServiceRef probe = IOAVServiceCreateWithService(kCFAllocatorDefault, s);
+        CFDataRef data = NULL;
+        uint32_t v = 0, p = 0, ser = 0;
+        BOOL valid = NO;
+        if (probe && IOAVServiceCopyEDID(probe, &data) == kIOReturnSuccess && data) {
+            const uint8_t *b = CFDataGetBytePtr(data);
+            size_t len = CFDataGetLength(data);
+            if (ValidEDID(b, len)) {
+                valid = YES;
+                v = (uint32_t)((b[8] << 8) | b[9]);
+                p = (uint32_t)(b[10] | (b[11] << 8));
+                ser = b[12] | ((uint32_t)b[13] << 8) |
+                      ((uint32_t)b[14] << 16) | ((uint32_t)b[15] << 24);
             }
         }
-        IOObjectRelease(s);
+        if (data) CFRelease(data);
+        if (probe) CFRelease(probe);
+        if (!valid) { IOObjectRelease(s); continue; }
+
+        if (n >= (int)(sizeof(cands) / sizeof(cands[0]))) { IOObjectRelease(s); continue; }
+        uint64_t rid = 0;
+        IORegistryEntryGetRegistryEntryID(s, &rid);
+        cands[n].service = s;             // keep the +1 from the iterator
+        cands[n].vendor = v;
+        cands[n].product = p;
+        cands[n].serial = ser;
+        cands[n].registryID = rid;
+        cands[n].pathHint = havePath && AVPathHint(s, wantPath);
+        n++;
     }
-    IOObjectRelease(it); CFRelease(loc);
-    if (matches != 1 && result) { IOObjectRelease(result); result = MACH_PORT_NULL; }
+    IOObjectRelease(it);
+
+    int match[64], m = 0;
+    for (int i = 0; i < n; i++)
+        if (cands[i].vendor == cv && cands[i].product == cp) match[m++] = i;
+
+    int chosen = -1;
+    if (m == 0) {
+        gAVMatchDiag = [NSString stringWithFormat:
+            @"no external AV service with vendor=%u product=%u (external candidates=%d)", cv, cp, n];
+    } else if (m == 1) {
+        chosen = match[0];
+        gAVMatchDiag = [NSString stringWithFormat:@"unique vendor/product match (external candidates=%d)", n];
+    } else {
+        int serialHits = 0, serialIdx = -1;
+        if (cs != 0) {
+            for (int j = 0; j < m; j++)
+                if (cands[match[j]].serial == cs) { serialHits++; serialIdx = match[j]; }
+        }
+        int pathHits = 0, pathIdx = -1;
+        for (int j = 0; j < m; j++)
+            if (cands[match[j]].pathHint) { pathHits++; pathIdx = match[j]; }
+        if (serialHits == 1) chosen = serialIdx;
+        else if (pathHits == 1) chosen = pathIdx;
+
+        NSMutableArray *desc = [NSMutableArray array];
+        for (int j = 0; j < m; j++) {
+            AVCand *c = &cands[match[j]];
+            [desc addObject:[NSString stringWithFormat:@"%u:%u:%u%@",
+                c->vendor, c->product, c->serial, c->pathHint ? @"(path)" : @""]];
+        }
+        gAVMatchDiag = [NSString stringWithFormat:@"%@ candidates=%@ serialMatches=%d pathMatches=%d",
+            chosen >= 0 ? @"resolved" : @"ambiguous",
+            [desc componentsJoinedByString:@","], serialHits, pathHits];
+    }
+
+    io_service_t result = MACH_PORT_NULL;
+    for (int i = 0; i < n; i++) {
+        if (i == chosen) result = cands[i].service;
+        else IOObjectRelease(cands[i].service);
+    }
     return result;
+}
+
+// Status checks call this repeatedly; a short-lived cache avoids re-walking the
+// registry and re-reading every proxy EDID. Registry identity is re-validated
+// on each hit, and any display-id change bypasses the cache.
+static CGDirectDisplayID gAVCacheDisplay = 0;
+static io_service_t gAVCacheService = MACH_PORT_NULL;
+static uint64_t gAVCacheID = 0;
+static CFAbsoluteTime gAVCacheAt = 0;
+static NSString *gAVCacheDiag = nil;
+
+static void ReleaseAVCache(void) {
+    if (gAVCacheService != MACH_PORT_NULL) {
+        IOObjectRelease(gAVCacheService);
+        gAVCacheService = MACH_PORT_NULL;
+    }
+}
+
+static io_service_t CopyAVServiceForDisplay(CGDirectDisplayID display) {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (display == gAVCacheDisplay && gAVCacheService != MACH_PORT_NULL &&
+        now - gAVCacheAt < 1.0) {
+        uint64_t rid = 0;
+        if (IORegistryEntryGetRegistryEntryID(gAVCacheService, &rid) == KERN_SUCCESS &&
+            rid == gAVCacheID) {
+            gAVMatchDiag = gAVCacheDiag;
+            IOObjectRetain(gAVCacheService);
+            return gAVCacheService;
+        }
+    }
+    io_service_t s = CopyAVServiceForDisplayUncached(display);
+    if (gAVCacheService != MACH_PORT_NULL) {
+        IOObjectRelease(gAVCacheService);
+        gAVCacheService = MACH_PORT_NULL;
+    }
+    if (s) { IOObjectRetain(s); gAVCacheService = s; }
+    gAVCacheDisplay = display;
+    gAVCacheID = 0;
+    gAVCacheAt = now;
+    if (s) IORegistryEntryGetRegistryEntryID(s, &gAVCacheID);
+    gAVCacheDiag = [gAVMatchDiag copy];
+    return s;
 }
 
 static IOAVServiceRef CreateAVService(CGDirectDisplayID d) {
@@ -440,7 +562,7 @@ static int cmd_validate(NSString *file) {
 
 static int cmd_dump(CGDirectDisplayID d, NSString *out) {
     IOAVServiceRef av = CreateAVService(d);
-    if (!av) { PrintJSON(@{@"rc": @1, @"error": @"no AV service"}); return 1; }
+    if (!av) { PrintJSON(@{@"rc": @1, @"error": @"no AV service", @"avMatch": AVMatchDiag()}); return 1; }
     NSData *e = ReadEDID(av);
     CFRelease(av);
     if (!e) { PrintJSON(@{@"rc": @1, @"error": @"EDID read failed"}); return 1; }
@@ -497,33 +619,102 @@ static BOOL SameConfiguration(NSArray *before,NSArray *after,CGDirectDisplayID t
 // panel is re-registered as a new virtual display). That is an expected side
 // effect of the geometry-only B guard, not a configuration corruption: restore
 // the pre-apply origins and only then treat the apply as clean.
-static BOOL OnlyArrangementChanged(NSArray *before,NSArray *after,CGDirectDisplayID target) {
-    if (!before || !after || before.count!=after.count) return NO;
-    for (NSUInteger i=0;i<before.count;i++) {
+// Accurate name: compares the ordered display-id set ONLY. Video attributes and
+// geometry are deliberately excluded; they are reported separately and never
+// decide whether the EDID write itself succeeded.
+static BOOL SameDisplayIdSet(NSArray *before, NSArray *after) {
+    if (!before || !after || before.count != after.count) return NO;
+    for (NSUInteger i = 0; i < before.count; i++)
         if (![before[i][@"id"] isEqual:after[i][@"id"]]) return NO;
-        NSMutableDictionary *a=[before[i] mutableCopy],*b=[after[i] mutableCopy];
-        if ([a[@"id"] unsignedIntValue]==target) {
-            for (NSString *k in @[@"sizeMM",@"mode",@"w",@"h",@"pixelWidth",@"pixelHeight",@"logicalWidth",@"logicalHeight",@"hz"]) {
-                [a removeObjectForKey:k]; [b removeObjectForKey:k];
-            }
-        }
-        [a removeObjectForKey:@"x"]; [a removeObjectForKey:@"y"];
-        [b removeObjectForKey:@"x"]; [b removeObjectForKey:@"y"];
-        if (![a isEqualToDictionary:b]) return NO;
-    }
     return YES;
 }
-static BOOL RestoreArrangement(NSArray *before) {
-    CGDisplayConfigRef cfg=NULL;
-    if (CGBeginDisplayConfiguration(&cfg)!=kCGErrorSuccess) return NO;
-    BOOL ok=YES;
-    for (NSDictionary *s in before) {
-        CGError e=CGConfigureDisplayOrigin(cfg,(CGDirectDisplayID)[s[@"id"] unsignedIntValue],
-                                           (int32_t)[s[@"x"] intValue],(int32_t)[s[@"y"] intValue]);
-        if (e!=kCGErrorSuccess) ok=NO;
+
+// Locate the physical panel by full identity when macOS re-enumerated it under
+// a new CGDirectDisplayID. Requires a unique vendor/product/serial match.
+static BOOL FindDisplayByIdentity(uint32_t vendor, uint32_t product, uint32_t serial,
+                                  CGDirectDisplayID *out) {
+    CGDirectDisplayID ids[128]; uint32_t n = 0;
+    if (CGGetOnlineDisplayList(128, ids, &n) != kCGErrorSuccess || n >= 128) return NO;
+    int hits = 0; CGDirectDisplayID found = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (CGDisplayIsBuiltin(ids[i])) continue;
+        if (CGDisplayVendorNumber(ids[i]) != vendor) continue;
+        if (CGDisplayModelNumber(ids[i]) != product) continue;
+        if (serial != 0 && CGDisplaySerialNumber(ids[i]) != serial) continue;
+        hits++; found = ids[i];
     }
-    if (CGCompleteDisplayConfiguration(cfg,kCGConfigureForSession)!=kCGErrorSuccess) ok=NO;
-    return ok;
+    // A virtual-EDID re-enumeration can change the CG serial. Fall back to a
+    // unique vendor/product match, but never accept an ambiguous set.
+    if (hits == 0 && serial != 0) {
+        for (uint32_t i = 0; i < n; i++) {
+            if (CGDisplayIsBuiltin(ids[i])) continue;
+            if (CGDisplayVendorNumber(ids[i]) != vendor) continue;
+            if (CGDisplayModelNumber(ids[i]) != product) continue;
+            hits++; found = ids[i];
+        }
+    }
+    if (hits != 1) return NO;
+    if (out) *out = found;
+    return YES;
+}
+
+typedef struct {
+    BOOL attempted;
+    BOOL restored;
+    __unsafe_unretained NSString *error;
+} RestoreResult;
+
+// Best-effort ARRANGEMENT restore only. Never touches modes, refresh, rotation
+// or mirroring; never writes a permanent configuration. A display whose
+// identity no longer matches the snapshot is skipped rather than configured.
+static RestoreResult RestoreArrangement(NSArray *before, NSArray *after) {
+    RestoreResult r = {NO, NO, nil};
+    if (!before || !after) { r.error = @"no snapshots"; return r; }
+    NSMutableDictionary *now = [NSMutableDictionary dictionary];
+    for (NSDictionary *s in after) now[s[@"id"]] = s;
+
+    CGDisplayConfigRef cfg = NULL;
+    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess) {
+        r.error = @"begin display configuration failed";
+        return r;
+    }
+    r.attempted = YES;
+    BOOL any = NO, ok = YES;
+    NSMutableArray *skipped = [NSMutableArray array];
+    for (NSDictionary *s in before) {
+        NSDictionary *cur = now[s[@"id"]];
+        if (!cur) { [skipped addObject:[NSString stringWithFormat:@"%@(gone)", s[@"id"]]]; continue; }
+        if (![cur[@"vendor"] isEqual:s[@"vendor"]] ||
+            ![cur[@"model"] isEqual:s[@"model"]] ||
+            ![cur[@"serial"] isEqual:s[@"serial"]]) {
+            [skipped addObject:[NSString stringWithFormat:@"%@(identity)", s[@"id"]]];
+            continue;
+        }
+        if ([s[@"x"] intValue] == [cur[@"x"] intValue] &&
+            [s[@"y"] intValue] == [cur[@"y"] intValue]) continue;
+        any = YES;
+        if (CGConfigureDisplayOrigin(cfg, (CGDirectDisplayID)[s[@"id"] unsignedIntValue],
+                                     (int32_t)[s[@"x"] intValue],
+                                     (int32_t)[s[@"y"] intValue]) != kCGErrorSuccess)
+            ok = NO;
+    }
+    if (!ok) {
+        CGCancelDisplayConfiguration(cfg);
+        r.error = @"origin restore failed; transaction cancelled";
+        return r;
+    }
+    if (!any) {
+        CGCancelDisplayConfiguration(cfg);
+        r.restored = YES;
+        return r;
+    }
+    if (CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession) != kCGErrorSuccess) {
+        r.error = @"complete display configuration failed";
+        return r;
+    }
+    r.restored = YES;
+    if (skipped.count) r.error = [@"skipped: " stringByAppendingString:[skipped componentsJoinedByString:@","]];
+    return r;
 }
 static BOOL SameConfigurationForApply(NSArray *before,NSArray *after,CGDirectDisplayID target) {
     if (!before || !after || before.count!=after.count) return NO;
@@ -544,13 +735,16 @@ static BOOL SameService(CGDirectDisplayID d,uint64_t originalID) {
     kern_return_t rc=IORegistryEntryGetRegistryEntryID(s,&now); IOObjectRelease(s);
     return rc==KERN_SUCCESS && now==originalID;
 }
-static BOOL WaitReadback(CGDirectDisplayID d,IOAVServiceRef av,NSData *bytes,CGSize size) {
-    for (int i=0;i<40;i++) {
-        if ([ReadEDID(av) isEqualToData:bytes] && NearSize(CGDisplayScreenSize(d),size)) return YES;
-        usleep(100000);
-    }
-    return NO;
+static int cmd_match(CGDirectDisplayID d) {
+    io_service_t s = CopyAVServiceForDisplayUncached(d);
+    uint64_t rid = 0;
+    if (s) IORegistryEntryGetRegistryEntryID(s, &rid);
+    PrintJSON(@{@"rc": s ? @0 : @1, @"display": @(d), @"serviceID": @(rid),
+                @"match": AVMatchDiag()});
+    if (s) IOObjectRelease(s);
+    return s ? 0 : 1;
 }
+
 static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
                      uint32_t vendor,uint32_t product,NSString *name,uint32_t natW,uint32_t natH,BOOL readonly) {
     // Install handlers BEFORE any write or output (parent may already be gone).
@@ -591,35 +785,64 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     if (gStop) why=@"signal before apply";
     if (why) {
         if (av) CFRelease(av); if (svc) IOObjectRelease(svc);
-        PrintJSON(@{@"cmd":@"guard",@"rc":@1,@"stage":@"refused",@"error":why}); return 1;
+        PrintJSON(@{@"cmd":@"guard",@"rc":@1,@"stage":@"refused",@"error":why,
+                    @"avMatch":AVMatchDiag()}); return 1;
     }
     if (readonly) {
         PrintJSON(@{@"rc":@0,@"stage":@"ready",@"readonly":@YES,@"serviceID":@(serviceID),
-                    @"sizeBefore":SZ(before),@"snapshotBefore":beforeAll});
+                    @"sizeBefore":SZ(before),@"snapshotBefore":beforeAll,
+                    @"avMatch":AVMatchDiag()});
         CFRelease(av); IOObjectRelease(svc); return 0;
     }
     // A stalled stdout consumer cannot prevent parent EOF/signal cleanup.
     int outFlags=fcntl(STDOUT_FILENO,F_GETFL,0);
     if (outFlags>=0) fcntl(STDOUT_FILENO,F_SETFL,outFlags|O_NONBLOCK);
     IOReturn applyRC=IOAVServiceSetVirtualEDIDMode(av,1,(__bridge CFDataRef)patched);
-    BOOL geometryOK=applyRC==kIOReturnSuccess && WaitReadback(d,av,patched,desired) && SameService(d,serviceID);
-    BOOL arrangementRestored=NO;
-    if (geometryOK && !SameConfiguration(beforeAll,Snapshot(),d) &&
-        OnlyArrangementChanged(beforeAll,Snapshot(),d)) {
-        arrangementRestored=RestoreArrangement(beforeAll);
-        for (int i=0;i<10 && arrangementRestored && !SameConfiguration(beforeAll,Snapshot(),d);i++) usleep(100000);
+    uint32_t cv=CGDisplayVendorNumber(d), cp=CGDisplayModelNumber(d), cs=CGDisplaySerialNumber(d);
+    // Wait for readback on the retained original handle. If macOS re-enumerated
+    // the panel under a new CGDirectDisplayID, locate it by full identity
+    // instead of trusting the old id.
+    BOOL readbackOK=NO; CGDirectDisplayID targetID=d;
+    for (int i=0;i<40;i++) {
+        CGDirectDisplayID tid=0;
+        if (CGDisplayIsOnline(d) && CGDisplayVendorNumber(d)==cv &&
+            CGDisplayModelNumber(d)==cp && CGDisplaySerialNumber(d)==cs) tid=d;
+        else if (!FindDisplayByIdentity(cv,cp,cs,&tid)) tid=0;
+        if (tid && [ReadEDID(av) isEqualToData:patched] &&
+            NearSize(CGDisplayScreenSize(tid),desired)) {
+            targetID=tid; readbackOK=YES; break;
+        }
+        usleep(100000);
     }
-    // 应用虚拟 EDID 后 macOS 会重排/重枚举显示：只要除排列外其余配置一致，
-    // 就不能把成功写入判成失败（否则 guard 会误报 apply-failed 并拒绝接管）。
-    BOOL applied=geometryOK && (SameConfigurationForApply(beforeAll,Snapshot(),d) ||
-                               OnlyArrangementChanged(beforeAll,Snapshot(),d));
-    NSString *applyError=applied ? @"" : [NSString stringWithFormat:@"apply/readback/config verification failed (api=0x%x)",applyRC];
+    BOOL serviceOK=SameService(d,serviceID) || (targetID!=d && SameService(targetID,serviceID));
+    BOOL geometryOK=applyRC==kIOReturnSuccess && readbackOK && serviceOK;
+    NSArray *afterAll=Snapshot();
+    BOOL displaySetChanged=!SameDisplayIdSet(beforeAll,afterAll);
+    BOOL configurationChanged=!SameConfigurationForApply(beforeAll,afterAll,targetID);
+    RestoreResult restore={NO,NO,nil};
+    if (geometryOK && configurationChanged && !displaySetChanged)
+        restore=RestoreArrangement(beforeAll,afterAll);
+    if (restore.attempted && restore.restored)
+        for (int i=0;i<10 && !SameConfigurationForApply(beforeAll,Snapshot(),targetID);i++) usleep(100000);
+    NSArray *afterRestore=Snapshot();
+    BOOL configUnchangedNow=!displaySetChanged &&
+        SameConfigurationForApply(beforeAll,afterRestore,targetID);
+    // Hard checks alone decide success. Display-configuration changes are
+    // reported separately and must not turn a verified EDID write into a failure.
+    BOOL applied=geometryOK;
+    NSString *applyError=applied ? @"" : [NSString stringWithFormat:@"apply/readback verification failed (api=0x%x)",applyRC];
     PrintJSON(@{@"cmd":@"guard",@"rc":applied ? @0 : @1,@"stage":applied ? @"applied" : @"apply-failed",
       @"error":applyError,@"apiRC":@(applyRC),@"edidMatches":@([ReadEDID(av) isEqualToData:patched]),
-      @"geometryMatches":@(NearSize(CGDisplayScreenSize(d),desired)),@"sameService":@(SameService(d,serviceID)),
-      @"configurationUnchanged":@(SameConfiguration(beforeAll,Snapshot(),d)),@"arrangementRestored":@(arrangementRestored),
-      @"sizeBefore":SZ(before),@"sizeAfter":SZ(CGDisplayScreenSize(d)),
-      @"serviceID":@(serviceID),@"snapshotBefore":beforeAll,@"snapshotAfter":Snapshot() ?: @[]});
+      @"geometryMatches":@(readbackOK),@"sameService":@(serviceOK),@"identityConfirmed":@(serviceOK),
+      @"configurationChanged":@(configurationChanged),@"displaySetChanged":@(displaySetChanged),
+      @"configurationState":displaySetChanged ? @"display-set-changed" : (configurationChanged ? @"changed" : @"unchanged"),
+      @"arrangementRestore":restore.attempted ? (restore.restored ? @"restored" : @"failed") : @"not-attempted",
+      @"arrangementRestoreError":restore.error ?: @"",
+      @"configurationUnchanged":@(configUnchangedNow),
+      @"arrangementRestored":@(restore.restored),@"avMatch":AVMatchDiag(),
+      @"sizeBefore":SZ(before),@"sizeAfter":SZ(CGDisplayScreenSize(targetID)),
+      @"targetDisplay":@(targetID),@"serviceID":@(serviceID),
+      @"snapshotBefore":beforeAll,@"snapshotAfter":afterRestore ?: @[]});
     int flags=fcntl(STDIN_FILENO,F_GETFL,0); if (flags>=0) fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK);
     BOOL eof=NO;
     while (applied && !gStop && !eof) {
@@ -627,9 +850,13 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
         if (rc==0 || (rc<0 && errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR)) eof=YES;
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.1,true);
     }
-    // Reset ONLY original retained av; never a reconnected service or third party.
-    NSData *now=ReadEDID(av); CGSize current=CGDisplayScreenSize(d);
-    BOOL same=SameService(d,serviceID),restored=NO; NSString *restoreError=nil;
+    // Reset ONLY the original retained av; never a reconnected service or third party.
+    NSData *now=ReadEDID(av);
+    BOOL same=SameService(d,serviceID) || (targetID && SameService(targetID,serviceID));
+    CGDirectDisplayID curID = (targetID && CGDisplayIsOnline(targetID)) ? targetID :
+                              (CGDisplayIsOnline(d) ? d : 0);
+    CGSize current = curID ? CGDisplayScreenSize(curID) : CGSizeZero;
+    BOOL restored=NO; NSString *restoreError=nil;
     IOReturn resetRC=kIOReturnSuccess;
     if (same && [now isEqualToData:factory] && NearSize(current,before)) restored=YES;
     else if (same && (([now isEqualToData:patched] && (!applied || NearSize(current,desired))) ||
@@ -637,14 +864,16 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
         resetRC=IOAVServiceSetVirtualEDIDMode(av,0,NULL);
         BOOL edidBack=NO;
         for (int i=0;i<60;i++) { if ([ReadEDID(av) isEqualToData:factory]) { edidBack=YES; break; } usleep(100000); }
-        for (int i=0;i<30 && !NearSize(CGDisplayScreenSize(d),before);i++) usleep(100000);
-        restored=resetRC==kIOReturnSuccess && edidBack && SameService(d,serviceID);
+        for (int i=0;i<30 && !(curID && NearSize(CGDisplayScreenSize(curID),before));i++) usleep(100000);
+        BOOL stillSame=SameService(d,serviceID) || (targetID && SameService(targetID,serviceID));
+        restored=resetRC==kIOReturnSuccess && edidBack && stillSame;
         if (!restored) restoreError=@"reset API/readback verification failed";
     } else restoreError=@"original service disconnected/replaced or third-party EDID; left untouched";
-    NSArray *afterAll=Snapshot(); CFRelease(av); IOObjectRelease(svc);
+    NSArray *afterReset=Snapshot(); CFRelease(av); IOObjectRelease(svc);
+    BOOL configSame=SameDisplayIdSet(beforeAll,afterReset) && SameConfigurationForApply(beforeAll,afterReset,targetID);
     PrintJSON(@{@"cmd":@"guard",@"rc":restored ? @0 : @1,@"stage":@"restored",@"restored":@(restored),
-      @"error":restoreError ?: @"",@"apiRC":@(resetRC),@"sizeAfterReset":SZ(CGDisplayScreenSize(d)),
-      @"snapshotAfter":afterAll ?: @[],@"configurationUnchanged":@(SameConfiguration(beforeAll,afterAll,d))});
+      @"error":restoreError ?: @"",@"apiRC":@(resetRC),@"sizeAfterReset":SZ(CGDisplayScreenSize(curID)),
+      @"configurationUnchanged":@(configSame),@"snapshotAfter":afterReset ?: @[]});
     return applied && restored ? 0 : 1;
 }
 
@@ -696,6 +925,10 @@ static int cmd_selftest(void) {
     if (SameConfiguration(@[screen],@[rebuilt],2)) {fprintf(stderr,"FAIL: changed refresh accepted\n");ok=NO;}
     rebuilt[@"hz"]=@120;
     if (SameConfiguration(@[screen],@[rebuilt],99)) {fprintf(stderr,"FAIL: other-screen changes accepted\n");ok=NO;}
+    NSArray *setA=@[@{@"id":@1},@{@"id":@2}], *setB=@[@{@"id":@1},@{@"id":@2}], *setC=@[@{@"id":@2},@{@"id":@1}];
+    if (!SameDisplayIdSet(setA,setB) || SameDisplayIdSet(setA,setC)) {
+        fprintf(stderr,"FAIL: display-id set comparison\n"); ok=NO;
+    }
     fprintf(stderr, "selftest %s\n", ok ? "PASS" : "FAIL");
     PrintJSON(@{@"selftest": ok ? @"pass" : @"fail",
                 @"rosetta": @(({ int t = 0; size_t z = sizeof(t);
@@ -711,6 +944,7 @@ static void usage(void) {
 "  vedid help | --help | license | selftest | list | snapshot\n"
 "  vedid readback --display ID\n"
 "  vedid dump --display ID [--out FILE|-]\n"
+"  vedid match --display ID\n"
 "  vedid validate --edid FILE\n"
 "  vedid check-factory --factory FILE\n"
 "  vedid check-patch --factory FILE --edid FILE\n"
@@ -732,6 +966,7 @@ static NSString *opt(NSArray *a, NSString *flag) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        atexit(ReleaseAVCache);
         int translated = 0; size_t sz = sizeof(translated);
         if (sysctlbyname("sysctl.proc_translated", &translated, &sz, NULL, 0) == 0 && translated == 1) {
             fprintf(stderr, "vedid: must run native arm64, not under Rosetta.\n"); return 2;
@@ -774,6 +1009,7 @@ int main(int argc, char **argv) {
         if (!d) { PrintJSON(@{@"rc": @1, @"error": @"display not found"}); return 1; }
         if ([cmd isEqualToString:@"readback"]) return cmd_readback(d);
         if ([cmd isEqualToString:@"dump"])   return cmd_dump(d, opt(a, @"--out"));
+        if ([cmd isEqualToString:@"match"])  return cmd_match(d);
         if ([cmd isEqualToString:@"apply"] || [cmd isEqualToString:@"reset"]) {
             PrintJSON(@{@"rc":@1,@"error":@"unguarded writes are disabled; use guard with --factory"}); return 1;
         }

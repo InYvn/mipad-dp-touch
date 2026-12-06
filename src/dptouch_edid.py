@@ -635,6 +635,18 @@ class EDIDController(object):
         except Exception:
             return None
 
+    def _identity_ok(self, did):
+        """独立复核：该 id 仍是内置标志为假的小米目标屏。"""
+        try:
+            for d in self._displays() or []:
+                if int(d.get("id") or 0) == int(did):
+                    return (not d.get("builtin")
+                            and int(d.get("vendor") or 0) == TARGET_VENDOR
+                            and int(d.get("model") or 0) == TARGET_MODEL)
+        except Exception:
+            pass
+        return False
+
     def _topology_changed(self):
         """当前签名 vs 应用时签名: 在线屏列表 + 目标 id + 有效几何尺寸。
 
@@ -828,6 +840,16 @@ class EDIDController(object):
             self._fail_backoff()
             self._last_error = "%s; apply=%r; restore=%r" % (err, doc, restoration)
             return self._set_state("failed", "助手拒绝应用: %s" % err)
+
+        # macOS may re-enumerate the panel under a new CGDirectDisplayID while
+        # applying the EDID. The helper re-verified the physical identity; adopt
+        # its target id only after an independent vendor/model check here.
+        tid = doc.get("targetDisplay")
+        if isinstance(tid, int) and tid and tid != tgt["id"] and self._identity_ok(tid):
+            self.log("EDID 校正: 显示 ID 重新分配 %s -> %s" % (tgt["id"], tid))
+            tgt = dict(tgt)
+            tgt["id"] = tid
+            self._target = tgt
 
         # ★有效几何读回: API rc=0 不算成功, 必须真读回系统尺寸
         after = self._safe_size(tgt["id"])
