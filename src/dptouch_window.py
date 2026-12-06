@@ -2006,7 +2006,22 @@ class SettingsWindow(_Pane):
             self.c["gain_default"] = b
             return box
 
+        def smooth(rect):
+            sw = _Switch.alloc().initWithFrame_(
+                NSMakeRect(rect.origin.x, rect.origin.y - 2, 36, 22))
+            sw.setBordered_(False)
+            sw.setTitle_("")
+            sw.setState_(1 if self.app.cfg.get("smooth_scroll") is True else 0)
+            sw.setTarget_(self)
+            sw.setAction_("onSmoothScroll:")
+            sw.setAccessibilityLabel_("平滑滚动")
+            sw.setToolTip_("Mac 端对滚轮做像素级插值")
+            self.c["smooth"] = sw
+            return sw
+
         rows2 = [
+            {"title": "平滑滚动", "desc": "Mac 端像素级插值",
+             "cw": 40, "control": smooth},
             {"title": "滚动方向", "desc": "自然滚动 / 反转", "cw": 240, "control": nat},
             {"title": "滚动增益", "desc": "", "cw": 250, "control": gain_box},
             {"h": 46, "full": lambda vv, ry, iw: self._preview(
@@ -3800,6 +3815,12 @@ class SettingsWindow(_Pane):
         if self._syncing:
             return
         self.app.set_natural(NAT_LABELS[max(0, sender.indexOfSelectedItem())][0])
+        self.refresh(force=True)
+
+    def onSmoothScroll_(self, sender):
+        if self._syncing:
+            return
+        self.app.set_smooth_scroll(bool(sender.state()))
         self.refresh(force=True)
 
     def onGainDefault_(self, sender):

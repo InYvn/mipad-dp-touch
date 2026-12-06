@@ -93,6 +93,10 @@ LEGACY_LOG_PATH = os.path.expanduser("~/Library/Logs/XiaomiDPTouch.log")
 DEFAULTS = {
     "natural": "system",
     "gain": 1.0,
+    # Mac 端内置平滑滚动（像素级插值）。默认关，设置页可开。
+    "smooth_scroll": False,
+    # 每个滚轮步对应的像素距离（内置平滑引擎）
+    "smooth_px": 28.0,
     # 手势 -> 动作 的按键绑定。默认 = 本工具一直以来的行为, 窗口里的「恢复默认」
     # 就是把这一份写回去; 唯一出处是 hid_bridge 顶部的 BIND_GESTURES 表。
     **{HB.bind_key(g): a for g, a in HB.DEFAULT_BINDS.items()},
@@ -433,6 +437,15 @@ class DPApp(NSObject):
         self.win = UI.SettingsWindow.alloc().initWithApp_appName_version_(
             self, APP_NAME, APP_VERSION)
         self._onboarding = None       # 启动引导 (懒建)
+        # Mac 端平滑滚动：HID 滚轮是量化步进，内置引擎做像素级插值。
+        self.smoother = None
+        try:
+            import dptouch_scroll as _ss
+            self.smoother = _ss.ScrollSmoother(log, px=self.cfg.get("smooth_px", 28.0))
+            if self.cfg.get("smooth_scroll") is True:
+                self.smoother.start()
+        except Exception as _e:
+            log("平滑滚动初始化失败: %r" % (_e,))
         self._boot()
         self._timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "tick:", None, True)
@@ -2555,6 +2568,17 @@ class DPApp(NSObject):
             return
         self._apply(natural=key)
         log("滚动方向 -> %s" % key)
+
+    @objc.python_method
+    def set_smooth_scroll(self, on):
+        self._apply(smooth_scroll=bool(on))
+        sm = getattr(self, "smoother", None)
+        if sm is not None:
+            if on:
+                sm.start()
+            else:
+                sm.stop()
+        log("平滑滚动 -> %s" % ("开" if on else "关"))
 
     @objc.python_method
     def set_gain(self, g):
