@@ -378,18 +378,42 @@ static io_service_t CopyAVServiceForDisplayUncached(CGDirectDisplayID display) {
 
 // Status checks call this repeatedly; a short-lived cache avoids re-walking the
 // registry and re-reading every proxy EDID. Registry identity is re-validated
-// on each hit, and any display-id change bypasses the cache.
+// on each hit, and any display-id change bypasses the cache. Critical checks
+// (before/after apply, before restore) use the Fresh variant instead.
 static CGDirectDisplayID gAVCacheDisplay = 0;
 static io_service_t gAVCacheService = MACH_PORT_NULL;
 static uint64_t gAVCacheID = 0;
 static CFAbsoluteTime gAVCacheAt = 0;
 static NSString *gAVCacheDiag = nil;
 
-static void ReleaseAVCache(void) {
+static void AVCacheInvalidate(void) {
     if (gAVCacheService != MACH_PORT_NULL) {
         IOObjectRelease(gAVCacheService);
         gAVCacheService = MACH_PORT_NULL;
     }
+    gAVCacheDisplay = 0;
+    gAVCacheID = 0;
+    gAVCacheAt = 0;
+    gAVCacheDiag = nil;
+}
+
+static void AVCacheStore(CGDirectDisplayID display, io_service_t s) {
+    if (gAVCacheService != MACH_PORT_NULL) {
+        IOObjectRelease(gAVCacheService);
+        gAVCacheService = MACH_PORT_NULL;
+    }
+    if (s) { IOObjectRetain(s); gAVCacheService = s; }
+    gAVCacheDisplay = display;
+    gAVCacheID = 0;
+    gAVCacheAt = CFAbsoluteTimeGetCurrent();
+    if (s) IORegistryEntryGetRegistryEntryID(s, &gAVCacheID);
+    gAVCacheDiag = [gAVMatchDiag copy];
+}
+
+static io_service_t CopyAVServiceForDisplayFresh(CGDirectDisplayID display) {
+    io_service_t s = CopyAVServiceForDisplayUncached(display);
+    AVCacheStore(display, s);
+    return s;
 }
 
 static io_service_t CopyAVServiceForDisplay(CGDirectDisplayID display) {
@@ -404,18 +428,7 @@ static io_service_t CopyAVServiceForDisplay(CGDirectDisplayID display) {
             return gAVCacheService;
         }
     }
-    io_service_t s = CopyAVServiceForDisplayUncached(display);
-    if (gAVCacheService != MACH_PORT_NULL) {
-        IOObjectRelease(gAVCacheService);
-        gAVCacheService = MACH_PORT_NULL;
-    }
-    if (s) { IOObjectRetain(s); gAVCacheService = s; }
-    gAVCacheDisplay = display;
-    gAVCacheID = 0;
-    gAVCacheAt = now;
-    if (s) IORegistryEntryGetRegistryEntryID(s, &gAVCacheID);
-    gAVCacheDiag = [gAVMatchDiag copy];
-    return s;
+    return CopyAVServiceForDisplayFresh(display);
 }
 
 static IOAVServiceRef CreateAVService(CGDirectDisplayID d) {
@@ -658,6 +671,26 @@ static BOOL FindDisplayByIdentity(uint32_t vendor, uint32_t product, uint32_t se
     return YES;
 }
 
+static BOOL DisplayMatchesIdentity(CGDirectDisplayID d, uint32_t vendor,
+                                   uint32_t product, uint32_t serial) {
+    if (!d || !CGDisplayIsOnline(d) || CGDisplayIsBuiltin(d)) return NO;
+    if (CGDisplayVendorNumber(d) != vendor) return NO;
+    if (CGDisplayModelNumber(d) != product) return NO;
+    if (serial != 0 && CGDisplaySerialNumber(d) != serial) return NO;
+    return YES;
+}
+
+// Prefer the known id, then re-resolve by full identity. Returns 0 when the
+// panel cannot be uniquely identified (caller must treat that as unsafe).
+static CGDirectDisplayID ResolveTargetID(CGDirectDisplayID preferred,
+                                         uint32_t vendor, uint32_t product,
+                                         uint32_t serial) {
+    if (DisplayMatchesIdentity(preferred, vendor, product, serial)) return preferred;
+    CGDirectDisplayID found = 0;
+    if (FindDisplayByIdentity(vendor, product, serial, &found)) return found;
+    return 0;
+}
+
 typedef struct {
     BOOL attempted;
     BOOL restored;
@@ -730,8 +763,10 @@ static BOOL SameConfigurationForApply(NSArray *before,NSArray *after,CGDirectDis
     }
     return YES;
 }
+// Critical ownership checks must not trust the short-lived lookup cache: a
+// re-enumeration can change the mapping while an entry is still cached.
 static BOOL SameService(CGDirectDisplayID d,uint64_t originalID) {
-    io_service_t s=CopyAVServiceForDisplay(d); uint64_t now=0; if (!s) return NO;
+    io_service_t s=CopyAVServiceForDisplayFresh(d); uint64_t now=0; if (!s) return NO;
     kern_return_t rc=IORegistryEntryGetRegistryEntryID(s,&now); IOObjectRelease(s);
     return rc==KERN_SUCCESS && now==originalID;
 }
@@ -751,6 +786,7 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     signal(SIGPIPE,SIG_IGN); struct sigaction sa={0}; sa.sa_handler=OnSignal;
     sigaction(SIGTERM,&sa,NULL); sigaction(SIGINT,&sa,NULL); sigaction(SIGHUP,&sa,NULL);
     NSString *why=nil;
+    AVCacheInvalidate();
     NSData *expected=[NSData dataWithContentsOfFile:factoryFile ?: @""];
     NSData *patched=[NSData dataWithContentsOfFile:file];
     if (vendor!=25001 || product!=4 || ![name isEqualToString:@"MI DISPLAY"] || natW!=3408 || natH!=2272)
@@ -763,7 +799,8 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     NSData *checked=nil;
     if (!why) why=VerifyIdentity(d,vendor,product,name,natW,natH,&checked);
     if (!why && (!expected || ![checked isEqualToData:expected])) why=@"full factory bytes mismatch";
-    io_service_t svc=why ? 0 : CopyAVServiceForDisplay(d); uint64_t serviceID=0; IOAVServiceRef av=NULL;
+    // The retained ownership handle must come from a fresh lookup, never cache.
+    io_service_t svc=why ? 0 : CopyAVServiceForDisplayFresh(d); uint64_t serviceID=0; IOAVServiceRef av=NULL;
     if (!why && (!svc || IORegistryEntryGetRegistryEntryID(svc,&serviceID)!=KERN_SUCCESS)) why=@"no unique AV registry identity";
     if (!why) av=IOAVServiceCreateWithService(kCFAllocatorDefault,svc);
     if (!why && !av) why=@"cannot retain original AV handle";
@@ -797,24 +834,28 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     // A stalled stdout consumer cannot prevent parent EOF/signal cleanup.
     int outFlags=fcntl(STDOUT_FILENO,F_GETFL,0);
     if (outFlags>=0) fcntl(STDOUT_FILENO,F_SETFL,outFlags|O_NONBLOCK);
+    // Capture the ORIGINAL identity before the write. Use the verified factory
+    // EDID identity, not CG values read afterwards: applying the virtual EDID can
+    // invalidate d immediately and any post-write lookup would be unreliable.
+    const uint8_t *fb=factory.bytes;
+    uint32_t cv=(uint32_t)((fb[8]<<8)|fb[9]);
+    uint32_t cp=(uint32_t)(fb[10]|(fb[11]<<8));
+    uint32_t cs=fb[12]|((uint32_t)fb[13]<<8)|((uint32_t)fb[14]<<16)|((uint32_t)fb[15]<<24);
     IOReturn applyRC=IOAVServiceSetVirtualEDIDMode(av,1,(__bridge CFDataRef)patched);
-    uint32_t cv=CGDisplayVendorNumber(d), cp=CGDisplayModelNumber(d), cs=CGDisplaySerialNumber(d);
     // Wait for readback on the retained original handle. If macOS re-enumerated
     // the panel under a new CGDirectDisplayID, locate it by full identity
     // instead of trusting the old id.
     BOOL readbackOK=NO; CGDirectDisplayID targetID=d;
     for (int i=0;i<40;i++) {
-        CGDirectDisplayID tid=0;
-        if (CGDisplayIsOnline(d) && CGDisplayVendorNumber(d)==cv &&
-            CGDisplayModelNumber(d)==cp && CGDisplaySerialNumber(d)==cs) tid=d;
-        else if (!FindDisplayByIdentity(cv,cp,cs,&tid)) tid=0;
+        CGDirectDisplayID tid=ResolveTargetID(d,cv,cp,cs);
         if (tid && [ReadEDID(av) isEqualToData:patched] &&
             NearSize(CGDisplayScreenSize(tid),desired)) {
             targetID=tid; readbackOK=YES; break;
         }
         usleep(100000);
     }
-    BOOL serviceOK=SameService(d,serviceID) || (targetID!=d && SameService(targetID,serviceID));
+    CGDirectDisplayID ownerID=ResolveTargetID(targetID ? targetID : d,cv,cp,cs);
+    BOOL serviceOK=ownerID && SameService(ownerID,serviceID);
     BOOL geometryOK=applyRC==kIOReturnSuccess && readbackOK && serviceOK;
     NSArray *afterAll=Snapshot();
     BOOL displaySetChanged=!SameDisplayIdSet(beforeAll,afterAll);
@@ -852,9 +893,14 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     }
     // Reset ONLY the original retained av; never a reconnected service or third party.
     NSData *now=ReadEDID(av);
-    BOOL same=SameService(d,serviceID) || (targetID && SameService(targetID,serviceID));
-    CGDirectDisplayID curID = (targetID && CGDisplayIsOnline(targetID)) ? targetID :
-                              (CGDisplayIsOnline(d) ? d : 0);
+    // Restoring the factory EDID can re-enumerate the panel once more. Resolve
+    // the current id by full identity instead of trusting d/targetID.
+    CGDirectDisplayID curID=ResolveTargetID(targetID ? targetID : d,cv,cp,cs);
+    for (int i=0;i<30 && !curID;i++) {          // tolerate a transient re-enumeration
+        usleep(100000);
+        curID=ResolveTargetID(targetID ? targetID : d,cv,cp,cs);
+    }
+    BOOL same=curID && SameService(curID,serviceID);
     CGSize current = curID ? CGDisplayScreenSize(curID) : CGSizeZero;
     BOOL restored=NO; NSString *restoreError=nil;
     IOReturn resetRC=kIOReturnSuccess;
@@ -864,8 +910,19 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
         resetRC=IOAVServiceSetVirtualEDIDMode(av,0,NULL);
         BOOL edidBack=NO;
         for (int i=0;i<60;i++) { if ([ReadEDID(av) isEqualToData:factory]) { edidBack=YES; break; } usleep(100000); }
-        for (int i=0;i<30 && !(curID && NearSize(CGDisplayScreenSize(curID),before));i++) usleep(100000);
-        BOOL stillSame=SameService(d,serviceID) || (targetID && SameService(targetID,serviceID));
+        for (int i=0;i<30;i++) {
+            CGDirectDisplayID id2=ResolveTargetID(curID ? curID : d,cv,cp,cs);
+            if (id2) curID=id2;
+            if (id2 && NearSize(CGDisplayScreenSize(id2),before)) break;
+            usleep(100000);
+        }
+        CGDirectDisplayID afterID=ResolveTargetID(curID ? curID : d,cv,cp,cs);
+        for (int i=0;i<30 && !afterID;i++) {
+            usleep(100000);
+            afterID=ResolveTargetID(curID ? curID : d,cv,cp,cs);
+        }
+        if (afterID) curID=afterID;
+        BOOL stillSame=curID && SameService(curID,serviceID);
         restored=resetRC==kIOReturnSuccess && edidBack && stillSame;
         if (!restored) restoreError=@"reset API/readback verification failed";
     } else restoreError=@"original service disconnected/replaced or third-party EDID; left untouched";
@@ -966,7 +1023,7 @@ static NSString *opt(NSArray *a, NSString *flag) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        atexit(ReleaseAVCache);
+        atexit(AVCacheInvalidate);
         int translated = 0; size_t sz = sizeof(translated);
         if (sysctlbyname("sysctl.proc_translated", &translated, &sz, NULL, 0) == 0 && translated == 1) {
             fprintf(stderr, "vedid: must run native arm64, not under Rosetta.\n"); return 2;
