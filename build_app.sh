@@ -69,7 +69,7 @@ mkdir -p "$NATIVE_OUT"
 if ! clang -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -Wall -O2 \
     -framework Foundation -framework AppKit -framework CoreGraphics -framework IOKit \
     -F/System/Library/PrivateFrameworks -framework CoreDisplay \
-    tools/native/vedid.m -o "$NATIVE_OUT/vedid" 2>&1 | tail -5; then
+    tools/native/vedid-patched.m -o "$NATIVE_OUT/vedid" 2>&1 | tail -5; then
   echo "!! vedid 编译失败 (见上方 clang 输出)" >&2
   exit 1
 fi
