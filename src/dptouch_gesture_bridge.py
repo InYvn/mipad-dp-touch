@@ -7,6 +7,7 @@ posts Fn+N, which is macOS's official "Show Notification Center" shortcut.
 Listen-only: the event is never swallowed, and a missing permission only
 disables the bridge.
 """
+import ctypes
 import threading
 
 try:
@@ -15,6 +16,9 @@ except Exception:  # pragma: no cover - pyobjc is bundled in the app
     Q = None
 
 F13_KEYCODE = 105
+F16_KEYCODE = 106
+F17_KEYCODE = 64
+F18_KEYCODE = 79
 N_KEYCODE = 45
 FN_FLAG = 0x00800000  # kCGEventFlagMaskSecondaryFn
 
@@ -25,6 +29,8 @@ class GestureBridge:
         self._thread = None
         self._tap = None
         self._running = False
+        self._media_api = None
+        self._media_failed = False
 
     def start(self):
         if Q is None:
@@ -57,7 +63,7 @@ class GestureBridge:
         src = Q.CFMachPortCreateRunLoopSource(None, tap, 0)
         loop = Q.CFRunLoopGetCurrent()
         Q.CFRunLoopAddSource(loop, src, Q.kCFRunLoopCommonModes)
-        self._log("通知中心桥: 已启动（F13 -> Fn+N）")
+        self._log("通知中心桥: 已启动（F13 -> Fn+N；F16-F18 -> 媒体键）")
         Q.CFRunLoopRun()
 
     def _callback(self, proxy, type_, event, refcon):
@@ -69,9 +75,38 @@ class GestureBridge:
             code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
             if code == F13_KEYCODE:
                 self._notify_center()
+            elif code == F16_KEYCODE:
+                self._media(5)      # previous track
+            elif code == F17_KEYCODE:
+                self._media(2)      # toggle play/pause
+            elif code == F18_KEYCODE:
+                self._media(4)      # next track
         except Exception:
             pass
         return event
+
+    def _media(self, command):
+        """Send a system-wide media command (private MediaRemote SPI).
+
+        F16/F17/F18 arrive from the tablet because macOS ignores the keyboard-
+        page media usages on a generic HID keyboard. The SPI is the same one
+        media-key utilities use; failures only disable this bridge.
+        """
+        if self._media_failed:
+            return
+        try:
+            if self._media_api is None:
+                lib = ctypes.CDLL(
+                    "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote")
+                lib.MRMediaRemoteSendCommand.argtypes = [ctypes.c_int, ctypes.c_void_p]
+                lib.MRMediaRemoteSendCommand.restype = ctypes.c_bool
+                self._media_api = lib
+            ok = self._media_api.MRMediaRemoteSendCommand(command, None)
+            if not ok:
+                self._log("媒体键: 命令 %d 返回失败" % command)
+        except Exception as e:
+            self._media_failed = True
+            self._log("媒体键: MediaRemote 不可用 %r" % (e,))
 
     def _notify_center(self):
         try:

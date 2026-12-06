@@ -578,12 +578,12 @@ static void *tg_consumer_thread(void *arg) {
                     case KEY_VOLUMEDOWN:     act = 0x0081; break;  /* volume down */
                     case KEY_VOLUMEUP:       act = 0x0080; break;  /* volume up */
                     case KEY_MUTE:           act = 0x007F; break;
-                    case KEY_PLAYPAUSE:      act = 0x00B3; break;
-                    case KEY_NEXTSONG:       act = 0x00B5; break;
-                    case KEY_PREVIOUSSONG:   act = 0x00B6; break;
+                    case KEY_PLAYPAUSE:      act = 0x006C; break;  /* reserved -> Mac play/pause */
+                    case KEY_NEXTSONG:       act = 0x006D; break;  /* reserved -> Mac next */
+                    case KEY_PREVIOUSSONG:   act = 0x006B; break;  /* reserved -> Mac prev */
                     case KEY_STOPCD:         act = 0x00B7; break;
-                    case KEY_BRIGHTNESSDOWN: act = 0x0070; break;
-                    case KEY_BRIGHTNESSUP:   act = 0x006F; break;
+                    case KEY_BRIGHTNESSDOWN: continue;  /* Android ignores brightness keys here */
+                    case KEY_BRIGHTNESSUP:   continue;
                     default: break;
                 }
                 if (act) {
