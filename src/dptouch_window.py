@@ -947,7 +947,8 @@ SCROLL_ROWS = (("nat", "滚动方向"), ("gain", "滚动速度"))
 SETTINGS_GROUPS = (
     ("应用", (("general", "gearshape", "通用"), ("appearance", "sun.max", "外观"))),
     ("设备", (("display", "display", "显示器"), ("touch", "hand.tap", "手指触控"),
-              ("gestures", "pencil.tip", "触控笔"))),
+              ("gestures", "pencil.tip", "触控笔"),
+              ("keyboard", "keyboard", "悬浮键盘"))),
     ("系统", (("permissions", "checkmark.shield", "权限"), ("runtime", "waveform.path", "诊断"))),
 )
 PAGES = (("overview", "display.2", "设备"), ("plugins", "square.grid.2x2", "扩展")) + tuple(
@@ -1867,7 +1868,8 @@ class SettingsWindow(_Pane):
             scroll.setHasVerticalScroller_(True)
             scroll.setAutohidesScrollers_(True)
             doc = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, W - pane_x, H))
-            builders = {"gestures": self._page_gestures, "touch": self._page_touch,
+            builders = {"gestures": self._page_gestures, "keyboard": self._page_keyboard,
+                        "touch": self._page_touch,
                         "display": self._page_display, "runtime": self._page_runtime,
                         "general": self._page_general, "appearance": self._page_appearance,
                         "permissions": self._page_permissions}
@@ -2006,6 +2008,27 @@ class SettingsWindow(_Pane):
             self.c["gain_default"] = b
             return box
 
+        rows2 = [
+            {"title": "滚动方向", "desc": "笔侧滚动：自然滚动 / 反转", "cw": 240, "control": nat},
+            {"title": "滚动增益", "desc": "笔侧滚动：划动距离对应多少像素", "cw": 250, "control": gain_box},
+            {"h": 46, "full": lambda vv, ry, iw: self._preview(
+                vv, "scroll_preview", self._r(x + 20, ry + 6, iw, 34))},
+        ]
+        mark2 = set(v.subviews())
+        y = self._group(v, x, y, w, rows2, title="滚动")
+        self.c["gain_value"] = _label("", self._r(x + 20, y - 8, 240, 16), size=11, dim=True)
+        v.addSubview_(self.c["gain_value"])
+        self._gest_views += [sv for sv in v.subviews() if sv not in mark2]
+        self._gest_views.append(self.c["gain_value"])
+        self._apply_gesture_lock()
+        return y + 16
+
+    @objc.python_method
+    def _page_keyboard(self, v, x, w, y):
+        """悬浮键盘：Mac 端滚动设置 + 触控板手势说明。"""
+        y = self._settings_head(v, x, w, y, "keyboard", "悬浮键盘",
+                                "官方悬浮键盘的触控板手势与滚动。")
+
         def smooth(rect):
             sw = _Switch.alloc().initWithFrame_(
                 NSMakeRect(rect.origin.x, rect.origin.y - 2, 36, 22))
@@ -2019,22 +2042,34 @@ class SettingsWindow(_Pane):
             self.c["smooth"] = sw
             return sw
 
-        rows2 = [
-            {"title": "平滑滚动", "desc": "Mac 端像素级插值",
+        y = self._group(v, x, y, w, [
+            {"title": "平滑滚动", "desc": "Mac 端对滚轮做像素级插值；关闭则用系统原生滚动",
              "cw": 40, "control": smooth},
-            {"title": "滚动方向", "desc": "自然滚动 / 反转", "cw": 240, "control": nat},
-            {"title": "滚动增益", "desc": "", "cw": 250, "control": gain_box},
-            {"h": 46, "full": lambda vv, ry, iw: self._preview(
-                vv, "scroll_preview", self._r(x + 20, ry + 6, iw, 34))},
-        ]
-        mark2 = set(v.subviews())
-        y = self._group(v, x, y, w, rows2, title="滚动")
-        self.c["gain_value"] = _label("", self._r(x + 20, y - 8, 240, 16), size=11, dim=True)
-        v.addSubview_(self.c["gain_value"])
-        self._gest_views += [sv for sv in v.subviews() if sv not in mark2]
-        self._gest_views.append(self.c["gain_value"])
-        self._apply_gesture_lock()
-        return y + 16
+        ], title="滚动")
+
+        y = self._group(v, x, y, w, [
+            {"title": "双指滚动", "desc": "上下滚动页面；可在上方开启平滑滚动"},
+            {"title": "双指轻点", "desc": "辅助点按（右键）"},
+            {"title": "双指左右滑", "desc": "上一页 / 下一页"},
+            {"title": "双指捏合", "desc": "缩小 / 放大"},
+        ], title="双指")
+
+        y = self._group(v, x, y, w, [
+            {"title": "三指上滑", "desc": "调度中心"},
+            {"title": "三指下滑", "desc": "App Exposé"},
+            {"title": "三指左 / 右滑", "desc": "切换桌面或全屏应用（需至少两个桌面）"},
+            {"title": "三指轻点", "desc": "查询与数据检测器"},
+            {"title": "三指长按后拖动", "desc": "拖移窗口或对象（约 0.5 秒进入拖移）"},
+        ], title="三指")
+
+        y = self._group(v, x, y, w, [
+            {"title": "右边缘双指左滑", "desc": "通知中心（需要 Mipad DP Touch 正在运行）"},
+        ], title="边缘")
+
+        v.addSubview_(_label("手势在平板侧模块内识别，通过 HID 快捷键实现；"
+                             "用力点按、智能缩放、旋转与四/五指手势不支持。",
+                             self._r(x, y, w, 34), size=11, dim=True))
+        return y + 40
 
     @objc.python_method
     def _section_label(self, v, x, y, title):
