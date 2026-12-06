@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.4.0
-versionCode=20400
+version=2.4.1
+versionCode=20401
 author=InYvn
-description=三指四向/拖移、双指右键/翻页/缩放、右边缘滑通知中心（需 App 桥接）；与 App 2.4.0 配套。
+description=三指四向/拖移、双指右键/翻页/缩放、右边缘滑通知中心（需 App 桥接）；与 App 2.4.0 配套；Fn+F1-F12 发功能键，普通键为媒体键。
