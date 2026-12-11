@@ -1002,7 +1002,7 @@ class DPApp(NSObject):
             _p("  " + ("；".join(sorted(_bad)) if _bad else "一处都没有"))
             assert [p[0] for p in UI.PAGES] == [
                 "overview", "plugins", "general", "appearance", "display",
-                "touch", "gestures", "permissions", "runtime"]
+                "touch", "gestures", "keyboard", "permissions", "runtime"]
             assert self.win.win.isOpaque(), "native titlebar requires opaque window backing"
             assert self.win.win.backgroundColor().alphaComponent() == 1
             assert not self.win.win.titlebarAppearsTransparent()
