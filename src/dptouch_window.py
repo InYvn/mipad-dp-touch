@@ -2242,19 +2242,32 @@ class SettingsWindow(_Pane):
             if meta.get("symbol"):
                 symbol = meta["symbol"]
             tint = NSColor.colorWithCalibratedRed_green_blue_alpha_(rgb[0], rgb[1], rgb[2], 1.0)
+            dark = _is_dark()
+            # 深色下把图标块压回卡片层级：不能用固定 50% 白高光，否则整块发灰。
+            symbol_tint = tint.blendedColorWithFraction_ofColor_(
+                0.38, NSColor.whiteColor()) if dark else tint
             btn = _FirstMouseButton.alloc().initWithFrame_(NSMakeRect(0, 0, size, size))
             btn.setTitle_("")
             btn.setBordered_(False)
             btn.setWantsLayer_(True)
             btn.layer().setCornerRadius_(13.0)
             btn.layer().setMasksToBounds_(True)
-            btn.layer().setBackgroundColor_(tint.colorWithAlphaComponent_(0.13).CGColor())
+            btn.layer().setBackgroundColor_(
+                tint.colorWithAlphaComponent_(0.28 if dark else 0.13).CGColor())
+            if dark:
+                btn.layer().setBorderWidth_(0.8)
+                btn.layer().setBorderColor_(
+                    NSColor.whiteColor().colorWithAlphaComponent_(0.10).CGColor())
             try:
                 from Quartz import CAGradientLayer
                 grad = CAGradientLayer.layer()
                 grad.setFrame_(NSMakeRect(0, 0, size, size))
-                grad.setColors_([NSColor.whiteColor().colorWithAlphaComponent_(0.5).CGColor(),
-                                 tint.colorWithAlphaComponent_(0.10).CGColor()])
+                if dark:
+                    grad.setColors_([NSColor.whiteColor().colorWithAlphaComponent_(0.10).CGColor(),
+                                     tint.colorWithAlphaComponent_(0.06).CGColor()])
+                else:
+                    grad.setColors_([NSColor.whiteColor().colorWithAlphaComponent_(0.5).CGColor(),
+                                     tint.colorWithAlphaComponent_(0.10).CGColor()])
                 btn.layer().insertSublayer_atIndex_(grad, 0)
             except Exception:
                 pass
@@ -2269,7 +2282,7 @@ class SettingsWindow(_Pane):
                 iv = NSImageView.alloc().initWithFrame_(
                     NSMakeRect((size - 26) / 2, (size - 26) / 2, 26, 26))
                 iv.setImage_(img)
-                iv.setContentTintColor_(tint)
+                iv.setContentTintColor_(symbol_tint)
                 iv.setAccessibilityElement_(False)
                 btn.addSubview_(iv)
             try:
