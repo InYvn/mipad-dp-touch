@@ -105,6 +105,34 @@ def verify_native_controls(app, report):
             finally:
                 app.enabled = original_enabled
         report('DP 音频 AppKit 选择、保存、接入和断开恢复通过 · CoreAudio 已拦截')
+        simulated = Mock(level=100)
+        simulated.dim_target.return_value = 721
+        def adjust(level, expected):
+            assert expected == 721
+            simulated.level = level
+            return True
+        simulated.set_panel_level.side_effect = adjust
+        try:
+            app.enabled = True
+            with patch.object(app, 'function_keys', simulated):
+                UI.PANEL.refresh_dimming(win)
+                slider, reset = win.c['dp_dim'], win.c['dp_dim_reset']
+                assert slider.isEnabled() and not reset.isEnabled()
+                slider.setIntegerValue_(37)
+                fire(slider)
+                simulated.set_panel_level.assert_called_once_with(37, 721)
+                assert reset.isEnabled() and win.c['dp_dim_level'].stringValue() == '37%'
+                fire(reset)
+                assert slider.integerValue() == 100 and not reset.isEnabled()
+                simulated.dim_target.return_value = None
+                UI.PANEL.refresh_dimming(win)
+                assert not slider.isEnabled()
+                app.enabled = False
+                UI.PANEL.refresh_dimming(win)
+                assert '暂停' in win.c['dp_dim_hint'].stringValue()
+        finally:
+            app.enabled = original_enabled
+        report('平板软件调光 AppKit 滑杆、恢复和断开禁用通过 · 调光已拦截')
         assert '设备位置修正' in win.c['edid_status'].stringValue()
         correction = win.c['edid_correct']
         assert correction.target().respondsToSelector_(correction.action())

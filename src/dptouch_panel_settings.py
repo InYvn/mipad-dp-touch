@@ -117,6 +117,63 @@ def on_mapping(owner):
         refresh_mapping(owner)
 
 
+def build_dimming(owner, v, x, w, y):
+    from dptouch_window import _button, _label
+
+    def row(parent, top, inner_w):
+        parent.addSubview_(_label("平板画面亮度", owner._r(x+20, top+12, 110, 18), size=13.5))
+        _add(owner, parent, "dp_dim_hint", _label(
+            "", owner._r(x+135, top+13, w-155, 17), size=11.5, dim=True, right=True))
+        slider = A.NSSlider.alloc().initWithFrame_(owner._r(x+18, top+39, w-190, 24))
+        slider.setMinValue_(25)
+        slider.setMaxValue_(100)
+        slider.setContinuous_(True)
+        slider.setTarget_(owner)
+        slider.setAction_("onPanelDim:")
+        slider.setAccessibilityLabel_("平板画面亮度，软件调光")
+        _add(owner, parent, "dp_dim", slider)
+        _add(owner, parent, "dp_dim_level", _label(
+            "", owner._r(x+w-166, top+42, 49, 18), size=12, right=True))
+        _add(owner, parent, "dp_dim_reset", _button("恢复", owner._r(x+w-102, top+38, 82, 26),
+                                                   owner, "onPanelDimReset:", small=True))
+
+    end = owner._group(v, x, y, w, [dict(h=78, full=row)], title="软件调光",
+                       note="只调暗平板画面，不改变硬件背光。断开、暂停、显示布局变化或退出时恢复。")
+    refresh_dimming(owner)
+    return end + 10
+
+
+def refresh_dimming(owner):
+    keys = getattr(owner.app, "function_keys", None)
+    target = keys.dim_target() if keys and owner.app.enabled else None
+    owner._dim_display_id = target
+    level = keys.level if keys else 100
+    if not owner.app.enabled:
+        hint = "桥接已暂停"
+    elif target is None:
+        hint = "连接一块已识别的非镜像平板后可用"
+    else:
+        hint = "仅在本次连接生效"
+    owner.c["dp_dim_hint"].setStringValue_(hint)
+    owner.c["dp_dim"].setEnabled_(target is not None)
+    owner.c["dp_dim"].setIntegerValue_(level)
+    owner.c["dp_dim_level"].setStringValue_("%d%%" % level)
+    owner.c["dp_dim_reset"].setEnabled_(level < 100)
+
+
+def on_dimming(owner, level):
+    if owner._syncing:
+        return
+    if level == 100 or owner.app.enabled:
+        keys = owner.app.function_keys
+        if keys.set_panel_level(level, owner._dim_display_id):
+            owner.c["dp_dim_level"].setStringValue_("%d%%" % keys.level)
+            owner.c["dp_dim"].setIntegerValue_(keys.level)
+            owner.c["dp_dim_reset"].setEnabled_(keys.level < 100)
+            return
+    refresh_dimming(owner)
+
+
 def build_audio(owner, v, x, w, y):
     from dptouch_window import _Switch, _button, _label
 

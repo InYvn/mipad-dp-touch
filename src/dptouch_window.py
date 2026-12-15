@@ -2250,6 +2250,7 @@ class SettingsWindow(_Pane):
         self._preview(v, "monitor_preview", self._r(x + 18, y + 56, w - 36, 146))
         y += 214 + 18
         y = PANEL.build_mapping(self, v, x, w, y)
+        y = PANEL.build_dimming(self, v, x, w, y)
         y = PANEL.build_audio(self, v, x, w, y)
 
         # ---- 位置
@@ -3020,6 +3021,12 @@ class SettingsWindow(_Pane):
     def onPanelMap_(self, sender):
         PANEL.on_mapping(self)
 
+    def onPanelDim_(self, sender):
+        PANEL.on_dimming(self, sender.integerValue())
+
+    def onPanelDimReset_(self, sender):
+        PANEL.on_dimming(self, 100)
+
     def onPanelAudio_(self, sender):
         if not self._syncing:
             self.app.set_panel_audio(bool(sender.state()), self.app.cfg.get("dp_audio_output", "auto"))
@@ -3462,6 +3469,7 @@ class SettingsWindow(_Pane):
                 self.c["state_" + key].update("state", (on, symbol), key + (" 已开启" if on else " 已关闭"))
         if "monitor_preview" in self.c:
             PANEL.refresh_mapping(self)
+            PANEL.refresh_dimming(self)
             PANEL.refresh_audio(self)
             import dptouch_display as DP
             infos = DP.displays()

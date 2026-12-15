@@ -95,7 +95,8 @@ def _panel(frame, level):
 
 def _tablet_screen(infos):
     tablet, _ = displays.pick_target(allow_unverified=False, infos=infos)
-    if not tablet or Q.CGDisplayIsInMirrorSet(tablet["id"]):
+    if (not tablet or tablet.get("mirrored") or Q.CGDisplayIsInMirrorSet(tablet["id"])
+            or Q.CGDisplayIsAsleep(tablet["id"])):
         return None
     for screen in A.NSScreen.screens():
         if screen.deviceDescription().get("NSScreenNumber") == tablet["id"]:
@@ -108,6 +109,7 @@ class FunctionKeys:
         self.log = log
         self.focus = FocusControl(log, self._feedback, connected)
         self.shade = None
+        self.manual_shade = False
         self.level = 100
         self.hud = None
         self.hud_until = 0
@@ -117,8 +119,9 @@ class FunctionKeys:
             self.shade.orderOut_(None)
             self.shade = None
         self.level = 100
+        self.manual_shade = False
 
-    def sync(self, connected):
+    def sync(self, connected, *, panel_enabled=False):
         """Called on the existing 1 s tick, pause, screen changes and quit."""
         if not connected and self.focus.timer is not None and not self.focus.check_only:
             self.focus.cancel()
@@ -127,7 +130,8 @@ class FunctionKeys:
             self.hud = None
         if self.shade is not None:
             try:
-                screen = _tablet_screen(displays.displays()) if connected else None
+                keep = connected or (self.manual_shade and panel_enabled)
+                screen = _tablet_screen(displays.displays()) if keep else None
             except Exception:
                 screen = None  # Screen enumeration can fail during unplug.
             if not screen or self.shade.screen() != screen or self.shade.frame() != screen.frame():
@@ -139,7 +143,8 @@ class FunctionKeys:
             if info["builtin"]:
                 value = _native_step(info["id"], direction)
                 if value is not None:
-                    self._clear_shade()
+                    if not self.manual_shade:
+                        self._clear_shade()
                     return "Mac 亮度 %d%%" % value
         # DP-in overrides Android brightness independently. A click-through
         # shade is reversible, needs no ADB and never changes the backlight.
@@ -149,16 +154,49 @@ class FunctionKeys:
             return "未找到可单独调节的屏幕"
         if self.shade and self.shade.screen() != screen:
             self._clear_shade()
-        self.level = min(100, max(25, self.level + direction * 5))
+        self._show_shade(screen, self.level + direction * 5, self.manual_shade)
+        return "平板画面 %d%% · 软件调光" % self.level
+
+    def dim_target(self):
+        """Return a verified screen ID for the next UI action, never a saved preference."""
+        try:
+            screen = _tablet_screen(displays.displays())
+            return screen.deviceDescription().get("NSScreenNumber") if screen else None
+        except Exception:
+            return None
+
+    def set_panel_level(self, level, expected_id):
+        """Software only. Re-resolve on every action in case the panel moved."""
+        if level == 100:
+            self._clear_shade()
+            return True
+        if not isinstance(level, int) or not 25 <= level < 100 or expected_id is None:
+            return False
+        try:
+            screen = _tablet_screen(displays.displays())
+            if not screen or screen.deviceDescription().get("NSScreenNumber") != expected_id:
+                self._clear_shade()
+                return False
+            self._show_shade(screen, level, True)
+            return True
+        except Exception as exc:
+            self._clear_shade()
+            self.log("平板画面调光失败 %r" % (exc,))
+            return False
+
+    def _show_shade(self, screen, level, manual):
+        if self.shade and (self.shade.screen() != screen or self.shade.frame() != screen.frame()):
+            self._clear_shade()
+        self.level = min(100, max(25, level))
         if self.level == 100:
             self._clear_shade()
         else:
+            self.manual_shade = manual
             if self.shade is None:
                 self.shade = _panel(screen.frame(), A.NSStatusWindowLevel + 1)
                 self.shade.setBackgroundColor_(A.NSColor.blackColor())
             self.shade.setAlphaValue_(1 - self.level / 100)
             self.shade.orderFrontRegardless()
-        return "平板画面 %d%% · 软件调光" % self.level
 
     def _feedback(self, message):
         from dptouch_window import _ToastView, measure

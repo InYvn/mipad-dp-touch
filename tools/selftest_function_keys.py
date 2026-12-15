@@ -96,6 +96,43 @@ class Brightness(unittest.TestCase):
         self.assertIsNone(self.actions.shade)
         self.assertEqual(self.panel.orderOut_.call_count, 3)
 
+    def test_manual_shade_independent_of_keyboard_and_builtin_keys(self):
+        keys_ui = self.actions
+        self.assertEqual(keys_ui.dim_target(), 2)
+        with patch.object(keys, "_native_step", return_value=42) as step:
+            self.assertTrue(keys_ui.set_panel_level(41, 2))
+            step.assert_not_called()
+            self.assertAlmostEqual(self.panel.setAlphaValue_.call_args.args[0], 0.59)
+            self.assertEqual(keys_ui._brightness(1), "Mac 亮度 42%")
+            step.assert_called_once_with(1, 1)
+            self.assertEqual(keys_ui.level, 41)
+            keys_ui.sync(False, panel_enabled=True)
+            self.panel.orderOut_.assert_not_called()
+            keys_ui.sync(False)
+            self.assertEqual(keys_ui.level, 100)
+            self.assertFalse(keys_ui.manual_shade)
+        self.assertTrue(keys_ui.set_panel_level(25, 2))
+        self.infos.clear()
+        self.assertTrue(keys_ui.set_panel_level(100, None))
+        self.assertIsNone(keys_ui.shade)
+
+    def test_manual_shade_rechecks_target_and_bounds(self):
+        for value in (-1, 24, 101, 88.5, '40', None):
+            self.assertFalse(self.actions.set_panel_level(value, 2))
+        self.assertFalse(self.actions.set_panel_level(40, 4))
+        self.assertFalse(self.actions.set_panel_level(40, None))
+        self.panel.orderFrontRegardless.assert_not_called()
+        self.assertTrue(self.actions.set_panel_level(32, 2))
+        self.quartz.CGDisplayIsInMirrorSet.return_value = True
+        self.assertIsNone(self.actions.dim_target())
+        self.assertFalse(self.actions.set_panel_level(50, 2))
+        self.assertEqual(self.actions.level, 100)
+        self.quartz.CGDisplayIsInMirrorSet.return_value = False
+        self.quartz.CGDisplayIsAsleep.return_value = True
+        self.assertIsNone(self.actions.dim_target())
+        self.assertFalse(self.actions.set_panel_level(50, 2))
+        self.panel.orderFrontRegardless.assert_called_once()
+
 
 class Actions(unittest.TestCase):
     def test_coreaudio_default_input_mute_only(self):

@@ -2156,7 +2156,7 @@ class DPApp(NSObject):
         with self.engine._lk:
             self.engine._sync_target()
         st = self.engine.status()
-        self.function_keys.sync(self._keyboard_connected())
+        self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         self._tick_panel_audio()
         self._tick_wake(st)
         self._tick_unlock(st)
