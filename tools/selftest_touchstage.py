@@ -756,10 +756,24 @@ class Policy(unittest.TestCase):
                 self.assertFalse(ctl.clock.running or ctl.live or ctl.observing)
                 self.assertEqual(ctl.win.frame(),original)
             ctl.notes = None
+            # A reversed presentation must not move the answer key back to
+            # the former audience display. Rehearsal progress is discarded.
+            source.steps = mod.Steps.practice()
+            source.steps.pages[0].advance(3)
+            ask.return_value = 1
+            ctl.start()
+            self.assertTrue(ctl.reverse)
+            self.assertEqual(source.steps.pages[0].shown,0)
+            here = ctl.win.frame()
+            self.assertNotEqual(here,original)
+            ctl.stop()
+            self.assertEqual(ctl.win.frame(),here)
+            source.steps = mod.Steps.Plan(len(source))
+            ctl.win.frame.return_value = original
             layout.side_effect = [LAYOUT,None]
             ctl.start()
             self.assertFalse(ctl.live)
-            self.assertEqual(ctl.screen.orderFrontRegardless.call_count,2)
+            self.assertEqual(ctl.screen.orderFrontRegardless.call_count,3)
             layout.side_effect = None
             ctl.screen.setFrame_display_.side_effect = None
             ctl.screen.frame.return_value = mod.C.R(120,100,640,360)

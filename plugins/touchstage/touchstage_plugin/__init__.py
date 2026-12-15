@@ -13,9 +13,11 @@ from . import focus as F
 from . import notebook as N
 from . import notes as Notes
 from . import session as S
+from . import steps as Steps
 from . import views as V
+from .worksheet import Worksheet
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 
 class MDPTouchStage(A.NSObject):
@@ -27,6 +29,7 @@ class MDPTouchStage(A.NSObject):
         self.layout = self.live = self.held = None
         self.clock = S.Timer()
         self.focus = F.Focus()
+        self.cues = Steps.Editor()
         self.blank = self.modal = self.observing = self.reverse = False
         self.previous_frame = None
         self.job = self.writer = self.timer = None
@@ -39,7 +42,7 @@ class MDPTouchStage(A.NSObject):
 
     @property
     def unsaved(self):
-        return bool(self.job or any(d and d.dirty for d in
+        return bool(self.job or any(d and (d.dirty or (not d.personal and d.steps.dirty)) for d in
                     (self.deck,self.other,self.notes,self.notes.source if self.notes else None)))
 
     @objc.python_method
@@ -68,6 +71,8 @@ class MDPTouchStage(A.NSObject):
         self.controls["blank"].setToolTip_("将观众画面暂时切到纯黑")
         self.controls["pages"].setToolTip_("跳至指定页，有批注的页面以圆点标记")
         self.controls["marked"].setToolTip_("只列出有笔迹的页面，点选后跳至对应页")
+        for key,tip in V.SV.TIPS.items():
+            self.controls[key].setToolTip_(tip)
         for key,tip in (("smaller","缩小精写区域的倍率"),("larger","放大精写区域的倍率")):
             self.controls[key].setToolTip_(tip)
             self.controls[key].setAccessibilityLabel_(tip)
@@ -102,12 +107,16 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def arrange(self):
         g = self.geometry = V.layout(*self.view.bounds().size,zoom=self.focus.active,
-                                     mode=self.mode(),live=bool(self.live),note_sizes=self.note_sizes())
-        for key in ("marked","board","notes"):
+                                     mode=self.mode(),live=bool(self.live),note_sizes=self.note_sizes(),
+                                     steps=self.cues.active)
+        for key in ("marked","board","notes","focus",*V.SV.ACTIONS):
             self.controls[key].setHidden_(key not in g["controls"])
         for key,frame in g["controls"].items():
             self.controls[key].setFrame_(C.R(*frame))
         self.bar.place(*g["toolbar"])
+        if self.cues.active:
+            for button in self.bar.buttons.values():
+                button.setHidden_(True)
         self.stage.setFrame_(A.NSInsetRect(C.R(*g["ink"]),8,8))
         self.reference.setHidden_(not g["reference"])
         if g["reference"]:
@@ -135,6 +144,8 @@ class MDPTouchStage(A.NSObject):
         if self.deck.personal:
             return self.note or ("放大书写  ·  笔记不投屏" if self.focus.active else
                     "横线纸上书写  ·  笔记不投屏")
+        if self.cues.active:
+            return self.note or "分步讲解 · 小图预演观众画面"
         if not self.note and self.deck.whiteboard:
             sheet = self.deck.sheet
             label = f"{N.PAPERS[sheet.paper]}  ·  {N.FORMATS[sheet.shape]}"
@@ -147,8 +158,11 @@ class MDPTouchStage(A.NSObject):
             return
         b, d = self.controls, self.deck
         self.focus.sync(d)
+        if self.cues.active and (d.personal or self.focus.active):
+            self.cues.close()
         zoom = self.focus.active
         if self.geometry and (("factor" in self.geometry["text"])!=zoom or
+                self.geometry["steps"]!=self.cues.active or
                 self.geometry["note_sizes"]!=self.note_sizes() or
                 self.geometry["mode"]!=self.mode() or self.geometry["live"]!=bool(self.live)):
             self.arrange()
@@ -173,10 +187,12 @@ class MDPTouchStage(A.NSObject):
                 "白板文件 ▾" if board else "打开 PDF…")
         b["open"].setToolTip_("打开与这份原稿配对的个人笔记" if personal else
                               "新建、保存或打开可编辑的白板" if board else "打开本地 PDF")
+        has_steps = bool(self.public_page().steps.count)
         C.state(b["save"],enabled=not ready or local and d.exportable,
                 caption="取消导出" if not ready else "导出对照…" if personal else
-                "导出 PDF…" if board else "导出副本…")
+                "导出 PDF…" if board or has_steps else "导出副本…")
         b["save"].setToolTip_("单独导出含个人笔记、原稿和公开批注的并排 PDF" if personal else
+                              "选择留空的练习版或含答案的完整版 PDF" if has_steps and d.exportable else
                               "导出整本白板的静态 PDF。可编辑版本请点下方「保存」" if board else
                               "放映结束后，可将每页笔迹保存到新的静态 PDF" if d.exportable
                               else "此文档含表单、签名或受限制，仅支持预演和放映")
@@ -221,12 +237,15 @@ class MDPTouchStage(A.NSObject):
         for key in ("smaller","larger"):
             b[key].setHidden_(not zoom)
             C.state(b[key],enabled=ready and zoom and (key=="smaller" or self.focus.level<F.LEVELS[-1]))
-        self.thumb.setHidden_(bool(not zoom and (personal and self.live or
+        self.thumb.setHidden_(bool(not zoom and not self.cues.active and (personal and self.live or
                               d.index==len(d)-1 and not self.can_append())))
-        tip = ("拖动小图定位，只有控场屏放大" if zoom else b["next"].toolTip())
+        tip = ("当前页的观众预览，定格或暂黑时显示恢复后的内容" if self.cues.active else
+               "拖动小图定位，只有控场屏放大" if zoom else b["next"].toolTip())
         self.thumb.setToolTip_(tip)
         self.thumb.setAccessibilityLabel_(tip)
-        self.stage.setAccessibilityLabel_(f"局部精写，放大 {self.focus.level} 倍" if zoom else
+        V.SV.sync(self,ready)
+        self.stage.setAccessibilityLabel_("分步讲解，按顺序拖框盖住答案" if self.cues.active else
+                                          f"局部精写，放大 {self.focus.level} 倍" if zoom else
                                           "个人笔记，仅在控场屏书写" if personal else
                                           "当前页，按住并移动来批注")
         self.view.setToolTip_(d.title+"  ·  "+self.status())
@@ -289,6 +308,8 @@ class MDPTouchStage(A.NSObject):
         lines = [f"「{a['name']}」控场  →  「{b['name']}」放映" for _,(a,b) in routes]
         hint = ("观众只看原稿和公开批注。个人笔记留在控场屏，请勿共享控场屏。"
                 if self.deck.personal else "观众屏显示当前页和实时批注，系统通知仍可能显示。")
+        if self.public_page().steps.count or self.other and self.other.steps.count:
+            hint += "开始时会重新盖住所有讲解框。只在观众屏遮挡，不能用于保密。"
         index = C.alert("选择观众屏", "\n".join(lines) +
                         "\n\n"+hint+"按 Esc 或双击观众屏可结束放映。",
                         [*choices,"取消"])
@@ -300,6 +321,10 @@ class MDPTouchStage(A.NSObject):
         try:
             self.reverse,(presenter,target) = routes[index]
             self.previous_frame = self.win.frame()
+            for deck in (self.public_page(),self.other):
+                if deck:
+                    deck.steps.rewind()
+            self.cues.bind(None)
             self.position(presenter,fill=True)
             self.screen.setFrame_display_(C.R(*target["frame"]),False)
             self.blank = True
@@ -327,7 +352,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def stop(self):
-        layout = self.live
+        layout,reverse = self.live,self.reverse
         previous,self.previous_frame = self.previous_frame,None
         self.live = self.held = None
         self.blank = self.reverse = False
@@ -348,6 +373,12 @@ class MDPTouchStage(A.NSObject):
         if self.observing:
             A.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(self)
             self.observing = False
+        if previous is not None and layout and self.deck and self.public_page().steps.count:
+            # The presenter always sees the answers, even when the last frame
+            # on the audience screen had every step covered.
+            pair = S.pair(layout,reverse)
+            if not pair or not A.NSContainsRect(C.R(*pair[0]["frame"]),previous):
+                previous = None
         if (previous is not None and self.win and self.win.isVisible() and layout
                 and layout == SDK.dp_layout() and any(A.NSContainsRect(C.R(*s["frame"]),previous)
                                                       for s in layout["screens"])):
@@ -358,6 +389,7 @@ class MDPTouchStage(A.NSObject):
     def hide(self):
         if self.win:
             self.focus.reset()
+            self.cues.close()
             self.bar.selection.close()
             self.win.orderOut_(None)
             self.cancel_export()
@@ -427,6 +459,7 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def stop_draw(self):
         self.focus.tracking = False
+        self.cues.abort()
         if self.deck:
             self.deck.board.cancel()
         if hasattr(self,"bar"):
@@ -453,6 +486,19 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def input(self, kind, event):
         if self.job or self.modal:
+            return
+        if self.cues.active:
+            if self.live or kind=="pressure":
+                return
+            if kind=="begin":
+                self.stop_draw()
+                self.note = ""
+            point = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
+            self.cues.pointer(kind,tuple(point),self.stage.paper())
+            if kind=="end":
+                self.refresh()
+            else:
+                self.stage.setNeedsDisplay_(True)
             return
         if kind=="pressure":
             if self.deck.board.stationary(SDK.pen_pressure(event)):
@@ -540,7 +586,10 @@ class MDPTouchStage(A.NSObject):
                 item = menu.addItemWithTitle_action_keyEquivalent_(title,None,"")
                 group = A.NSMenu.alloc().initWithTitle_(title)
                 item.setSubmenu_(group)
+            steps = len(self.public_page().steps.pages[i].boxes)
             label = f"第 {i+1} 页" + ("  •" if self.deck.boards[i].strokes else "")
+            if steps:
+                label += f"   ·   {steps} 步"
             item = group.addItemWithTitle_action_keyEquivalent_(label,"pickPage:","")
             item.setTarget_(self)
             item.setTag_(i)
@@ -557,6 +606,9 @@ class MDPTouchStage(A.NSObject):
                 self.cancel_export()
             elif self.live:
                 self.stop()
+            elif self.cues.active:
+                self.cues.close()
+                self.refresh()
             elif self.bar.selection.active:
                 self.bar.selection.close()
                 self.refresh()
@@ -572,6 +624,10 @@ class MDPTouchStage(A.NSObject):
         if not repeated:
             if self.live and (self.live != SDK.dp_layout() or not self.located()):
                 self.hide()
+            elif self.cues.active and code in (49,123,124):
+                self.stop_draw()
+                self.change_step("stepPrev" if code==123 else "stepNext")
+                self.refresh()
             else:
                 self.go(self.deck.index + (-1 if code in (116,123) else 1))
         return True
@@ -591,7 +647,9 @@ class MDPTouchStage(A.NSObject):
         self.note = ""
         self.modal = True
         try:
-            if key in ("focus","larger","smaller"):
+            if key in V.SV.ACTIONS:
+                self.step_action(key,sender)
+            elif key in ("focus","larger","smaller"):
                 self.focus.change(key)
             elif key=="notes":
                 self.switch_notes()
@@ -646,11 +704,102 @@ class MDPTouchStage(A.NSObject):
             self.refresh()
 
     @objc.python_method
+    def change_step(self,key):
+        if self.deck.personal or not self.cues.active or self.job:
+            return
+        page = self.deck.steps.pages[self.deck.index]
+        if page is not self.cues.page:
+            self.cues.bind(page)
+            return
+        self.cues.message = ""
+        self.cues.selected = None
+        page.advance({"stepNext":1,"stepPrev":-1,"stepReset":-Steps.MAX_STEPS}[key])
+
+    @objc.python_method
+    def step_action(self,key,sender):
+        if self.deck.personal or self.focus.active or self.job:
+            return
+        if key=="steps":
+            self.bar.selection.close()
+            if self.cues.active:
+                self.cues.close()
+            else:
+                self.cues.active = True
+                self.cues.bind(self.deck.steps.pages[self.deck.index])
+            return
+        if not self.cues.active:
+            return
+        if key in ("stepNext","stepPrev","stepReset"):
+            self.change_step(key)
+        elif not self.live:
+            if key=="stepFile" and self.deck.exportable:
+                if self.deck.whiteboard:
+                    self.save_board()
+                else:
+                    self.step_files(sender)
+            else:
+                self.cues.command(key)
+
+    @objc.python_method
+    def save_steps(self):
+        d = self.deck
+        if self.live or self.job or d.personal or d.whiteboard or not d.exportable:
+            return False
+        path = Paint.save_location(d.title[:44]+" · 讲解步骤."+Steps.EXT,Steps.EXT,
+                 "只保存每页的讲解框、顺序和原稿校验值。再次打开时需要同一份 PDF，批注请另存为笔迹。")
+        if not path:
+            return False
+        d.steps.save(d,path)
+        self.note = f"已保存 {d.steps.count} 个讲解框"
+        return True
+
+    @objc.python_method
+    def step_files(self,sender):
+        d = self.deck
+        if self.live or self.job or d.personal or d.whiteboard or not d.exportable:
+            return
+        menu = [("保存讲解步骤…","save",True,False),("打开讲解步骤…","open",True,False)]
+        if d.path==D.DEMO.resolve():
+            menu += [None,("载入沿海练习 · 8 步","practice",True,False)]
+        choice = self.board_menu(sender,menu)
+        if choice=="save":
+            self.save_steps()
+            return
+        if choice=="practice" and d.path==D.DEMO.resolve():
+            replacement = Steps.practice()
+        elif choice=="open":
+            panel = A.NSOpenPanel.openPanel()
+            panel.setAllowedFileTypes_([Steps.EXT])
+            panel.setAllowsMultipleSelection_(False)
+            panel.setCanChooseDirectories_(False)
+            panel.setMessage_("打开与原稿配对的 .mdpsteps 文件，最多 256 KB。")
+            if panel.runModal()!=A.NSModalResponseOK or not panel.URL() or not panel.URL().isFileURL():
+                return
+            replacement = Steps.Plan.load(d,str(panel.URL().path()))
+        else:
+            return
+        if d.steps.dirty:
+            reply = C.alert("替换未保存的讲解框？","将替换整份 PDF 的讲解框。批注和个人笔记保持不变。",
+                            ("先保存…","放弃并替换","取消"))
+            if reply==0:
+                self.save_steps()
+            if reply!=1:
+                return
+        if d is not self.deck or self.live or self.job:
+            return
+        d.steps = replacement
+        d.goto(next((i for i,p in enumerate(replacement.pages) if p.boxes),0))
+        self.cues.bind(d.steps.pages[d.index])
+        self.note = f"已载入 {replacement.count} 个讲解框"
+
+
+    @objc.python_method
     def switch_notes(self):
         if self.deck.whiteboard or not self.deck.exportable:
             return
         self.stop_draw()
         self.bar.selection.close()
+        self.cues.close()
         self.focus.reset()
         if self.deck.personal:
             self.deck = self.deck.source
@@ -707,6 +856,7 @@ class MDPTouchStage(A.NSObject):
         if self.deck.personal:
             return
         self.stop_draw()
+        self.cues.close()
         self.deck,self.other = self.other or N.Notebook(),self.deck
         self.thumb.cache.reset()
         self.stage.cache.reset()
@@ -747,7 +897,7 @@ class MDPTouchStage(A.NSObject):
     def paper_menu(self,sender):
         d = self.deck
         add = len(d)<N.LIMIT
-        blank = not (d.board.strokes or d.board.past or d.board.future)
+        blank = not (d.board.strokes or d.board.past or d.board.future or d.steps.pages[d.index].boxes)
         items = [("在此页后加一页","add",add,False),("复制当前页","copy",add,False),None]
         items += [(label,"paper"+key,True,d.sheet.paper==key) for key,label in N.PAPERS.items()]
         items += [None]
@@ -770,14 +920,15 @@ class MDPTouchStage(A.NSObject):
         elif not self.live and choice in ("earlier","later"):
             d.reorder(-1 if choice=="earlier" else 1)
         elif not self.live and choice=="delete" and C.alert(
-                f"移除白板第 {d.index+1} 页？","该页的笔迹和撤回记录都会移除，此操作无法撤回。",
+                f"移除白板第 {d.index+1} 页？","该页的笔迹、讲解框和撤回记录都会移除，此操作无法撤回。",
                 ("取消","移除"))==1:
             d.remove()
 
     @objc.python_method
     def save_board(self):
         path = Paint.save_location(self.deck.title[:54]+"."+N.EXT,N.EXT,
-                                   "保存白板纸张和可编辑的笔迹。仅包含白板页，PDF 课件保持独立。")
+                                   "连同讲解框一起保存。再次打开需双屏演示 0.5 或更新版本。" if self.deck.steps.count
+                                   else "保存白板纸张和可编辑的笔迹。仅包含白板页，PDF 课件保持独立。")
         if not path:
             return False
         self.deck.save(path)
@@ -839,6 +990,14 @@ class MDPTouchStage(A.NSObject):
                 self.save_notes()
             if choice!=1:
                 return
+        if self.deck.steps.dirty:
+            choice = C.alert("保留当前讲解步骤？","更换原稿后，未保存的讲解框和顺序会丢失。",
+                             ("先保存步骤…","放弃并继续","取消") if self.deck.exportable else
+                             ("取消","放弃并继续"))
+            if choice==0 and self.deck.exportable:
+                self.save_steps()
+            if choice!=1:
+                return
         if self.deck.dirty:
             body = ("可以先导出当前副本。" if self.deck.exportable else "此文档无法导出。")
             answer = C.alert("保存当前批注？","更换文档后不能回到这次批注。" + body,
@@ -850,6 +1009,7 @@ class MDPTouchStage(A.NSObject):
                 return
         deck = D.Deck(path)
         self.stop_draw()
+        self.cues.close()
         self.clock.pause()
         self.clock.reset()
         self.stage.cache.reset()
@@ -881,17 +1041,35 @@ class MDPTouchStage(A.NSObject):
         if self.job or self.live or not self.deck.exportable:
             return
         personal = self.deck.personal
-        if personal:
+        practice = False
+        covered = bool(self.public_page().steps.count)
+        if covered and not personal:
+            choice = C.alert("导出哪一种 PDF？",
+                "「练习版」把所有讲解框替换为编号留白，逐页生成图片。"
+                "「完整版」显示所有答案和公开批注。两种都不含个人笔记，请在分享前检查各页。",
+                ("练习版…","完整版（含答案）…","取消"))
+            if choice not in (0,1):
+                return
+            practice = choice==0
+        if practice:
+            title = self.deck.title[:48]+" · 练习版.pdf"
+        elif personal:
             title = self.deck.source.title[:44]+" · 个人对照笔记.pdf"
+        elif covered:
+            title = self.deck.title[:48]+" · 完整版（含答案）.pdf"
         else:
             title = self.deck.title[:54]+(".pdf" if self.deck.whiteboard else " · 批注.pdf")
         path = Paint.save_location(title,"pdf",
+             "讲解框内改为编号留白。图像版不能选择文字，框外的公开批注仍可见。请先检查各页。" if practice else
+             "含个人笔记、公开批注和所有答案。只分享练习时请回到原稿导出练习版。" if personal and covered else
              "包含个人笔记、原稿和公开批注。请妥善保管。只分享课件时请回到原稿导出副本。" if personal else
+             "完整版会显示所有答案和公开批注，不含私人笔记或讲解框。请另存为新文件。" if covered else
              "导出全部白板页和笔迹。若要继续编辑，请另存为白板文件。" if self.deck.whiteboard else
              "仅导出静态页面和已完成的笔迹，链接、原有交互批注和表单不保留。请另存为新文件。")
         if not path:
             return
-        self.job = D.Export(Notes.Handout(self.deck) if personal else self.deck,path)
+        output = Worksheet(self.deck) if practice else Notes.Handout(self.deck) if personal else self.deck
+        self.job = D.Export(output,path)
         try:
             self.writer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
                 .02,self,"writePage:",None,True)
@@ -919,7 +1097,8 @@ class MDPTouchStage(A.NSObject):
             if not self.job.step():
                 self.view.setNeedsDisplay_(True)
                 return
-            self.note = ("对照 PDF 含个人笔记 · 编辑版请另存" if self.deck.personal else
+            self.note = ("已导出练习版 · 分享前请先检查各页" if isinstance(self.job.deck,Worksheet) else
+                         "对照 PDF 含个人笔记 · 编辑版请另存" if self.deck.personal else
                          f"已导出 {len(self.deck)} 页 · 可编辑白板未保存"
                          if self.deck.whiteboard and self.deck.dirty else
                          f"已导出 {len(self.deck)} 页 · 原稿已保留")

@@ -1,6 +1,6 @@
 """A separate, editable set of teaching pages for the presenter.
 
-A board file contains only paper codes and vector strokes. Frozen audience
+A board file contains paper codes, vector strokes and optional step covers. Frozen audience
 pages retain their paper even if the instructor changes the grid or order.
 """
 from dataclasses import dataclass, replace
@@ -14,6 +14,7 @@ from . import _draft as Draft
 from . import _ink as I
 from . import _paint as Paint
 from . import document as D
+from . import steps as Steps
 
 
 EXT = "mdpboard"
@@ -113,6 +114,7 @@ class Notebook(D.Deck):
         self.index = self.revision = 0
         self.sheets = (Sheet(),)
         self.boards = [I.Board()]
+        self.steps = Steps.Plan(1)
         self._remember()
 
     @property
@@ -129,10 +131,11 @@ class Notebook(D.Deck):
 
     @property
     def dirty(self):
-        return self.saved_sheets!=self.sheets or self.saved!=self.snapshot()
+        return self.saved_sheets!=self.sheets or self.saved!=self.snapshot() or self.steps.dirty
 
     def _remember(self):
         self.saved_sheets,self.saved = self.sheets,self.snapshot()
+        self.steps.remember()
 
     def exported(self,marks):
         # A static PDF does not preserve separate strokes. Keep the unsaved
@@ -159,8 +162,8 @@ class Notebook(D.Deck):
         if target==self.sheet:
             return
         if (target.shape!=self.sheet.shape and
-                (self.board.strokes or self.board.past or self.board.future)):
-            raise ValueError("请在新白板页上改变画幅，已有笔迹的比例会保留。")
+                (self.board.strokes or self.board.past or self.board.future or self.steps.pages[self.index].boxes)):
+            raise ValueError("已有笔迹或讲解框，请在新白板页上改变画幅。")
         sheets = list(self.sheets)
         sheets[self.index] = target
         self._change(self.index,sheets,self.boards)
@@ -179,6 +182,7 @@ class Notebook(D.Deck):
         sheets,boards = list(self.sheets),list(self.boards)
         sheets.insert(index,self.sheet)
         boards.insert(index,other)
+        self.steps.pages.insert(index,Steps.Page(self.steps.pages[self.index].boxes if duplicate else ()))
         self._change(index,sheets,boards)
 
     def remove(self):
@@ -186,6 +190,7 @@ class Notebook(D.Deck):
             raise ValueError("请至少保留一页白板。")
         sheets,boards = list(self.sheets),list(self.boards)
         del sheets[self.index],boards[self.index]
+        del self.steps.pages[self.index]
         self._change(min(self.index,len(sheets)-1),sheets,boards)
 
     def reorder(self,delta):
@@ -194,7 +199,7 @@ class Notebook(D.Deck):
         if delta not in (-1,1) or not 0<=j<len(self):
             return False
         sheets,boards = list(self.sheets),list(self.boards)
-        for group in sheets,boards:
+        for group in sheets,boards,self.steps.pages:
             group[i],group[j] = group[j],group[i]
         self._change(j,sheets,boards)
         return True
@@ -215,7 +220,8 @@ class Notebook(D.Deck):
         def verify():
             if _check_target(path)!=existing:
                 raise ValueError("目标已更改，未替换文件。")
-        Paint.write_file(path,Draft.encode(self.surface,self.boards),verify=verify)
+        raw = Steps.pack_board(self.steps,Draft.encode(self.surface,self.boards),Draft.MAX_BYTES)
+        Paint.write_file(path,raw,verify=verify)
         self._source(path,_check_target(path))
 
     @classmethod
@@ -227,10 +233,10 @@ class Notebook(D.Deck):
         with path.open("rb") as stream:
             if _stamp(os.fstat(stream.fileno()))!=before:
                 raise ValueError("文件正在变化，请重新选择。")
-            sheets,boards = Draft.board_pages(stream,_sheets)
+            sheets,boards,steps = Steps.unpack_board(stream,_sheets,Draft.MAX_BYTES)
             if _stamp(os.fstat(stream.fileno()))!=before or _check_target(path)!=before:
                 raise ValueError("文件正在变化，请重新选择。")
         obj = cls()
-        obj.sheets,obj.boards = sheets,boards
+        obj.sheets,obj.boards,obj.steps = sheets,boards,steps
         obj._source(path,before)
         return obj

@@ -137,7 +137,22 @@ def verify_preview_files(pid, mod, ctl):
             assert mod.D.Deck(facing).sizes==handout.sizes and handout.sizes!=source.sizes
             ctl.performAction_(ctl.controls["notes"])
             assert ctl.deck is source and not ctl.unsaved
-            return "ink copy + draft + 3-page PDF + 2 whiteboard pages + private notes + handout"
+            source.steps = mod.Steps.practice()
+            ctl.performAction_(ctl.controls["steps"])
+            ctl.performAction_(ctl.controls["stepNext"])
+            assert source.steps.count==8 and source.steps.pages[0].shown==1
+            key = Path(tmp)/"guide.mdpsteps"
+            source.steps.save(source,key)
+            source.steps = mod.Steps.Plan.load(source,key)
+            assert source.steps.pages[0].shown==0
+            exercise = Path(tmp)/"exercise.pdf"
+            job = mod.D.Export(mod.Worksheet(source),exercise)
+            while not job.step():
+                pass
+            assert mod.D.Deck(exercise).sizes==source.sizes
+            ctl.performAction_(ctl.controls["steps"])
+            assert not ctl.unsaved
+            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

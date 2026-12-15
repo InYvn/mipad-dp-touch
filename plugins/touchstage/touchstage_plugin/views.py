@@ -9,11 +9,13 @@ from . import _toolbar as T
 from . import document as D
 from . import focus as F
 from . import notes as Notes
+from . import step_views as SV
 
 ACCENT = 0x6654CF
 MIN_SIZE = (650,490)
 SIZE = (1080,662)
 ACTIONS = {
+    **SV.ACTIONS,
     "demo": ("练习稿", "ghost"), "open": ("打开 PDF…", "plain"),
     "board": ("切到白板", "plain"),
     "notes": ("对照笔记", "plain"),
@@ -27,7 +29,7 @@ ACTIONS = {
 }
 
 
-def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None):
+def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None,steps=False):
     top = h-68
     compact = w<790
     r = {}
@@ -79,13 +81,19 @@ def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None):
         if ty-87 > 262:
             r["marked"] = ax,ty-135,aw,36
     x,y,row = header
-    r["focus"] = x+row-77,y,77,32
+    if not steps:
+        r["focus"] = x+row-77,y,77,32
     if zoom:
         r["smaller"] = x,y,31,32
         r["larger"] = x+65,y,31,32
         text["factor"] = x+31,y,34,32
-    else:
+    elif mode=="notes":
         text["peek"] = x,y,row-80,32
+    else:
+        r["steps"] = x,y,row-83,32
+        if steps:
+            text["public"] = x+row-80,y,80,32
+            r.update(SV.row(shelf,live))
     x,y,bw,bh = r["blank"]
     r["hold"] = x,y,(bw-6)//2,bh
     r["blank"] = x+(bw-6)//2+6,y,(bw-6)//2,bh
@@ -97,7 +105,7 @@ def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None):
         else:
             reference,ink = Notes.split(canvas,note_sizes)
     return dict(controls=r,text=text,card=card,shelf=shelf,canvas=canvas,thumb=thumb,
-                reference=reference,ink=ink,mode=mode,live=live,note_sizes=note_sizes,
+                reference=reference,ink=ink,mode=mode,live=live,note_sizes=note_sizes,steps=steps,
                 toolbar=(frames,round(shelf[0]+(shelf[2]-bw)/2),shelf[1]))
 
 
@@ -149,7 +157,7 @@ class MDPStageWorkspace(A.NSView):
                  C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
         title_end = min(g["controls"][k][0] for k in ("demo","board","notes","open")
                         if k in g["controls"] and not ctl.controls[k].isHidden())-6
-        title = ("•  " if ctl.deck.dirty else "")+ctl.deck.title
+        title = ("•  " if ctl.deck.dirty or ctl.public_page().steps.dirty else "")+ctl.deck.title
         C.text(title,C.R(64,h-34,title_end-64,23),16,bold=True)
         C.text(ctl.status(),C.R(64,h-54,title_end-64,20),11.5,
                color=accent if ctl.live and not night else quiet)
@@ -162,15 +170,20 @@ class MDPStageWorkspace(A.NSView):
             caption = "本页原稿"
         if ctl.focus.active:
             C.text(f"{ctl.focus.level}×",C.R(*text["factor"]),13,bold=True,mono=True,align="center")
-        else:
+        elif "public" in text:
+            C.text("恢复后" if ctl.held or ctl.blank else "观众预览",C.R(*text["public"]),12,
+                   bold=True,align="center")
+            SV.instruction(ctl,g["shelf"])
+        elif "peek" in text:
             C.text(caption,C.R(*text["peek"]),12,bold=True)
-        if not upcoming and not ctl.focus.active and not linked:
+        if not upcoming and not ctl.focus.active and not linked and not ctl.cues.active:
             C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
             C.symbol("plus.rectangle" if ctl.can_append() else "checkmark.circle",
                      C.R(*g["thumb"]),28,quiet)
         C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
         if text["hint"]:
-            tip = ("个人笔记不投屏" if ctl.deck.personal else
+            tip = ("← → 分步    翻页键换页" if ctl.cues.active else
+                   "个人笔记不投屏" if ctl.deck.personal else
                    "拖动小图定位  ·  观众看整页" if ctl.focus.active else "← → 翻页    Esc 结束放映")
             C.text(tip,C.R(*text["hint"]),11,color=quiet,align="center")
         if "marked" in g["controls"]:
@@ -191,7 +204,7 @@ class MDPStagePage(A.NSView):
 
     @objc.python_method
     def page_index(self,deck):
-        return deck.index+int(self.role=="thumb" and not self.owner.focus.active)
+        return deck.index+int(self.role=="thumb" and not self.owner.focus.active and not self.owner.cues.active)
 
     @objc.python_method
     def content(self):
@@ -235,10 +248,22 @@ class MDPStagePage(A.NSView):
         Q.CGContextSaveGState(ctx)
         try:
             Q.CGContextClipToRect(ctx,self.bounds())
-            self.cache.draw(ctx,deck,index,area,scale,
-                            live=self.role=="stage" or (output and deck is ctl.public_page()),
-                            viewport=tuple(self.bounds().size) if zoom else None,
-                            navigating=zoom and ctl.focus.tracking)
+            preview = self.role=="thumb" and ctl.cues.active
+            hidden = SV.pending(deck,index) if output or preview else ()
+            Q.CGContextSaveGState(ctx)
+            try:
+                if hidden:
+                    SV.clip_uncovered(ctx,area,hidden)
+                self.cache.draw(ctx,deck,index,area,scale,
+                                live=self.role=="stage" or (output and deck is ctl.public_page()),
+                                viewport=tuple(self.bounds().size) if zoom else None,
+                                navigating=zoom and ctl.focus.tracking)
+            finally:
+                Q.CGContextRestoreGState(ctx)
+            if hidden:
+                SV.opaque(ctx,area,hidden)
+            if self.role in ("stage","reference") and not deck.personal:
+                SV.presenter(ctx,area,deck.steps.pages[index],ctl.cues,ctl.live)
             if self.role=="stage":
                 ctl.bar.selection.draw(ctx,self.cache.renderer,area)
             if self.role=="thumb" and ctl.focus.active:
@@ -262,7 +287,7 @@ class MDPStagePage(A.NSView):
             self.owner.input("begin", event)
         elif self.role=="thumb" and self.owner and self.owner.focus.active:
             self.owner.navigate("begin",event)
-        elif self.role=="thumb" and self.owner and event.clickCount()==1:
+        elif self.role=="thumb" and self.owner and not self.owner.cues.active and event.clickCount()==1:
             self.owner.performAction_(self.owner.controls["next"])
         elif self.role == "audience" and self.owner and event.clickCount() == 2:
             self.owner.stop()

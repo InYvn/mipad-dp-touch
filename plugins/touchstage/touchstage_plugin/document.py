@@ -17,6 +17,7 @@ from . import _ink as I
 from . import _draft as Draft
 from . import _paint as Paint
 from . import focus as F
+from . import steps as Steps
 
 MAX_BYTES = 96 * 1024 * 1024
 MAX_OUTPUT = 384 * 1024 * 1024
@@ -96,6 +97,7 @@ class Deck:
         self.sizes = tuple(dimensions(self.page(i)) for i in range(count))
         self.surface = Draft.document(self.data,count)
         self.boards = [I.Board() for _ in self.sizes]
+        self.steps = Steps.Plan(count)
         self.index = 0
         self.saved = self.snapshot()
 
@@ -200,6 +202,7 @@ class HeldPage:
         self.sizes = deck.sizes
         self.paper = deck.frozen_paper()
         self.whiteboard = deck.whiteboard
+        self.pending = deck.steps.pages[deck.index].pending
         board = I.Board()
         board.strokes = deck.board.strokes
         self.boards = {self.index:board}
