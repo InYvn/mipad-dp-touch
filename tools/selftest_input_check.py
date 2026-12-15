@@ -220,16 +220,18 @@ class EngineIsolation(unittest.TestCase):
     def test_event_stream_and_gesture_slots_equal_with_or_without_observer(self):
         for mode in ("native","legacy"):
             ref = None
-            for observe in (False,True):
+            for observe in (None,*C.FINGERS):
                 e = self.engine(mode)
                 self.events.clear()
                 if observe:
                     source = e.input_check_source(SOURCE.screen)
-                    token = e.start_input_check(source,C.GRID)
+                    token = e.start_input_check(source,observe)
                     self.assertTrue(token)
                 self.tap(e)
                 if observe:
-                    self.assertEqual(e.read_input_check(token).taps,((.6,.4),))
+                    result = e.read_input_check(token)
+                    self.assertEqual(result.taps,((.6,.4),))
+                    self.assertEqual(bool(result.frames),observe in C.M.TASKS)
                     self.assertEqual(ref,(self.events,e._fstate,e.b.down))
                 else:
                     ref = list(self.events),list(e._fstate),e.b.down

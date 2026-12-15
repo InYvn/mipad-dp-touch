@@ -671,12 +671,12 @@ class Engine(object):
 
     def start_input_check(self,source,task):
         with self._lk:
-            if (self._input_check is not None or task not in (CHECK.GRID,CHECK.PAIR)
+            if (self._input_check is not None or task not in CHECK.FINGERS
                     or not isinstance(source,CHECK.Source) or source.blocker(task)
                     or source!=self.input_check_source(source.screen)):
                 return None
             token = object()
-            self._input_check = token,CHECK.Observer(source,time.monotonic())
+            self._input_check = token,CHECK.Observer(source,time.monotonic(),task)
             return token
 
     def read_input_check(self,token):

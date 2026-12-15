@@ -9,6 +9,7 @@ from unittest.mock import Mock,patch
 
 from preview_extensions_ui import A,click,validate_buttons,render
 from selftest_input_check import LAYOUT,SOURCE,C,norm,snapshot
+from selftest_check_motion import replay,sample,route,spread,sweep
 import dptouch_check_ui as UI
 import dptouch_pro_pen as PP
 import Quartz as Q
@@ -40,6 +41,8 @@ def render_area(c,task,source,out,name):
             exercise.click((exercise.targets[3][0]-52,exercise.targets[3][1]+30))
         if task==C.PAIR:
             exercise.observe(C.Snapshot((),((0,.42,.51),(1,.58,.53)),.44,2,0))
+        if task in C.M.TASKS:
+            replay(exercise,False)
         if task==C.PEN:
             for i in range(900):
                 r = i/900
@@ -82,6 +85,10 @@ def hidden(c,out,style):
         for pressure in (.08,.41,.68):
             e.pressure((240,220),pressure)
         c.results[C.PEN] = e.result()
+        for task in C.M.TASKS:
+            ex = C.Exercise(SOURCE,task)
+            replay(ex)
+            c.results[task] = ex.result()
         c.refresh()
         render(c.view,out,"checkResults"+style)
         assert all(r.complete for r in c.results.values())
@@ -183,9 +190,36 @@ def lifecycle(c):
         click(c.buttons[C.PEN])
         click(c.actions["cancel"])
         assert "18%–86%" in c.results[C.PEN].detail
-        for cause in ("timeout","focus","window","display","sleep","stop","read","changed"):
+        for task in C.M.TASKS:
+            click(c.buttons[task])
+            assert c.area and c.timer and c.token
+            engine.start_input_check.assert_called_with(SOURCE,task)
+            m = c.exercise.motion
+            if task==C.LINE:
+                for i,p in enumerate(route(m)):
+                    c.stage.convertPoint_fromView_.return_value = (p[0],SOURCE.screen.size[1]-p[1])
+                    c.reading("drag" if i else "down",event)
+                    engine.read_input_check.return_value = replace(snapshot(()),frames=(sample(SOURCE,((0,*p),)),))
+                    c.checkFrame_(c.timer)
+                c.reading("up",event)
+            else:
+                data = tuple(sample(SOURCE,spread(m,f)) for f in sweep())
+                engine.read_input_check.return_value = replace(snapshot(()),frames=data)
+                c.checkFrame_(c.timer)
+            assert c.exercise.complete
+            engine.read_input_check.return_value = snapshot(())
+            click(c.actions["apply"])
+            assert c.results[task].complete
+            click(c.buttons[task])
+            token = c.token
+            click(c.actions["retry"])
+            assert c.exercise.motion is not m and c.token!=token and not c.exercise.complete
+            click(c.actions["cancel"])
+            assert c.results[task].complete
+        assert len(c.results)==len(C.NAMES)
+        for i,cause in enumerate(("timeout","focus","window","display","sleep","stop","read","changed")):
             c.refresh()
-            click(c.buttons[C.PAIR])
+            click(c.buttons[(C.PAIR,C.LINE,C.SPREAD)[i%3]])
             assert c.area and c.timer and c.token
             token,timer = c.token,c.timer
             if cause=="timeout":
@@ -237,7 +271,7 @@ def main():
             c.stop()
             c.win.setDelegate_(None)
             c.win.close()
-        print("PASS input check",style,"· three exercises, private summary, retry, eight exit paths")
+        print("PASS input check",style,"· five exercises, private summary, retry, eight exit paths")
 
 
 if __name__=="__main__":

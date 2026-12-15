@@ -9,10 +9,13 @@ import math
 from statistics import median
 
 import dptouch_mapping as MAP
+import dptouch_check_motion as M
 
 
 GRID,PAIR,PEN = "grid","pair","pen"
-NAMES = {GRID:"九点落位",PAIR:"双指同按",PEN:"专业笔压感"}
+LINE,SPREAD = M.TASKS
+FINGERS = (GRID,LINE,PAIR,SPREAD)
+NAMES = {GRID:"九点落位",LINE:"单指连线",PAIR:"双指同按",SPREAD:"双指开合",PEN:"专业笔压感"}
 LIMIT = 120.
 HOLD = .65
 
@@ -86,7 +89,7 @@ class Source:
             return self.reason
         if not self.touch or not self.slots:
             return "未识别到可检查的平板手指接口。"
-        if task==PAIR and self.slots<2:
+        if task in (PAIR,SPREAD) and self.slots<2:
             return "手指接口只提供了一组触点。"
         return ""
 
@@ -98,6 +101,8 @@ class Snapshot:
     together: float
     peak: int
     rejected: int
+    frames: tuple = ()
+    overflow: bool = False
 
 
 class _Slot:
@@ -121,8 +126,9 @@ class Observer:
     No access to the gesture processor's mutable contact slots. A complete
     tap is delivered on release, with firmware reset coordinates excluded.
     """
-    def __init__(self,source,now):
+    def __init__(self,source,now,task=GRID):
         self.source = source
+        self.motion = M.Frames() if task in M.TASKS else None
         self.expires = now+LIMIT
         self.cookies = dict(source.cookies)
         self.slots = {n:_Slot() for n,_ in self.cookies.values()}
@@ -137,6 +143,8 @@ class Observer:
 
     def _count(self,now):
         points = self._points()
+        if self.motion is not None:
+            self.motion.add(points,now)
         self.peak = max(self.peak,len(points))
         if len(points)>=2 and any(math.dist(points[0][1:],p[1:])>.025 for p in points[1:]):
             if self.since is None:
@@ -189,7 +197,8 @@ class Observer:
 
     def drain(self,now):
         span = max(self.best,now-self.since) if self.since is not None else self.best
-        snapshot = Snapshot(tuple(self.taps),self._points(),span,self.peak,self.rejected)
+        frames = self.motion.drain() if self.motion is not None else ((),False)
+        snapshot = Snapshot(tuple(self.taps),self._points(),span,self.peak,self.rejected,*frames)
         self.taps.clear()
         return snapshot
 
@@ -207,6 +216,8 @@ class Exercise:
     def __init__(self,source,task):
         self.source = source
         self.task = task
+        model = {LINE:M.Line,SPREAD:M.Spread}.get(task)
+        self.motion = model(source.screen.size) if model else None
         self.targets = source.screen.targets
         self.raw = []
         self.window_points = []
@@ -221,6 +232,8 @@ class Exercise:
 
     @property
     def complete(self):
+        if self.motion:
+            return self.motion.done and not self.motion.overflow
         if self.task==GRID:
             return len(self.raw)==len(self.targets)
         if self.task==PAIR:
@@ -238,6 +251,13 @@ class Exercise:
                               if (local:=self.position((x,y))) is not None)
         self.hold = max(self.hold,snap.together)
         self.peak = max(self.peak,snap.peak)
+        if self.motion:
+            self.motion.overflow |= snap.overflow
+            for points in snap.frames:
+                local = tuple((i,*p) for i,x,y in points
+                              if (p:=self.position((x,y))) is not None)
+                self.motion.put(local if len(points)==len(local) else None)
+            return
         if self.task!=GRID:
             return
         if self.rejected!=snap.rejected:
@@ -281,6 +301,8 @@ class Exercise:
         return tuple(errors)
 
     def result(self):
+        if self.motion:
+            return Result(*self.motion.findings())
         if self.task==PEN:
             if not self.samples:
                 return Result("未收到压感","检查区内没有专业笔压力事件","请确认专业笔已接管，轻压笔尖后慢写。")
@@ -341,5 +363,5 @@ def summary(source,results):
         row = results.get(task)
         if isinstance(row,Result):
             lines.extend(["",f"{name}  ·  {row.title}",row.detail,row.advice])
-    lines.extend(["","落点来自手指接口，窗口点击可能包括鼠标。压感是绘图窗口收到的输出值。"])
+    lines.extend(["","接口数据来自平板屏幕，窗口点击与拖动可能包括鼠标或笔。压感是窗口收到的输出值。"])
     return "\n".join(lines)

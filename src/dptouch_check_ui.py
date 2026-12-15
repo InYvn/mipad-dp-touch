@@ -212,7 +212,7 @@ class MDPCheckController(A.NSObject):
         e = self.exercise
         previous = e.contacts,e.hold,e.peak,len(e.raw),e.rejected,e.message
         self.accept_snapshot(snap)
-        if previous!=(e.contacts,e.hold,e.peak,len(e.raw),e.rejected,e.message):
+        if snap.frames or snap.overflow or previous!=(e.contacts,e.hold,e.peak,len(e.raw),e.rejected,e.message):
             self.stage.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -241,6 +241,10 @@ class MDPCheckController(A.NSObject):
         if e.task==C.GRID and kind=="down":
             x,y = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
             e.click((x,self.source.screen.size[1]-y))
+            self.stage.setNeedsDisplay_(True)
+        elif e.task==C.LINE and kind in ("down","drag","up"):
+            x,y = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
+            e.motion.mouse(kind,(x,self.source.screen.size[1]-y))
             self.stage.setNeedsDisplay_(True)
         elif e.task==C.PEN:
             if kind=="up":

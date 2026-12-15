@@ -7,12 +7,14 @@ import dptouch_input_check as C
 from dptouch_surface_ui import R,_text,_box,_color,action
 
 
-W,H = 556,478
+W,H = 602,574
 BLUE,GREEN,ORANGE = 0x216CDC,0x088176,0xB7581A
-ACCENT = {C.GRID:BLUE,C.PAIR:GREEN,C.PEN:0x7453BF}
+ACCENT = {C.GRID:BLUE,C.LINE:0xDF7523,C.PAIR:GREEN,C.SPREAD:0x0987AC,C.PEN:0x7453BF}
 DESCRIBE = {
     C.GRID: ("依次轻点平板上的九个靶心。","分开检查接口落点和窗口实际收到的点击。"),
+    C.LINE: ("一笔连过六个圆，不要抬手。","对照接口轨迹与窗口拖动，查看分段与大跨度。"),
     C.PAIR: ("分开两根手指，同时轻按一秒。","查看同时出现的触点数和持续时间。"),
+    C.SPREAD: ("在平板屏幕分开两指，再收拢。","只检查屏幕触点间距，系统手势仍会生效。"),
     C.PEN: ("在空白区轻写、慢写，再逐渐加重。","检查软件收到的压感变化，不需要用力。"),
 }
 
@@ -27,6 +29,24 @@ def _dot(x,y,r,color,edge=None,width=1):
         p.stroke()
 
 
+def _stroke(points,color,thickness):
+    path = A.NSBezierPath.bezierPath()
+    start = True
+    for p in points:
+        if p is None:
+            start = True
+        elif start:
+            path.moveToPoint_(p)
+            start = False
+        else:
+            path.lineToPoint_(p)
+    path.setLineWidth_(thickness)
+    path.setLineCapStyle_(A.NSLineCapStyleRound)
+    path.setLineJoinStyle_(A.NSLineJoinStyleRound)
+    color.setStroke()
+    path.stroke()
+
+
 def _icon(task,x,y):
     tone = ACCENT[task]
     _box(R(x-29,y-29,58,58),14,_color(tone,.11))
@@ -35,17 +55,26 @@ def _icon(task,x,y):
             for j in (-12,0,12):
                 _dot(x+i,y+j,3,_color(tone,.86))
         _dot(x,y,6,_color(tone,.08),_color(tone),1.5)
+    elif task==C.LINE:
+        points = [(x+a,y+b) for a,b in ((-12,12),(12,12),(12,0),(-12,0),(-12,-12),(12,-12))]
+        _stroke(points,_color(tone,.66),2.4)
+        for p in points:
+            _dot(*p,3,_color(tone))
     elif task==C.PAIR:
         for k in (-1,1):
             _dot(x+k*9,y+k*6,9,_color(tone,.15),_color(tone),1.5)
             _dot(x+k*9,y+k*6,4,_color(tone))
+    elif task==C.SPREAD:
+        for k in (1,-1):
+            _dot(x+k*6,y,4.5,_color(tone))
+            _stroke(((x+k*14,y+6),(x+k*20,y),(x+k*14,y-6)),_color(tone),2.2)
     else:
         for k,h in enumerate((8,14,24,32,19,14)):
             _box(R(x-18+k*6.6,y-h/2,4.2,h),2,_color(tone,.55+.09*k))
 
 
 def _row(task,i):
-    return 287-102*i
+    return H-166-82*i
 
 
 class MDPCheckSummary(A.NSView):
@@ -61,20 +90,20 @@ class MDPCheckSummary(A.NSView):
         _text(tip,R(22,H-79,W-44,26),12.5,fg=dim)
         for i,(task,result,reason) in enumerate(rows):
             y = _row(task,i)
-            _box(R(19,y,W-38,93),14,_color(0x8699B8,.075),_color(0x7790AA,.17))
-            _icon(task,64,y+46)
+            _box(R(19,y,W-38,76),14,_color(0x8699B8,.075),_color(0x7790AA,.17))
+            _icon(task,63,y+38)
             primary,secondary = DESCRIBE[task]
             if result:
                 primary,secondary = result.detail,result.advice
             elif reason:
                 secondary = reason
-            _text(C.NAMES[task],R(109,y+60,110,24),14,bold=True)
+            _text(C.NAMES[task],R(109,y+48,110,24),14,bold=True)
             if result:
                 tone = GREEN if result.complete else ORANGE
-                _box(R(205,y+61,198,22),7,_color(tone,.13))
-                _text(result.title,R(209,y+61,190,22),12,bold=True,align="center")
-            _text(primary,R(109,y+34,326,24),12.5)
-            _text(secondary,R(109,y+11,331,22),12,fg=dim)
+                _box(R(210,y+49,178,22),7,_color(tone,.13))
+                _text(result.title,R(214,y+49,170,22),12,bold=True,align="center")
+            _text(primary,R(109,y+26,368,23),12.5)
+            _text(secondary,R(109,y+5,373,22),12,fg=dim)
         _text(note,R(22,43,W-40,28),12,fg=dim)
 
 
@@ -89,7 +118,7 @@ def make_panel(owner):
     win.setDelegate_(owner)
     view = MDPCheckSummary.alloc().initWithFrame_(R(0,0,W,H))
     win.setContentView_(view)
-    buttons = {task:action(view,owner,R(W-117,_row(task,i)+29,85,36),task,"checkAction:")
+    buttons = {task:action(view,owner,R(W-117,_row(task,i)+20,85,36),task,"checkAction:")
                for i,task in enumerate(C.NAMES)}
     for key,x,w in (("clear",19,90),("copy",115,107),("apply",W-108,89)):
         buttons[key] = action(view,owner,R(x,10,w,34),key,"checkAction:")
@@ -144,6 +173,88 @@ def _targets(e,w,h):
     _text(f"接口落点  {n} / 9",R(w/2-135,7,115,25),13)
     _dot(w/2-19,19,6,_color(BLUE,.035),_color(0x3484F4),2.2)
     _text(f"窗口点击  {e.clicks} 次（含鼠标）",R(w/2-5,7,187,25),13)
+
+
+def _line(e,w,h):
+    model = e.motion
+    a,b = model.sensor,model.window
+    orange,blue = 0xF48624,0x2786F5
+    route = [(x,h-y) for x,y in model.goals]
+    _stroke(route,_color(0x87A0BF,.14),26)
+    _stroke(route,_color(0x87A0BF,.36),2.)
+    for i,(x,y) in enumerate(route):
+        fg = GREEN if i<a.reached else BLUE
+        active = i==a.reached
+        radius = model.radius if active else 22
+        _dot(x,y,radius,_color(fg,.95 if active else .12),_color(fg,.7),1.6)
+        color = _color(0xFFFFFF) if active else A.NSColor.labelColor()
+        if i>=a.reached:
+            _text(str(i+1),R(x-14,y-15,28,30),18,fg=color,bold=True,align="center")
+        else:
+            # Visited labels sit outside the two trails so the user can see
+            # whether they also pass through each corner.
+            u = x-33 if i in (0,3,4) else x+33
+            _dot(u,y,10,_color(GREEN))
+            _text(str(i+1),R(u-9,y-10,18,20),11,fg=_color(0xFFFFFF),bold=True,align="center")
+    for trail,tone,width in ((a,orange,7.),(b,blue,2.55)):
+        _stroke(((p[0],h-p[1]) if p else None for p in trail.points),_color(tone,.80),width)
+        for ends in trail.flags:
+            for (x,y) in ends:
+                _dot(x,h-y,9 if trail==a else 6,_color(tone,.15),_color(tone),2.2)
+        if trail.last:
+            _dot(trail.last[0],h-trail.last[1],6 if trail==a else 4,_color(tone))
+    label = "从 1 开始，单指慢划到 6。小圆环标记分段处。"
+    if model.overflow:
+        label = "样本未收全，请点「重来」慢划一次。"
+    elif a.done:
+        label = "已到终点，抬手后点「查看结果」。"
+    elif model.extra:
+        label = "检测到额外触点，请移开手掌后点「重来」。"
+    elif a.reached:
+        label = f"沿引导线划到 {a.reached+1} 号圆。小圆环标记分段处。"
+    _text(label,R(15,34,w-30,27),14,bold=True,align="center")
+    for i,(trail,name,tone) in enumerate(((a,"接口",orange),(b,"窗口",blue))):
+        x = w/2-157+i*167
+        _stroke(((x,19),(x+19,19)),_color(tone,.9),5 if not i else 3)
+        _text(f"{name}  {trail.reached}/6  ·  {trail.sections} 段",R(x+28,6,139,26),13)
+
+
+def _spread(e,w,h):
+    model = e.motion
+    tone = GREEN if e.complete else ACCENT[C.SPREAD]
+    cx,cy = w/2,h/2
+    phase = model.phase
+    label = ("两指放在内圈，同时按住。","保持接触，沿箭头向外分开。",
+             "不要抬手，再向内收拢。","开合完成，抬手后查看结果。")[phase]
+    if model.overflow:
+        label = "样本未收全，请点「重来」慢试一次。"
+    elif not phase and model.breaks:
+        label = "请从两个内圈重新开始。"
+    _text(label,R(15,h-116,w-30,38),18,bold=True,align="center")
+    span = model.span
+    for i,title in enumerate(("落位","分开","收拢")):
+        x = cx+(i-1)*91
+        lit = phase>i
+        _box(R(x-42,cy-(h/2-66)*.69-15,84,30),10,_color(tone,.97 if lit else .105))
+        _text(title,R(x-42,cy-(h/2-66)*.69-15,84,30),13,bold=True,
+              fg=_color(0xFFFFFF) if lit else A.NSColor.secondaryLabelColor(),align="center")
+    _stroke(((cx-span*.90,cy),(cx+span*.90,cy)),_color(tone,.2),2.4)
+    for side in (-1,1):
+        for i,k in enumerate((.5,.91)):
+            x = cx+side*span*k
+            target = (phase==1)==bool(i)
+            r = min(32.,span*.155)*(1.1 if target else .78)
+            _dot(x,cy,r,_color(tone,.21 if target else .07),_color(tone,.78 if target else .28),2.)
+            _dot(x,cy,6,_color(tone,.7 if target else .21))
+        if not model.done:
+            x = cx+side*span*.713
+            d = -side if phase==2 else side
+            _stroke(((x-d*4,cy+8),(x+d*4,cy),(x-d*4,cy-8)),_color(tone),2.6)
+    ratio = f"{model.ratio:.2f}×" if model.ratio else "—"
+    _text(ratio,R(cx-47,cy-19,94,38),18,bold=True,align="center")
+    _text(model.detail,R(12,34,w-24,27),14,bold=True,align="center")
+    _text("只检查平板屏幕，两指开合仍可能触发系统手势。",R(10,7,w-20,25),12.5,
+          fg=A.NSColor.secondaryLabelColor(),align="center")
 
 
 def _pair(e,w,h):
@@ -226,7 +337,7 @@ class MDPCheckArea(A.NSView):
         _text(C.NAMES[e.task],R(22,h-45,130,30),17,bold=True)
         if w>=542:
             _text("Esc 取消",R(154,h-45,100,30),12,fg=A.NSColor.secondaryLabelColor())
-        {C.GRID:_targets,C.PAIR:_pair,C.PEN:_pen}[e.task](e,w,h)
+        {C.GRID:_targets,C.LINE:_line,C.PAIR:_pair,C.SPREAD:_spread,C.PEN:_pen}[e.task](e,w,h)
         for i,x,y in e.contacts:
             tone = (BLUE,GREEN,ORANGE,0x7453BF)[i%4]
             _dot(x,h-y,21,_color(tone,.19),_color(tone,.85),2.)
