@@ -4,6 +4,7 @@ Keep this state separate from the navigation Bridge (which also handles fingers)
 The Engine serializes all calls, including release on disconnect/config changes.
 """
 from dataclasses import dataclass, replace
+import math
 import struct
 import time
 
@@ -49,6 +50,78 @@ def decode(report_id, data):
                   min(p, PRESSURE_MAX) if down else 0,
                   max(-TILT_MAX, min(tx, TILT_MAX)),
                   max(-TILT_MAX, min(ty, TILT_MAX)))
+
+
+def setting(value, minimum, maximum):
+    """Unrecognized or corrupt preferences must leave the HID path unchanged."""
+    return value if type(value) is int and minimum <= value <= maximum else 0
+
+
+@dataclass(frozen=True)
+class PenFeel:
+    """The two discrete controls shown in the professional pen settings."""
+    pressure: int = 0
+    steady: int = 0
+
+    @classmethod
+    def from_config(cls, cfg):
+        return cls(setting(cfg.get('pen_pressure'), -4, 4),
+                   setting(cfg.get('pen_steady'), 0, 4))
+
+    def curve(self, p):
+        """Monotonic from 0 to 1, with no dead zone or early full pressure."""
+        if not self.pressure or p == 0 or p == 1:
+            return p
+        return p / (p + (1 - p) * 2 ** (self.pressure / 2))
+
+
+class StrokeFilter:
+    """One active pen. No lookahead, extra events, timers or sample history.
+
+    Smooth only slow movements. The time constant is independent of the HID
+    report rate and the maximum trailing distance is bounded in panel space.
+    """
+    def __init__(self):
+        self.feel = PenFeel()
+        self.reset()
+
+    def reset(self):
+        self._previous = None
+
+    def configure(self, cfg):
+        feel = PenFeel.from_config(cfg)
+        if self.feel != feel:
+            self.reset()
+            self.feel = feel
+
+    def apply(self, sample, now):
+        if not sample.down:
+            self.reset()
+            return sample
+        strength = self.feel.steady
+        p = sample.pressure
+        if self.feel.pressure and p:
+            p = max(1, round(PRESSURE_MAX * self.feel.curve(p / PRESSURE_MAX)))
+        x, y = sample.x, sample.y
+        if strength:
+            if self._previous is not None:
+                t, px, py = self._previous
+                dt = now - t
+                if 0 <= dt < .080:
+                    dx, dy = x - px, y - py
+                    # The same physical distance spans 1.5x more HID units
+                    # along the short axis of the 3:2 panel.
+                    distance = math.hypot(dx, dy / 1.5)
+                    limit = strength * 24.0
+                    decay = math.exp(-dt / (.004 * strength))
+                    # Large changes and fast lines bypass the filter.
+                    lag = decay / (1 + (distance / limit) ** 2)
+                    x, y = x - dx * lag, y - dy * lag
+            self._previous = (now, x, y)
+            x, y = round(x), round(y)
+        if (x, y, p) == (sample.x, sample.y, sample.pressure):
+            return sample
+        return replace(sample, x=x, y=y, pressure=p)
 
 
 class ProPen:

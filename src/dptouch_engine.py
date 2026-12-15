@@ -392,6 +392,8 @@ class Engine(object):
             "target_display": DP.TARGET_AUTO,   # 光标基准屏: auto | tablet | "<displayID>"
             "drag_pen": False,        # 拖拽位置源改用笔坐标
             "pro_pen": False,         # 独立数位笔路径，不使用手势绑定
+            "pen_pressure": 0,
+            "pen_steady": 0,
             "allow_unknown": False,   # 允许未验证设备
             "input_mode": "auto",      # auto | pen | touch —— 认哪种 HID 接口（见 H.INPUT_MODES）
                                        # 默认 auto = 0x02 笔 / 0x04 触摸+笔 两种都认:
@@ -423,6 +425,7 @@ class Engine(object):
         self._ready = threading.Event()
         self._err_logged = set()      # 记过日志的异常, 免得每帧刷屏
         self._pro_pen = PP.ProPen()
+        self._stroke_filter = PP.StrokeFilter()
         self.reset_counters()
         self._want_down = False
         self._pointer_device = None   # 触发本次按下的 IOHIDDeviceRef
@@ -485,6 +488,7 @@ class Engine(object):
         self._apply()
 
     def _apply(self):
+        self._stroke_filter.configure(self.cfg)
         binds = H.binds_from_cfg(self.cfg)
         self.b.debug = bool(self.debug)
         # Default before input arrives. The navigation path picks the cursor
@@ -1012,6 +1016,8 @@ class Engine(object):
         return cb
 
     def _end_pro_pen(self, device=None):
+        if device is None or self._pro_pen.device in (None, device):
+            self._stroke_filter.reset()
         if self._pro_pen.device is None:
             return
         try:
@@ -1036,8 +1042,10 @@ class Engine(object):
                             int(sender) not in self._pro_devices or not record or not record[3]):
                         return
                     sample = PP.decode(rid, bytes(buf[:length]))
-                    if sample is None:
+                    if sample is None or self._pro_pen.device not in (None, int(sender)):
                         return
+                    raw_pressure = sample.pressure
+                    sample = self._stroke_filter.apply(sample, time.monotonic())
                     b = self.b
                     # Do not overwrite the shared navigation/finger coordinates.
                     px = b.ox + sample.x / PP.XY_MAX * max(0., b.w - 1)
@@ -1045,8 +1053,8 @@ class Engine(object):
                     self._pro_pen.feed(int(sender), sample, (px, py))
                     self.seen["ev"] += 1
                     if self._pro_pen.device in (None, int(sender)):
-                        self.pres_cur = sample.pressure
-                        self.pres_peak = max(self.pres_peak, sample.pressure)
+                        self.pres_cur = raw_pressure
+                        self.pres_peak = max(self.pres_peak, raw_pressure)
             except Exception as e:
                 self.last_error = "专业笔回调异常: %r" % (e,)
                 self._log_err_once("专业笔回调异常", e)

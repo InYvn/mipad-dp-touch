@@ -25,6 +25,7 @@ GUI 是"我改我看不见"的东西, 所以布局给了离线质检: ``check_la
 import os
 
 import dptouch_preferences as PR
+import dptouch_pen_settings as PEN
 import dptouch_workbench as WB
 import objc
 from dptouch_previews import SettingPreview
@@ -1958,6 +1959,8 @@ class SettingsWindow(_Pane):
         y = self._settings_head(v, x, w, y, "pencil.tip", "触控笔",
                                 "导航手势与专业笔模式。", "恢复默认", "onResetBinds:")
         y = PR.build_pen_modes(self, v, x, w, y)
+        if self.app.cfg.get("pro_pen") is True:
+            y = PEN.build(self, v, x, w, y)
         self.c["mapping_title"] = self.c["page_title"]
         self.c["mapping_scope"] = self.c["page_subtitle"]
         v.addSubview_(_label("● 当前配置 · 小米平板 9 Pro Max · 自动保存",
@@ -2998,6 +3001,19 @@ class SettingsWindow(_Pane):
     def onPrefsPenMode_(self, sender):
         PR.on_pen_mode(self, sender)
 
+    def onPenFeel_(self, sender):
+        if not self._syncing:
+            self.app._apply(pen_pressure=int(self.c["pen_pressure"].integerValue()),
+                            pen_steady=int(self.c["pen_steady"].integerValue()))
+            PEN.refresh(self)
+
+    def onPenReset_(self, sender):
+        self.app._apply(pen_pressure=0, pen_steady=0)
+        PEN.refresh(self)
+
+    def onPenClear_(self, sender):
+        self.c["pen_pad"].clear_ink()
+
     def onExtensionFilter_(self, sender):
         if sender.tag() != getattr(self, "_extension_filter", 0):
             self._extension_filter = sender.tag()
@@ -3274,6 +3290,11 @@ class SettingsWindow(_Pane):
         in_ok = bool(get("running")) and int(get("rc", 0)) == 0
         # 权限完成态变了 -> 权限区要在「分步引导」和「一行」之间切换, 得整页重排。
         # (_relayout 会重新进来刷一遍, 这里先 return 免得碰已经不在的控件。)
+        if self.page == "gestures" and ("pen_pad" in self.c) != (a.cfg.get("pro_pen") is True):
+            self._relayout(animate=False)
+            return
+        if "pen_pad" in self.c:
+            PEN.refresh(self)
         if all(s["ok"] for s in perm_steps(ax_ok, in_ok)) != self._laid_perm_done:
             self._relayout()
             return

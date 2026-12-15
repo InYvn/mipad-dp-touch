@@ -1,0 +1,165 @@
+"""Professional pen controls and a bounded, window-local pressure pad."""
+from collections import deque
+import math
+
+import AppKit as A
+import Quartz as Q
+import objc
+
+import dptouch_pro_pen as PP
+from dptouch_preferences import _add, _fill, _line, _text
+
+
+class PenTestPad(A.NSView):
+    """Only handle AppKit events delivered to this view. Never save a stroke."""
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    @objc.python_method
+    def configure(self, cfg):
+        feel = PP.PenFeel.from_config(cfg)
+        if getattr(self, 'feel', None) != feel:
+            self.feel = feel
+            self.mouse_filter = PP.StrokeFilter()
+            self.mouse_filter.configure(cfg)
+            self.clear_ink()
+
+    @objc.python_method
+    def clear_ink(self):
+        self.ink = deque(maxlen=640)
+        self.previous = None
+        self.mouse_filter.reset()
+        self.caption = ''
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def _write(self, event):
+        pt = self.convertPoint_fromView_(event.locationInWindow(), None)
+        w, h = self.bounds().size
+        x, y = pt.x, pt.y
+        if not (5 <= x < w - 5 and 5 <= y < h - 5):
+            self.previous = None
+            self.mouse_filter.reset()
+            return
+        if event.subtype() == Q.kCGEventMouseSubtypeTabletPoint:
+            # The pro-pen bridge has already applied its pressure and position
+            # response. Never apply the curve a second time.
+            pressure = max(0., min(1., float(event.pressure())))
+            source = "笔压"
+        else:
+            # A mouse has no variable pressure. Simulate a left-to-right ramp
+            # using the same filter as the verified 1704 x 1136 HiDPI preset.
+            sx, sy = PP.XY_MAX / 1704, PP.XY_MAX / 1136
+            raw = PP.Sample(True, True, round(x * sx), round(y * sy),
+                            round(PP.PRESSURE_MAX * (x - 5) / (w - 10)), 0, 0)
+            sample = self.mouse_filter.apply(raw, event.timestamp())
+            x, y = sample.x / sx, sample.y / sy
+            pressure = sample.pressure / PP.PRESSURE_MAX
+            source = "模拟"
+        self.ink.append((self.previous or (x, y), (x, y), pressure))
+        self.previous = (x, y)
+        self.caption = "%s输出  %d%%" % (source, round(100 * pressure))
+        self.setNeedsDisplay_(True)
+
+    def mouseDown_(self, event):
+        self.previous = None
+        self.mouse_filter.reset()
+        self._write(event)
+
+    def mouseDragged_(self, event):
+        self._write(event)
+
+    def mouseUp_(self, event):
+        self.previous = None
+        self.mouse_filter.reset()
+
+    def drawRect_(self, dirty):
+        from dptouch_window import brand_color
+        w, h = self.bounds().size
+        ink = brand_color()
+        _fill(A.NSColor.textBackgroundColor(), 0, 0, w, h, 10)
+        for x in range(14, int(w - 7), 18):
+            for y in range(14, int(h - 7), 18):
+                _fill(A.NSColor.separatorColor(), x, y, 1.3, 1.3)
+        if not self.ink:
+            for i in range(80):
+                def pos(j):
+                    return (w * (.17 + .66 * j / 80),
+                            h * .6 + 13 * math.sin(j * math.pi / 20))
+                _line(ink, 1 + 8 * self.feel.curve(i / 80), pos(i), pos(i + 1))
+        for start, end, pressure in self.ink:
+            width = 1 + 8 * pressure
+            if start == end:
+                _fill(ink, end[0] - width / 2, end[1] - width / 2, width, width, width / 2)
+            else:
+                _line(ink, width, start, end)
+        _text(self.caption or "用笔试写，或用鼠标从左向右模拟轻到重", A.NSMakeRect(0, 6, w, 16), 11)
+
+
+class PenCurve(A.NSView):
+    def drawRect_(self, dirty):
+        from dptouch_window import brand_color
+        w, h = self.bounds().size
+        _fill(A.NSColor.textBackgroundColor(), 0, 0, w, h, 10)
+        left, bottom, dx, dy = 14, 27, w - 28, h - 40
+        for i in range(5):
+            x, y = left + dx * i / 4, bottom + dy * i / 4
+            _line(A.NSColor.separatorColor(), .5, (x, bottom), (x, bottom + dy))
+            _line(A.NSColor.separatorColor(), .5, (left, y), (left + dx, y))
+        _line(A.NSColor.tertiaryLabelColor(), 1, (left, bottom), (left + dx, bottom + dy))
+        curve = self.feel.curve
+        _line(brand_color(), 2, *((left + dx * i / 60, bottom + dy * curve(i / 60))
+                                  for i in range(61)))
+        _text("半压输出  %d%%" % round(curve(.5) * 100), A.NSMakeRect(0, 5, w, 16), 11)
+
+
+def build(owner, v, x, w, y):
+    from dptouch_window import _button, _label, _ThresholdSlider
+    c = owner.c
+    y = owner._section_label(v, x, y, "笔感与试写")
+    owner._card(v, y, 260, x=x, w=w)
+    for index, (key, name, desc, low) in enumerate((
+            ("pen_pressure", "压感曲线", "向左更易出墨，向右需要更大力度", -4),
+            ("pen_steady", "稳笔", "减少慢写时的抖动，调高后笔迹会略微滞后", 0))):
+        top = y + 10 + index * 50
+        v.addSubview_(_label(name, owner._r(x + 18, top, 98, 18), bold=True))
+        v.addSubview_(_label(desc, owner._r(x + 18, top + 19, 294, 16), size=11.5, dim=True))
+        slider = _ThresholdSlider.alloc().initWithFrame_(owner._r(x + 321, top + 6, w - 425, 27))
+        slider.setMinValue_(low)
+        slider.setMaxValue_(4)
+        slider.setNumberOfTickMarks_(5 - low)
+        slider.setAllowsTickMarkValuesOnly_(True)
+        slider.setContinuous_(False)
+        slider.setAccessibilityLabel_(name)
+        slider.setTarget_(owner)
+        slider.setAction_("onPenFeel:")
+        _add(owner, v, key, slider)
+        _add(owner, v, key + "_value",
+             _label("", owner._r(x + w - 101, top + 9, 82, 18), size=12, right=True))
+    _add(owner, v, "pen_curve", PenCurve.alloc().initWithFrame_(owner._r(x + 18, y + 108, 134, 103)))
+    _add(owner, v, "pen_pad", PenTestPad.alloc().initWithFrame_(owner._r(x + 162, y + 108, w - 180, 103)))
+    v.addSubview_(_label("仅专业笔生效。试写内容不会保存。", owner._r(x + 18, y + 224, w - 267, 17),
+                         size=11.5, dim=True))
+    _add(owner, v, "pen_reset", _button("恢复笔感", owner._r(x + w - 198, y + 219, 90, 26),
+                                       owner, "onPenReset:", small=True))
+    _add(owner, v, "pen_clear", _button("清空试写", owner._r(x + w - 105, y + 219, 90, 26),
+                                       owner, "onPenClear:", small=True))
+    refresh(owner)
+    return y + 278
+
+
+def refresh(owner):
+    c = owner.c
+    feel = PP.PenFeel.from_config(owner.app.cfg)
+    if getattr(c['pen_curve'], 'feel', None) == feel:
+        return
+    c['pen_curve'].feel = feel
+    c['pen_curve'].setNeedsDisplay_(True)
+    c['pen_pad'].configure(owner.app.cfg)
+    c['pen_pressure'].setIntegerValue_(feel.pressure)
+    c['pen_steady'].setIntegerValue_(feel.steady)
+    label = "标准" if not feel.pressure else ("偏软" if feel.pressure < 0 else "偏硬") + " %d" % abs(feel.pressure)
+    c['pen_pressure_value'].setStringValue_(label)
+    c['pen_steady_value'].setStringValue_(("关闭", "轻微", "适中", "较强", "强")[feel.steady])
+    c['pen_reset'].setEnabled_(bool(feel.pressure or feel.steady))

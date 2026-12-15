@@ -42,6 +42,7 @@ from Foundation import (NSObject, NSTimer, NSRunLoop, NSDate, NSMakeRect,
 
 import dptouch_autostart as AS
 import dptouch_display as DP
+import dptouch_pro_pen as PP
 import dptouch_calibration as CAL
 import dptouch_edid as EDID
 import dptouch_engine as E
@@ -111,6 +112,8 @@ DEFAULTS = {
     # 拖拽位置源改用笔的绝对坐标 (高级选项; 用系统光标拖不动时才需要)
     "drag_pen": False,
     "pro_pen": False,
+    "pen_pressure": 0,
+    "pen_steady": 0,
     # 独占笔设备（kIOHIDOptionsTypeSeizeDevice）：macOS 27.3 起系统自己也会把笔当数位板
     # 处理（移动光标 + 点击），与 App 的合成事件叠加会导致一次点击触发多次、拖拽时
     # 同时出现系统自己的选择框。开启后系统不再收到这支笔，全部由 App 处理。
@@ -243,6 +246,8 @@ def load_cfg():
     from dptouch_mode import migrate
     cfg["touch_mode"] = migrate(raw)
     cfg["pro_pen"] = cfg.get("pro_pen") is True
+    feel = PP.PenFeel.from_config(cfg)
+    cfg["pen_pressure"], cfg["pen_steady"] = feel.pressure, feel.steady
     cfg.pop("native_touch", None)
     if "native_touch" in raw and "touch_mode" not in raw:
         log("触控模式迁移: 旧布尔值无手动来源标记，不能区分手动与版本默认 -> 自动；如需手动模式请重新选择")

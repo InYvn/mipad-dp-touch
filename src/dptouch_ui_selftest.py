@@ -156,6 +156,48 @@ def verify_native_controls(app, report):
         report('位置修正 AppKit: 默认自动/真实状态/测量入口全部撤除且启动/分析 fail-closed 通过')
         win.page = 'gestures'
         win._relayout(animate=False)
+        if app.cfg.get('pro_pen') is True:
+            fire(win.c['prefs_pen_nav'])
+        assert 'pen_pad' not in win.c
+        fire(win.c['prefs_pen_pro'])
+        assert app.cfg['pro_pen'] is True
+        pad = win.c['pen_pad']
+        assert not UI.check_layout(win.c['settings_scroll'].documentView())
+        for key, values in (('pen_pressure', range(-4, 5)), ('pen_steady', range(5))):
+            for value in values:
+                slider = win.c[key]
+                slider.setIntegerValue_(value)
+                fire(slider)
+                assert app.cfg[key] == value == module.load_cfg()[key]
+                assert app.engine.cfg[key] == value
+                assert win.c['pen_pad'] is pad
+        assert win.c['pen_reset'].isEnabled()
+        from unittest.mock import Mock
+        import Quartz as Q
+        evt = Mock()
+        evt.locationInWindow.return_value = pad.convertPoint_toView_(NSMakePoint(70, 45), None)
+        evt.subtype.return_value = Q.kCGEventMouseSubtypeTabletPoint
+        evt.pressure.return_value = .45
+        pad.mouseDown_(evt)
+        assert pad.ink[-1][2] == .45, 'tablet pressure must not pass through the curve twice'
+        evt.subtype.return_value = 0
+        evt.timestamp.return_value = 1.
+        pad.mouseDown_(evt)
+        assert 0 < pad.ink[-1][2] < .05
+        pad.mouseUp_(evt)
+        assert len(pad.ink) == 2
+        for child in (pad, win.c['pen_curve']):
+            rep = child.bitmapImageRepForCachingDisplayInRect_(child.bounds())
+            child.cacheDisplayInRect_toBitmapImageRep_(child.bounds(), rep)
+            assert rep.pixelsWide() > 0
+        fire(win.c['pen_clear'])
+        assert not pad.ink
+        fire(win.c['pen_reset'])
+        assert app.cfg['pen_pressure'] == app.cfg['pen_steady'] == 0
+        assert not win.c['pen_reset'].isEnabled()
+        fire(win.c['prefs_pen_nav'])
+        assert 'pen_pad' not in win.c
+        report('专业笔笔感、试写、持久化与默认值通过')
         assert isinstance(win.c['nat'], NSSegmentedControl)
         assert isinstance(win.c['gain'], NSSlider)
         for index, gain in enumerate(E.GAINS):

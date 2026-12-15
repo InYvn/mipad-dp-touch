@@ -20,6 +20,53 @@ def frame(flags=9, x=12000, y=16000, pressure=4096, tx=-30, ty=20):
     return b'\x03' + struct.pack('<BHHHbb', flags, x, y, pressure, tx, ty)
 
 
+class PenFeelTests(unittest.TestCase):
+    def test_pressure_is_monotone_over_the_full_wire_range(self):
+        for level in range(-4, 5):
+            feel = PP.PenFeel(level)
+            values = [feel.curve(i / 8191) for i in range(8192)]
+            self.assertEqual((values[0], values[-1]), (0, 1))
+            self.assertTrue(all(a < b for a, b in zip(values, values[1:])))
+            self.assertAlmostEqual(feel.curve(.5), 1 / (1 + 2 ** (level / 2)))
+            filt = PP.StrokeFilter()
+            filt.configure(dict(pen_pressure=level))
+            self.assertGreater(filt.apply(PP.decode(3, frame(pressure=1)), 1).pressure, 0)
+
+    def test_default_and_malformed_settings_are_pass_through(self):
+        filt = PP.StrokeFilter()
+        for value in (None, 0, 5, -5, "1", {}, float('nan'), True, [], 2.5):
+            filt.configure(dict(pen_pressure=value, pen_steady=value))
+            for flags in (8, 9, 9, 8, 0):
+                item = PP.decode(3, frame(flags=flags))
+                self.assertIs(filt.apply(item, 20), item)
+
+    def test_smoothing_is_bounded_and_does_not_leak_between_strokes(self):
+        for level in range(1, 5):
+            filt = PP.StrokeFilter()
+            filt.configure(dict(pen_steady=level))
+            start, near, far = [PP.decode(3, frame(x=x)) for x in (100, 116, 30000)]
+            self.assertIs(filt.apply(start, 0), start)
+            self.assertTrue(100 < filt.apply(near, .004).x < 116)
+            self.assertLessEqual(abs(filt.apply(far, .005).x - far.x), 1)
+            self.assertIs(filt.apply(near, .5), near)  # pause
+            hover = PP.decode(3, frame(x=116, flags=8))
+            self.assertIs(filt.apply(hover, .501), hover)
+            self.assertIs(filt.apply(start, .502), start)
+            filt.reset()
+            self.assertIs(filt.apply(near, .503), near)
+
+    def test_steady_damps_small_alternating_noise(self):
+        scores = []
+        for level in range(5):
+            filt = PP.StrokeFilter()
+            filt.configure(dict(pen_steady=level))
+            xs = [filt.apply(PP.decode(3, frame(x=1000 + 5 * (-1)**i)), i / 120).x
+                  for i in range(120)]
+            scores.append(sum(abs(x - 1000) for x in xs))
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertLess(scores[-1], scores[0] / 2)
+
+
 class ProPenTests(unittest.TestCase):
     def setUp(self):
         self.events = []
@@ -45,6 +92,22 @@ class ProPenTests(unittest.TestCase):
 
     def kinds(self):
         return [Q.CGEventGetType(event) for event in self.events]
+
+    def test_custom_pressure_reaches_mouse_and_tablet_but_preserves_diagnostics(self):
+        self.eng.update(pen_pressure=-4, pen_steady=2)
+        self.feed(frame())
+        self.assertEqual(self.eng.pres_cur, 4096)
+        self.assertEqual(self.eng.pres_peak, 4096)
+        for field in (Q.kCGMouseEventPressure, Q.kCGTabletEventPointPressure):
+            self.assertAlmostEqual(Q.CGEventGetDoubleValueField(self.events[-1], field), .8, delta=.004)
+        self.eng.update(pen_pressure=4)
+        self.feed(frame())
+        self.assertEqual(self.kinds(), [24, 1, 23])
+        self.assertAlmostEqual(Q.CGEventGetDoubleValueField(
+            self.events[-1], Q.kCGTabletEventPointPressure), .2, delta=.004)
+        self.feed(frame(flags=8))
+        self.assertEqual(self.kinds()[-1], Q.kCGEventLeftMouseUp)
+        self.assertEqual(Q.CGEventGetDoubleValueField(self.events[-1], Q.kCGTabletEventPointPressure), 0)
 
     def test_first_contact_is_a_tablet_down_at_mapped_point(self):
         self.feed(frame())
