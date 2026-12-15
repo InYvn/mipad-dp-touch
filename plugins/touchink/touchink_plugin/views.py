@@ -33,6 +33,10 @@ class MDPTouchInkLayer(A.NSView):
     def mouseDragged_(self, event):
         self.owner.input("move", event)
 
+    def tabletPoint_(self, event):
+        if self.owner:
+            self.owner.input("pressure",event)
+
     def mouseUp_(self, event):
         self.owner.input("end", event)
 

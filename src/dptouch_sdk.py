@@ -115,7 +115,8 @@ def pen_pressure(event):
     try:
         import Quartz as Q
         from dptouch_pro_pen import DEVICE_ID
-        if event.subtype() == Q.kCGEventMouseSubtypeTabletPoint and event.deviceID() == DEVICE_ID:
+        if ((event.type() == Q.kCGEventTabletPointer
+             or event.subtype() == Q.kCGEventMouseSubtypeTabletPoint) and event.deviceID() == DEVICE_ID):
             p = float(event.pressure())
             return p if 0 <= p <= 1 else None
     except Exception:

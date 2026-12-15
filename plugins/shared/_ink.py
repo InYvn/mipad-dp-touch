@@ -167,6 +167,7 @@ class Board:
                 all(0 <= pt[i] <= size[i] for i in (0, 1))):
             return
         self.tool = pen.tool
+        self.from_pen = pressure is not None
         self.size = size
         self.rgb = COLORS[pen.color][0]
         self.weight = WIDTHS[pen.weight][0] * (4.7 if pen.tool == "marker" else 1.) / min(size)
@@ -189,8 +190,10 @@ class Board:
         if self.tool in ("spot", "laser", "erase"):
             self.pointer = (x/w, y/h)
             if self.tool == "erase":
-                self.remaining = tuple(s for s in self.remaining
-                                       if not hit(s, self.size, self.previous, (x,y), self.radius))
+                kept = tuple(s for s in self.remaining
+                             if not hit(s, self.size, self.previous, (x,y), self.radius))
+                if len(kept) != len(self.remaining):
+                    self.remaining = kept
                 self.previous = x, y
             elif self.tool == "laser":
                 self.trace.append((x/w, y/h, now))
@@ -211,6 +214,16 @@ class Board:
         else:
             self.points.append(sample)
         self.draft = Stroke(self.tool, self.rgb, self.weight, tuple(self.points))
+
+    def stationary(self, pressure):
+        """A pressure-only event can broaden an existing dot, never start a stroke."""
+        if (self.tool!="pen" or not self.from_pen or not self.points or pressure is None
+                or not self.points[-1][2]<pressure<=1):
+            return False
+        x,y,_ = self.points[-1]
+        self.points[-1] = (x,y,pressure)
+        self.draft = Stroke(self.tool,self.rgb,self.weight,tuple(self.points))
+        return True
 
     def end(self):
         if self.tool == "laser":

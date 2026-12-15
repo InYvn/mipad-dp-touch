@@ -129,6 +129,20 @@ class InkTest(unittest.TestCase):
         self.assertLess(alpha(122),.05)
         self.assertGreater(alpha(120),.95)
 
+    def test_stationary_pressure_only_broadens_active_pen_contact(self):
+        b,p = self.board,self.pen
+        self.assertFalse(b.stationary(.75))
+        b.begin(p,SIZE,(200,110),None,0.)
+        self.assertFalse(b.stationary(1.))
+        b.begin(p,SIZE,(200,110),.12,0.)
+        self.assertTrue(b.stationary(.82))
+        for value in (.3,None,float("nan"),2):
+            self.assertFalse(b.stationary(value))
+        self.assertEqual(b.draft.points,((.25,110/600,.82),))
+        b.end()
+        self.assertFalse(b.stationary(1.))
+        self.assertEqual(len(b.strokes),1)
+
     def test_render_all_shapes_and_held_effects(self):
         b,p=self.board,self.pen
         for i,key in enumerate(I.SHAPES):
@@ -146,6 +160,52 @@ class InkTest(unittest.TestCase):
         self.assertEqual(len(r.cache),len(I.SHAPES))
         r.draw(ctx,b,(17,30,600,450), live=False)
         self.assertEqual(r.size,(600,450))
+
+    def test_retina_cache_undo_and_eraser_match_fresh_repaint(self):
+        q = P.Q
+        b = self.board
+        for i in range(94):
+            x = 12+29*(i%26)
+            y = 22+140*(i//26)
+            stroke(b,"arrow" if i%5==0 else "pen",(x,y),(x+20,y+95))
+        stroke(b,"marker",(10,80),(740,80))
+        stroke(b,"ellipse",(120,24),(208,119))
+        def pixels(renderer,scale=1.35):
+            w,h = int(800*scale),int(600*scale)
+            raw = bytearray(w*h*4)
+            ctx = q.CGBitmapContextCreate(raw,w,h,8,w*4,q.CGColorSpaceCreateWithName(q.kCGColorSpaceSRGB),
+                                          q.kCGImageAlphaPremultipliedLast)
+            q.CGContextScaleCTM(ctx,scale,scale)
+            renderer.draw(ctx,b,(0,0,*SIZE))
+            q.CGContextFlush(ctx)
+            return raw
+        cached = P.Renderer()
+        first = pixels(cached)
+        initial = cached._image
+        self.assertIsNotNone(initial)
+        self.assertEqual(first,pixels(cached))
+        self.assertIs(initial,cached._image)
+        stroke(b,"pen",(170,67),(207,132))
+        self.assertTrue(pixels(cached)==pixels(P.Renderer()))
+        b.edit("undo")
+        self.assertTrue(pixels(cached)==first)
+        b.edit("redo")
+        self.assertTrue(pixels(cached)==pixels(P.Renderer()))
+        b.remaining = b.strokes[:5]+b.strokes[6:]
+        moving = pixels(cached)
+        self.assertTrue(cached._partial)
+        full = pixels(P.Renderer())
+        self.assertLessEqual(max(abs(x-y) for x,y in zip(moving,full)),2)
+        b.end()
+        self.assertTrue(pixels(cached)==pixels(P.Renderer()))
+        self.assertFalse(cached._partial)
+        for key in ("undo","redo"):
+            b.edit(key)
+            self.assertTrue(pixels(cached)==pixels(P.Renderer()))
+        self.assertTrue(pixels(cached,2)==pixels(P.Renderer(),2))
+        b.edit("clear")
+        self.assertFalse(any(pixels(cached)))
+        self.assertIsNone(cached._image)
 
     def test_grid_supports_portrait_desktops(self):
         for w in range(560,2001,7):

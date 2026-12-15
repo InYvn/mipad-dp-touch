@@ -76,6 +76,10 @@ class ReadOnlyTests(unittest.TestCase):
         self.assertEqual(SDK.pen_pressure(event), .77)
         for _ in range(3):
             self.assertIsNone(SDK.pen_pressure(event))
+        event.type.return_value = Q.kCGEventTabletPointer
+        event.subtype.side_effect = AssertionError("stationary tablet events do not require a mouse subtype")
+        event.pressure.side_effect = [.41]
+        self.assertAlmostEqual(SDK.pen_pressure(event),.41)
 
 
 if __name__ == "__main__":

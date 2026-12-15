@@ -324,6 +324,10 @@ class MDPTouchStage(A.NSObject):
     def input(self, kind, event):
         if self.job or self.modal:
             return
+        if kind=="pressure":
+            if self.deck.board.stationary(SDK.pen_pressure(event)):
+                self.redraw()
+            return
         x,y,w,h = self.stage.paper()
         u,v = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
         pt = (u-x,v-y)

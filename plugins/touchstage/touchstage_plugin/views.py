@@ -192,6 +192,10 @@ class MDPStagePage(A.NSView):
         if self.role == "stage" and self.owner:
             self.owner.input("move", event)
 
+    def tabletPoint_(self, event):
+        if self.role == "stage" and self.owner:
+            self.owner.input("pressure",event)
+
     def mouseUp_(self, event):
         if self.role == "stage" and self.owner:
             self.owner.input("end", event)

@@ -190,6 +190,10 @@ class MDPTouchInk(A.NSObject):
     def input(self, kind, event):
         if not self.layout or self.passing or self.exporting:
             return
+        if kind=="pressure":
+            if self.board.stationary(SDK.pen_pressure(event)):
+                self.layer.setNeedsDisplay_(True)
+            return
         point = tuple(self.layer.convertPoint_fromView_(event.locationInWindow(), None))
         now = time.monotonic()
         if kind == "begin":

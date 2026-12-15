@@ -50,8 +50,17 @@ def _dot(ctx, x, y, size, code, alpha):
     Q.CGContextFillEllipseInRect(ctx, Q.CGRectMake(x-size/2, y-size/2, size, size))
 
 
+def _extent(stroke,size):
+    """Conservative coverage of a mark, including arrow wings and round caps."""
+    x,y,x2,y2 = stroke.bounds
+    w,h = size
+    margin = stroke.width(size)*(5.5 if stroke.tool=="arrow" else .8)
+    return (x*w-margin,y*h-margin,x2*w+margin,y2*h+margin)
+
+
 def _effects(ctx, board, w, h, now):
     if board.trace:
+        Q.CGContextSetLineCap(ctx,Q.kCGLineCapRound)
         old = None
         for x, y, stamp in board.trace:
             x, y = x*w, y*h
@@ -92,6 +101,105 @@ class Renderer:
     def __init__(self):
         self.size = None
         self.cache = {}
+        self._fixed = self._surface = self._pixels = self._image = None
+        self._partial = False
+
+    def _plot(self,ctx,strokes,size,*,remember=True):
+        Q.CGContextSetLineJoin(ctx,Q.kCGLineJoinRound)
+        Q.CGContextSetLineCap(ctx,Q.kCGLineCapRound)
+        for stroke in strokes:
+            paths = self.cache.get(stroke)
+            if paths is None:
+                paths = tuple(_paths(stroke,size))
+                if remember:
+                    self.cache[stroke] = paths
+            alpha = .34 if stroke.tool == "marker" else 1.
+            Q.CGContextSetRGBStrokeColor(ctx,*_rgb(stroke.color),alpha)
+            for width,path in paths:
+                Q.CGContextSetLineWidth(ctx,width)
+                Q.CGContextAddPath(ctx,path)
+                Q.CGContextStrokePath(ctx)
+
+    def _repair(self,before,fixed,size,pixels):
+        """Repaint only the damage from erasing / undoing a few strokes.
+
+        Snap outwards to a whole device pixel. This matters for translucent
+        highlighter marks crossing the boundary of the repaired area.
+        """
+        if not before or len(before)<=len(fixed) or len(before)-len(fixed)>48:
+            return False
+        current = set(fixed)
+        if tuple(s for s in before if s in current)!=fixed:
+            return False
+        changed = [_extent(s,size) for s in before if s not in current]
+        if not changed:
+            return False
+        w,h = size
+        sx,sy = pixels[0]/w,pixels[1]/h
+        left = max(0,(math.floor(min(r[0] for r in changed)*sx)-2)/sx)
+        low = max(0,(math.floor(min(r[1] for r in changed)*sy)-2)/sy)
+        right = min(w,(math.ceil(max(r[2] for r in changed)*sx)+2)/sx)
+        high = min(h,(math.ceil(max(r[3] for r in changed)*sy)+2)/sy)
+        if (right-left)*(high-low)>w*h*.75:
+            return False
+        def intersects(s):
+            x,y,u,v = _extent(s,size)
+            return x<right and y<high and u>left and v>low
+        area = Q.CGRectMake(left,low,right-left,high-low)
+        Q.CGContextSaveGState(self._surface)
+        try:
+            Q.CGContextClipToRect(self._surface,area)
+            Q.CGContextClearRect(self._surface,area)
+            self._plot(self._surface,(s for s in fixed if intersects(s)),size)
+        finally:
+            Q.CGContextRestoreGState(self._surface)
+        return True
+
+    def _backing(self,ctx,fixed,size,erasing):
+        """One bounded transparent layer for finished marks during interaction.
+
+        Pressure runs can contain thousands of paths. An append needs to paint
+        only the new mark. Undo, erase or replacement invalidates the image.
+        Never flatten vector exports, pointer effects or an uncommitted draft.
+        """
+        w,h = size
+        transform = Q.CGContextGetCTM(ctx)
+        scale = max(1.,math.hypot(transform.a,transform.b),math.hypot(transform.c,transform.d))
+        scale = min(scale,4096/max(w,h),math.sqrt(5_000_000/(w*h)))
+        pixels = max(1,round(w*scale)),max(1,round(h*scale))
+        # Clipping can round the antialiased edge of a curve differently by
+        # 1–2 levels. Use the fast partial path only during the active drag.
+        # The final frame always has the same coverage as a fresh repaint.
+        settle = self._partial and not erasing
+        if self._pixels != pixels or self._fixed is not fixed or settle:
+            before,self._fixed = self._fixed,fixed
+            self._image = None
+            self._partial = False
+            if len(fixed)<90 and sum(len(s.points) for s in fixed)<1500:
+                self._surface = None
+            else:
+                fresh = self._surface is None or self._pixels!=pixels
+                if fresh:
+                    iw,ih = pixels
+                    self._surface = Q.CGBitmapContextCreate(
+                        None,iw,ih,8,iw*4,Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),
+                        Q.kCGImageAlphaPremultipliedLast)
+                    if self._surface:
+                        Q.CGContextScaleCTM(self._surface,iw/w,ih/h)
+                if self._surface:
+                    if not fresh and not settle and before and fixed[:len(before)]==before:
+                        self._plot(self._surface,fixed[len(before):],size)
+                    elif not fresh and erasing and self._repair(before,fixed,size,pixels):
+                        self._partial = True
+                    else:
+                        Q.CGContextClearRect(self._surface,Q.CGRectMake(0,0,w,h))
+                        self._plot(self._surface,fixed,size)
+                    self._image = Q.CGBitmapContextCreateImage(self._surface)
+            self._pixels = pixels
+        if self._image:
+            Q.CGContextDrawImage(ctx,Q.CGRectMake(0,0,w,h),self._image)
+            return True
+        return False
 
     def draw(self, ctx, board, area, *, live=True, now=None):
         x, y, w, h = area
@@ -100,29 +208,21 @@ class Renderer:
         size = (w,h)
         if self.size != size:
             self.cache.clear()
+            self._fixed = self._surface = self._pixels = self._image = None
+            self._partial = False
             self.size = size
-        strokes = board.preview() if live else board.strokes
+        strokes = board.remaining if live and board.remaining is not None else board.strokes
         if len(self.cache) > len(strokes)+12:
             self.cache = {s:self.cache[s] for s in strokes if s in self.cache}
         Q.CGContextSaveGState(ctx)
         try:
             Q.CGContextTranslateCTM(ctx,x,y)
             Q.CGContextClipToRect(ctx,Q.CGRectMake(0,0,w,h))
-            Q.CGContextSetLineJoin(ctx,Q.kCGLineJoinRound)
-            Q.CGContextSetLineCap(ctx,Q.kCGLineCapRound)
-            for stroke in strokes:
-                paths = self.cache.get(stroke)
-                if paths is None:
-                    paths = tuple(_paths(stroke, size))
-                    if stroke is not board.draft:
-                        self.cache[stroke] = paths
-                alpha = .34 if stroke.tool == "marker" else 1.
-                Q.CGContextSetRGBStrokeColor(ctx, *_rgb(stroke.color), alpha)
-                for width, path in paths:
-                    Q.CGContextSetLineWidth(ctx,width)
-                    Q.CGContextAddPath(ctx,path)
-                    Q.CGContextStrokePath(ctx)
+            if not live or not self._backing(ctx,strokes,size,board.remaining is not None):
+                self._plot(ctx,strokes,size)
             if live:
+                if board.draft:
+                    self._plot(ctx,(board.draft,),size,remember=False)
                 _effects(ctx,board,w,h,time.monotonic() if now is None else now)
         finally:
             Q.CGContextRestoreGState(ctx)
