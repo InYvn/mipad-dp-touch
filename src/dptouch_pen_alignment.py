@@ -5,17 +5,14 @@ The center is kept out of the fit. Only the final coefficients are persisted.
 """
 from dataclasses import dataclass
 import math
+import dptouch_panel_profiles as profiles
 
 
 ANCHORS = ((.14, .14), (.86, .14), (.86, .86), (.14, .86), (.5, .5))
-ANGLES = (0, 90, 180, 270)
+ANGLES = profiles.ANGLES
 MAX_EDGE_PT = 18.
 MAX_TAP_PT = 34.
 MAX_ERROR_PT = 5.
-
-
-def _size(w, h):
-    return all(type(n) is int and 600 <= n <= 8192 for n in (w, h))
 
 
 @dataclass(frozen=True)
@@ -35,6 +32,7 @@ def surface(target, panel):
     did = target.get('id')
     if (not target.get('panel') or not target.get('takeover') or
             target.get('kind') not in ('tablet', 'display') or
+            type(panel.angle) is not int or panel.angle not in ANGLES or
             target.get('mirrored') or panel.mirrored or panel.bars or
             type(did) is not int or did <= 0 or not rect or len(rect) != 4):
         return None
@@ -52,7 +50,7 @@ class Correction:
 
     def valid(self, w, h):
         # Limit both scale and displacement at all four panel edges.
-        return (_size(w, h) and all(type(n) in (int, float) and -2 <= n <= 2
+        return (profiles.valid_size(w, h) and all(type(n) in (int, float) and -2 <= n <= 2
                                     for n in (self.sx, self.sy, self.dx, self.dy))
                 and .975 <= self.sx <= 1.025 and .975 <= self.sy <= 1.025
                 and max(abs(self.dx), abs(self.dx + self.sx - 1)) * (w-1) <= MAX_EDGE_PT
@@ -71,36 +69,23 @@ class Correction:
 IDENTITY = Correction()
 
 
+def _valid_row(row):
+    return len(row) == 6 and Correction(*row[2:]).valid(*row[:2])
+
+
 def clean(value):
-    """Keep at most one known-size profile per orientation."""
-    if not isinstance(value, dict):
-        return {}
-    records = {}
-    for angle in ANGLES:
-        item = value.get(str(angle))
-        if isinstance(item, list) and len(item) == 6 and Correction(*item[2:]).valid(*item[:2]):
-            records[str(angle)] = list(item)
-    return records
+    return profiles.clean(value, _valid_row)
 
 
 def lookup(records, screen):
-    if screen is not None:
-        item = clean(records).get(str(screen.angle))
-        if item and item[:2] == [screen.width, screen.height]:
-            return Correction(*item[2:])
-    return IDENTITY
+    params = profiles.lookup(records, screen, _valid_row)
+    return Correction(*params) if params is not None else IDENTITY
 
 
 def store(records, screen, correction):
-    data = clean(records)
-    if correction is None:
-        data.pop(str(screen.angle), None)
-    elif correction.valid(screen.width, screen.height):
-        data[str(screen.angle)] = [screen.width, screen.height, correction.sx, correction.sy,
-                                   correction.dx, correction.dy]
-    else:
-        raise ValueError("unsafe pen correction")
-    return data
+    params = (None if correction is None else
+              [correction.sx, correction.sy, correction.dx, correction.dy])
+    return profiles.store(records, screen, params, _valid_row)
 
 
 class Guide:

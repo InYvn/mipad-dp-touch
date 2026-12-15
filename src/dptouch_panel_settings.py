@@ -71,6 +71,7 @@ def build_mapping(owner, v, x, w, y):
             "实测黑边…", A.NSMakeRect(0, 0, 106, 28), owner, "onMirrorMeasure:", small=True))
         _add(owner, strip, "mirror_reset", _button(
             "恢复估算", A.NSMakeRect(114, 0, 102, 28), owner, "onMirrorReset:", small=True))
+        owner.c["mirror_reset"].setToolTip_("只清除当前方向和画面尺寸的实测黑边")
         _add(owner, parent, "panel_settings", _button("打开显示器设置…",
              owner._r(x+w-165, top+65, 145, 28), owner.app, "actOpenDisplaySettings:", small=True))
 

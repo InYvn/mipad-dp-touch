@@ -5,14 +5,12 @@ never a later connection. This code has no display or input side effects.
 """
 from dataclasses import dataclass
 import math
+import dptouch_panel_profiles as profiles
 
 
-def _size(w, h):
-    return all(type(n) is int and 600 <= n <= 8192 for n in (w, h))
-
-
-def _valid(x, y):
-    return all(type(v) in (int, float) and .25 <= v <= 1 for v in (x, y))
+def _valid_row(row):
+    return (len(row) == 4 and profiles.valid_size(*row[:2]) and
+            all(type(v) in (int, float) and .25 <= v <= 1 for v in row[2:]))
 
 
 @dataclass(frozen=True)
@@ -30,7 +28,7 @@ def surface(target, angle):
     if (not target.get("panel") or not target.get("takeover") or
             target.get("kind") not in ("tablet", "display") or target.get("mirrored") is not True or
             type(source) is not int or type(tablet) is not int or source <= 0 or tablet <= 0 or
-            source == tablet or type(angle) is not int or angle not in (0, 90, 180, 270) or
+            source == tablet or type(angle) is not int or angle not in profiles.ANGLES or
             not rect or len(rect) != 4):
         return None
     if not all(type(n) in (int, float) and 600 <= n <= 8192 and int(n) == n for n in rect[2:]):
@@ -39,35 +37,19 @@ def surface(target, angle):
 
 
 def clean(records):
-    out = {}
-    if isinstance(records, dict):
-        for key in ("0", "90", "180", "270"):
-            item = records.get(key)
-            if (isinstance(item, list) and len(item) == 4 and _size(*item[:2])
-                    and _valid(*item[2:])):
-                out[key] = list(item)
-    return out
+    return profiles.clean(records, _valid_row)
 
 
 def lookup(records, screen):
-    if screen is not None:
-        item = clean(records).get(str(screen.angle))
-        if item and item[:2] == [screen.width, screen.height]:
-            w, h = item[2:]
-            return ((1-w)/2, (1-h)/2, w, h)
-    return None
+    item = profiles.lookup(records, screen, _valid_row)
+    if item is None:
+        return None
+    w, h = item
+    return ((1-w)/2, (1-h)/2, w, h)
 
 
 def store(records, screen, spans):
-    updated = clean(records)
-    key = str(screen.angle)
-    if spans is None:
-        updated.pop(key, None)
-    elif _size(screen.width, screen.height) and _valid(*spans):
-        updated[key] = [screen.width, screen.height, *spans]
-    else:
-        raise ValueError("invalid mirror viewport")
-    return updated
+    return profiles.store(records, screen, spans, _valid_row)
 
 
 def describe(width, height):

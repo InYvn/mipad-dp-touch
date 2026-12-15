@@ -219,8 +219,9 @@ def build(owner, v, x, w, y):
     owner._card(v, y, 68, x=x, w=w)
     v.addSubview_(_label("笔尖对齐", owner._r(x+18, y+13, w-260, 18), bold=True))
     _add(owner, v, "pen_align_status", _label("", owner._r(x+18, y+36, w-258, 18), size=11.5, dim=True))
-    _add(owner, v, "pen_align_reset", _button("重置此方向", owner._r(x+w-231, y+20, 101, 28),
+    _add(owner, v, "pen_align_reset", _button("重置此档位", owner._r(x+w-231, y+20, 101, 28),
                                              owner, "onPenAlignReset:", small=True))
+    c["pen_align_reset"].setToolTip_("只清除当前方向和画面尺寸的笔尖对齐")
     _add(owner, v, "pen_align", _button("五点对齐…", owner._r(x+w-121, y+20, 105, 28),
                                        owner, "onPenAlign:", small=True))
     refresh(owner)
