@@ -270,6 +270,24 @@ def _verify_local_market(app, fire):
                     assert button.title() == "导入 ZIP…" and menu.isHidden()
                     fire(button)
                     choose.assert_called_with(item)
+        # Verify two installed cards on one row and straddling a row break.
+        # Installed extension data and menu actions are all synthetic.
+        for other in ((), ("touchkeys",)):
+            ids = (*other, "touchcanvas", "aiworkshop")
+            records = {pid: dict(version="0.0.1") for pid in ids}
+            with (patch.object(P, "installed", side_effect=lambda pid=P.DEFAULT_ID, base=None: records.get(pid)),
+                  patch.object(app, "actPluginToggle_") as toggle,
+                  patch.object(app, "actPluginUpdate_") as update):
+                win._relayout(animate=False)
+                buttons = [win.c["mk_"+pid+"_main"] for pid in ids]
+                coords = [(-b.frame().origin.y, b.frame().origin.x) for b in buttons]
+                assert coords == sorted(set(coords)), coords
+                assert (coords[-2][0] == coords[-1][0]) == (not other), coords
+                for pid, button in zip(ids, buttons):
+                    fire(button)
+                    toggle.assert_called_with(pid)
+                fire(win.c["mk_touchcanvas_upd"])
+                update.assert_called_once_with("touchcanvas")
         load.assert_not_called()
         put.assert_not_called()
     X.sync_menu(app)

@@ -701,9 +701,10 @@ class DPApp(NSObject):
                         < _by_text["手写画布"].frame().origin.y), \
                     "功能介绍应在标题下一行"
                 if PLUG.installed("touchcanvas") and PLUG.installed("aiworkshop"):
-                    assert (self.win.c["mk_touchcanvas_main"].frame().origin.y
-                            > self.win.c["mk_aiworkshop_main"].frame().origin.y), \
-                        "手写画布卡片应排在 AI 许愿工坊上面"
+                    _canvas = self.win.c["mk_touchcanvas_main"].frame().origin
+                    _workshop = self.win.c["mk_aiworkshop_main"].frame().origin
+                    assert (-_canvas.y, _canvas.x) < (-_workshop.y, _workshop.x), \
+                        "手写画布应按从上到下、同排从左到右的顺序排在 AI 许愿工坊之前"
                 _last = self.win.c["mk_dpinwindow_rel"]
                 assert _last.frame().origin.y < _clip.bounds().origin.y
                 _doc.scrollRectToVisible_(_last.frame())
@@ -3778,6 +3779,9 @@ def main():
         original_config = CFG_PATH
         CFG_DIR = tempfile.mkdtemp(prefix="dptouch-window-selftest-")
         CFG_PATH = os.path.join(CFG_DIR, "config.json")
+        # Do not discover or load a user's installed extensions in automated UI runs.
+        if os.environ.get("DPTOUCH_SELFTEST_WINDOW") == "exit" and not os.environ.get("DPTOUCH_PLUGINS_DIR"):
+            os.environ["DPTOUCH_PLUGINS_DIR"] = os.path.join(CFG_DIR, "plugins")
         if os.path.isfile(original_config):
             shutil.copy2(original_config, CFG_PATH)
         if os.environ.get("DPTOUCH_SELFTEST_LOG"):
