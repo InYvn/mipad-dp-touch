@@ -10,7 +10,7 @@ from . import reference as I
 from . import paint as Paint
 from . import views as V
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def _at(panel,target,screen_id):
@@ -58,7 +58,8 @@ class MDPTouchTrace(A.NSObject):
     def caption(self):
         if not self.target:
             return "仅供预览  ·  未连接扩展屏"
-        prefix = "数位板" if self.surface.pen else "平板"
+        prefix = (f"数位板 {self.surface.level}×" if self.surface.level>1 else
+                  "数位板" if self.surface.pen else "平板")
         w,h = (self.layout["pen_area"]["size"] if self.surface.pen else self.surface.size)
         return f"{prefix}  ·  {round(w)} × {round(h)}"
 
@@ -69,6 +70,8 @@ class MDPTouchTrace(A.NSObject):
         if self.picking:
             return "在小图中拖出画布，按 Esc 取消。"
         if self.surface.pen:
+            if self.surface.level>1:
+                return "底图跟随画布导航。要恢复整张图，请在平板上选择「画布导航 → 整区」。"
             return "已对齐数位板书写区。笔落在主屏画布，底图只显示在平板。"
         if self.layout and self.layout.get("mirrored"):
             return "当前是镜像画面。切换到扩展桌面后才能显示底图。"
@@ -117,10 +120,26 @@ class MDPTouchTrace(A.NSObject):
     def set_layout(self,layout):
         if self.layout==layout:
             return
+        target = G.target(layout)
+        if (target and target.pen and self.surface.pen and G.same_canvas(self.layout,layout)
+                and (not self.live or _at(self.overlay,target,layout["tablet"]))):
+            # An unfinished drag uses a different transform. Undo belongs
+            # to the artwork and must never reapply a stale pen viewport.
+            if self.drag:
+                self.pose = self.drag[2]
+            self.drag = self.last_action = None
+            self.note = ""
+            self.surface = self.target = target
+            self.layout = layout
+            self.history = [(target,*item[1:]) for item in self.history]
+            self.refresh()
+            if self.live:
+                self.overlay.displayIfNeeded()
+            return
         previous = self.live
         self.conceal()
         self.layout = layout
-        self.target = G.target(layout)
+        self.target = target
         self.surface = self.target or G.EXAMPLE
         self.pose,self.drag,self.picking = G.Pose(),None,False
         self.history.clear()

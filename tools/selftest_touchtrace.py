@@ -58,11 +58,11 @@ def pixel(data,size,p):
     return tuple(data[i:i+4])
 
 
-def ink_layout(system,angle,percent,region):
+def ink_layout(system,angle,percent,region,level=1,center=(.5,.5)):
     pair = ARR.Layout(1,20,(1440,900),(1704,1136),(-1704,-236),(0,system))
     source = D.Binding(pair,angle,1,100.,(),())
-    plan = D.Plan(source,region,percent)
-    panel = Mock(routing=True,plan=plan,picker=None)
+    plan = D.Plan(source,region,percent).aim(level,center)
+    panel = Mock(routing=True,plan=plan,picker=None,session=1)
     engine = Mock()
     engine.active_digitizer.return_value = plan
     layout = copy.deepcopy(LAYOUT)
@@ -108,6 +108,44 @@ class Geometry(unittest.TestCase):
                                 self.assertAlmostEqual(a,b,places=8)
                             for a,b in zip(surface.project(expected),point):
                                 self.assertAlmostEqual(a,b,places=8)
+
+    def test_detail_projection_follows_verified_pen_without_reframing_the_art(self):
+        rng = random.Random(71486)
+        cases = 0
+        for angle in range(0,360,90):
+            for system in range(0,360,90):
+                for scale in D.SCALES:
+                    rect = 399,41,478,798
+                    before,root = ink_layout(system,angle,scale,rect)
+                    for level in (2,4):
+                        for center in ((0,0),(.62,.41),(1,1)):
+                            layout,plan = ink_layout(system,angle,scale,rect,level,center)
+                            self.assertTrue(G.same_canvas(before,layout))
+                            surface = G.target(layout)
+                            self.assertEqual(surface.level,level)
+                            self.assertEqual(surface.area,G.target(before).area)
+                            x,y,w,h = root.mapping.viewport
+                            for i in range(10):
+                                u,v = (i%2,i//2) if i<4 else (rng.random(),rng.random())
+                                raw = MAP.PanelMap((-angle)%360).point(x+u*w,y+v*h)
+                                dx,dy = MAP.PanelMap(system).point(*raw)
+                                sheet = dx*1704,(1-dy)*1136
+                                px,py = plan.position(Mock(x=u,y=v),1.)
+                                paper = px-rect[0],rect[3]-1-(py-rect[1])
+                                for a,b in zip(surface.unproject(sheet),paper):
+                                    self.assertAlmostEqual(a,b,places=8)
+                                for a,b in zip(surface.project(paper),sheet):
+                                    self.assertAlmostEqual(a,b,places=8)
+                                cases+=1
+        self.assertEqual(cases,2880)
+        guide = layout["pen_area"]
+        for change in (dict(session=2),dict(size=(200,150)),dict(turn=90),
+                       dict(view=(0,0,1,1))):
+            self.assertFalse(G.same_canvas(before,dict(layout,pen_area=dict(guide,**change))))
+        for crop in ((),None,(0,0,.5,.25),(0,0,.4,.4),(.9,0,.25,.25),(-.1,0,.25,.25),
+                     (float("nan"),0,1,1)):
+            self.assertIsNone(G.target(dict(layout,pen_area=dict(guide,crop=crop))))
+
 
     def test_drag_zoom_clip_and_selection(self):
         base = G.target(LAYOUT)
@@ -185,6 +223,23 @@ class Images(unittest.TestCase):
                         self.assertTrue(all(abs(a-b)<=1 for a,b in zip(got,expected)),
                                         (turn,angle,flip,test,got,expected))
                     self.assertEqual(pixel(data,size,(2,5)),(0,0,0,0))
+
+    def test_detail_exposes_the_same_quadrant_as_the_nib_in_every_rotation(self):
+        image = I.decode(fixture())
+        size = 320,220
+        for turn in range(0,360,90):
+            for n in (2,4):
+                for a,b,expected in ((0,0,(0,255,0,255)),(1,0,(0,0,255,255)),
+                                     (0,1,(255,0,0,255)),(1,1,(0,0,0,0))):
+                    crop = a*(1-1/n),b*(1-1/n),1/n,1/n
+                    sheet = G.Surface((-320,0,*size),(10,10,300,200),(600,400),turn,True,crop)
+                    c = bitmap(*size)
+                    P.render(c,sheet,image,G.Pose())
+                    data = pixels(c)
+                    for probe in ((150,110),(73,35),(260,136)):
+                        self.assertEqual(pixel(data,size,probe),expected,(turn,n,a,b))
+                    self.assertEqual(pixel(data,size,(4,6)),(0,0,0,0))
+
 
     def test_grid_and_demo_remain_inside_the_target(self):
         c = bitmap(400,320)

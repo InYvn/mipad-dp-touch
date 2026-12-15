@@ -30,24 +30,36 @@ class Surface:
     size: tuple         # canvas axis lengths, before pen-to-screen rotation
     turn: int = 0
     pen: bool = False
+    crop: tuple = (0.,0.,1.,1.)   # normalized from the root canvas's top left
+
+    @property
+    def center(self):
+        x,y,w,h = self.crop
+        return (x+w/2)*self.size[0],(1-y-h/2)*self.size[1]
+
+    @property
+    def level(self):
+        return round(1/self.crop[2])
 
     @property
     def scale(self):
         a,b = self.size[::-1] if self.turn%180 else self.size
-        return self.area[2]/a,self.area[3]/b
+        return self.area[2]/a*self.level,self.area[3]/b*self.level
 
     def project(self,point):
         """Artwork -> tablet. The reverse is used for preview drags and zoom."""
         x,y,w,h = self.area
         sx,sy = self.scale
-        u,v = _rotate(point[0]-self.size[0]/2,point[1]-self.size[1]/2,self.turn)
+        cx,cy = self.center
+        u,v = _rotate(point[0]-cx,point[1]-cy,self.turn)
         return x+w/2+u*sx,y+h/2+v*sy
 
     def unproject(self,point):
         x,y,w,h = self.area
         sx,sy = self.scale
         u,v = _rotate((point[0]-x-w/2)/sx,(point[1]-y-h/2)/sy,-self.turn)
-        return u+self.size[0]/2,v+self.size[1]/2
+        cx,cy = self.center
+        return u+cx,v+cy
 
     def selection(self,p,q):
         if self.pen:
@@ -88,14 +100,28 @@ def target(layout):
         a,b,u,v = guide["view"]
         mw,mh = guide["size"]
         turn = guide["turn"]
+        crop = tuple(guide.get("crop",(0.,0.,1.,1.)))
         if (not _valid((a,b,u,v),.07999) or min(a,b)<0 or
+                not _valid(crop,.25) or crop[2]!=crop[3] or crop[2] not in (1.,.5,.25) or
+                not contains((0.,0.,1.,1.),crop) or
                 max(a+u,b+v)>1+1e-10 or turn not in (0,90,180,270) or
                 not all(type(n) is int and 96<=n<=32768 for n in (mw,mh))):
             return None
         # Pen sample 0 and max land on the first and last pixel, inclusive.
-        return Surface(frame,(a*w,(1-b-v)*h,u*w,v*h),(mw-1,mh-1),turn,True)
-    except (KeyError,TypeError,ValueError):
+        return Surface(frame,(a*w,(1-b-v)*h,u*w,v*h),(mw-1,mh-1),turn,True,crop)
+    except (KeyError,TypeError,ValueError,AttributeError,OverflowError):
         return None
+
+
+def same_canvas(before,after):
+    """Permit only a change of focus in an uninterrupted, numbered pen session."""
+    old,new = (layout.get("pen_area") if layout else None for layout in (before,after))
+    if not isinstance(old,dict) or not isinstance(new,dict):
+        return False
+    session = old.get("session")
+    return (type(session) is int and session>0 and type(new.get("session")) is int and
+            "crop" in old and "crop" in new and
+            dict(before,pen_area=dict(old,crop=new["crop"]))==after)
 
 
 @dataclass(frozen=True)

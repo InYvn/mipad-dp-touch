@@ -78,6 +78,23 @@ def fake_present(c,layout,mod):
         assert not c.live and c.surface.pen and not c.buttons["area"].isEnabled()
         click(c.buttons["live"])
         assert c.live
+        click(c.buttons["flip"])
+        original = c.pose
+        layout.return_value,_ = ink_layout(0,90,80,(0,0,1024,768),4,(.3,.8))
+        count = fake.orderFrontRegardless.call_count
+        c.tick()
+        assert c.live and c.pose==original and c.surface.level==4 and "4×" in c.caption()
+        assert fake.orderFrontRegardless.call_count==count
+        click(c.buttons["undo"])
+        assert c.surface.level==4 and c.surface==c.target and not c.pose.flip
+        layout.return_value=pen_layout
+        c.tick()
+        assert c.live and c.surface.level==1
+        layout.return_value=dict(pen_layout,pen_area=dict(pen_layout["pen_area"],session=2))
+        c.tick()
+        assert not c.live and not c.history
+        click(c.buttons["live"])
+        assert c.live
         layout.return_value = None
         c.tick()
         assert not c.live and not c.buttons["live"].isEnabled()
@@ -174,6 +191,9 @@ def exercise(mod,out,style,folder):
             c.set_layout(pen_layout)
             assert not b["area"].isEnabled() and c.surface.pen
             render(c.view,out,"touchtracePen"+style)
+            focus,_ = ink_layout(0,0,80,(32,44,1100,640),2,(.4,.32))
+            c.set_layout(focus)
+            render(c.view,out,"touchtraceFocus"+style)
             c.set_layout(dict(LAYOUT,mirrored=True,drawing=1))
             assert not b["live"].isEnabled()
             fake_present(c,layout,mod)

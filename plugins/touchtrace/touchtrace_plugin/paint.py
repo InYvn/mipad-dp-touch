@@ -102,7 +102,8 @@ def render(c,surface,image,pose,grid=False,alpha=1.):
         Q.CGContextScaleCTM(c,*surface.scale)
         Q.CGContextRotateCTM(c,-math.radians(surface.turn))
         a,b = surface.size
-        Q.CGContextTranslateCTM(c,(pose.cx-.5)*a,(pose.cy-.5)*b)
+        cx,cy = surface.center
+        Q.CGContextTranslateCTM(c,pose.cx*a-cx,pose.cy*b-cy)
         Q.CGContextScaleCTM(c,-1. if pose.flip else 1.,1.)
         Q.CGContextRotateCTM(c,-math.radians(pose.angle))
         p,q = pose.rect(image.size,surface.size)[2:]

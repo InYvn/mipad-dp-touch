@@ -85,26 +85,26 @@ PREVIEWS = [
     },
     {
         "access": "只读取你选的 PNG、JPEG 或内置线稿。手动显示在平板上，底图不接收操作。不会截屏或保存副本，屏幕共享时可能看见底图。",
-        "asset": "touchtrace-plugin-0.1.0.zip",
-        "blurb": "叠一张半透明参考图，直接在下方软件里描画。可随数位板书写区对齐。",
+        "asset": "touchtrace-plugin-0.2.0.zip",
+        "blurb": "在平板上叠一张半透明参考图。数位板模式下，底图跟随画布导航放大和定位。",
         "brand": "TouchTrace",
         "entry": "touchtrace_plugin",
         "files": {
-            "plugin.json": "32df272bc633b27ad8a412f73b332ace42c328e3fe2b99309ca5582b8cf90031",
-            "touchtrace_plugin/__init__.py": "eb3ece543d551fd2a94a098c5f8eea0f07a7f75f11ee5e6e429c923d4a62febb",
+            "plugin.json": "a9e282477069970771fa48445b2ab72a6a2097ad8dc10a5875498cb714c310ac",
+            "touchtrace_plugin/__init__.py": "9decd83fd0464b9c6226d37ea24f9cbf7f26a013f31949d8f8357306f9cfd63f",
             "touchtrace_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
-            "touchtrace_plugin/geometry.py": "fc3ca6f63b79fc3819990698d752e1303078d392ce55c533b21975c72f4bcaad",
-            "touchtrace_plugin/paint.py": "cdc442cd644db5282e2e2d34d5dda0f88138b265fd4452d028184c579562fe0d",
+            "touchtrace_plugin/geometry.py": "ead1998f7d3dafeee56667d73fb347490515f8662c9d19235861be41e377cf1b",
+            "touchtrace_plugin/paint.py": "6c4a43774f12e6d56c775d2ac547143fc2407e17c3a56956401f380461668143",
             "touchtrace_plugin/reference.py": "fb73fe452ae8d28254f6e180ef4e8039212e62cc62b29ee0877f6d69afe4b1bc",
             "touchtrace_plugin/views.py": "591d08028bc4306608411afcbb515b5342269babd164fbff5fb2115d72a0c159"
         },
         "id": "touchtrace",
         "min_host": "2.4.1",
         "name": "透写台",
-        "sha256": "66d9de926876b7aec9dbfa4718f55215e3cef63ab64fec5fdc43800ae65dcc7b",
-        "size": 45932,
+        "sha256": "98cceb186da01c7dd0b772b862c0629a35550a9f9d6f49e4d8195e5dc56137b4",
+        "size": 48039,
         "source": "preview",
         "symbol": "square.on.square",
-        "version": "0.1.0"
+        "version": "0.2.0"
     }
 ]
