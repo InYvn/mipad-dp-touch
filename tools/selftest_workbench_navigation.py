@@ -8,12 +8,14 @@ import AppKit as A
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import dptouch_window as W
 import dptouch_mirror as MIRROR
+from dptouch_brightness import BrightnessProbe
 
 
 class App:
     cfg = {}
     enabled = False
     mirror_preview = MIRROR.Preview()
+    brightness_probe = BrightnessProbe()
 
     def target_choices(self):
         return [('auto', '自动')]
@@ -69,6 +71,11 @@ assert w.page == 'general'
 for page in ('appearance', 'display', 'touch', 'gestures', 'permissions', 'runtime'):
     click('nav_' + page)
     assert w.page == page
+    if page == 'display':
+        assert not w.c['dp_brightness_check'].isEnabled()
+        assert not w.c['dp_dim'].isEnabled() and not w.c['mirror_action'].isEnabled()
+        assert w.c['mirror_measure'].isHidden()
+        assert not w.app.brightness_probe.child
 click('tab_device')
 assert w.page == 'overview' and 'nav_runtime' not in w.c
 click('tab_settings')

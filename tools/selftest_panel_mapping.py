@@ -171,6 +171,15 @@ class BridgeMappingTests(unittest.TestCase):
     def types(self):
         return [Q.CGEventGetType(e) for e in self.events]
 
+    def test_screen_poll_is_outside_the_hid_lock(self):
+        with patch.object(D, "displays", side_effect=lambda: (
+                self.assertFalse(self.eng._lk._is_owned()) or self.infos)) as read:
+            self.infos[0]['rotation'] = 180
+            snapshot = self.eng.refresh_displays()
+            read.assert_called_once_with()
+            self.assertEqual(snapshot[0]['rotation'], 180)
+            self.assertEqual(self.eng.panel_map.angle, 180)
+
     def test_pro_pen_all_event_fields_follow_rotation_and_offset(self):
         self.eng.update(panel_rotation=90)
         self.pen(x=.25, y=.75)

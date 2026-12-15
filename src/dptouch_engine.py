@@ -518,6 +518,13 @@ class Engine(object):
         self.b.scroll_flip = self._flip()
         self._rc_log = self.b.rc_hold_dt
 
+    def refresh_displays(self):
+        """Main-thread poll. Never hold the HID lock across screen enumeration."""
+        infos = DP.input_displays()
+        with self._lk:
+            self._sync_target(infos)
+        return infos
+
     def _sync_target(self, infos=None):
         """按配置算出「光标基准屏」并下发给 Bridge。
 

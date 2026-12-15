@@ -3451,8 +3451,10 @@ class SettingsWindow(_Pane):
             self.c["edid_status2"].setStringValue_(t2)
             # 助手缺失时校正开关灰掉 (特性安全禁用, 不影响笔桥接)
             if "edid_correct" in self.c:
-                self.c["edid_correct"].setEnabled_(bool(es.get("helper_ok")))
+                busy = a.mirror_preview.busy
+                self.c["edid_correct"].setEnabled_(bool(es.get("helper_ok")) and not busy)
                 self.c["edid_correct"].setToolTip_(
+                    "结束临时显示模式后可调整" if busy else
                     None if es.get("helper_ok") else "原生助手未打包或无法执行")
 
         # 窗口起来了却还没成为 key: 再抢几次(菜单收起那一刻的激活请求系统会忽略)。

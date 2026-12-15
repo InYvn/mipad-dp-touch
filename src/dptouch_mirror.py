@@ -225,6 +225,17 @@ class Preview:
         self.channel.close()
         self.channel = None
 
+    def wait_for_exit(self):
+        """Give the child time to release its app-only layout before shutdown.
+
+        Normal AppKit actions always use the asynchronous tick instead.
+        """
+        if self.phase == 'stopping' and self.proc is not None:
+            try:
+                self.proc.wait(timeout=1.)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # The socket is closed, so the worker cannot keep a layout.
+
     def tick(self):
         if not self.busy:
             return

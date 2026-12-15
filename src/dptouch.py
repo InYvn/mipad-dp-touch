@@ -2174,34 +2174,40 @@ class DPApp(NSObject):
             self.set_target(_v)
         # Display reconnect/HiDPI can change bounds without a HID device callback
         # or a preference edit. Refresh the existing Bridge, never restart input.
-        with self.engine._lk:
-            self.engine._sync_target()
+        panel_infos = self.engine.refresh_displays()
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         if self.brightness_probe.child is not None:
             self.brightness_probe.tick(self.function_keys.panel_display_id() if self.enabled else None)
         PEN_GUIDE.tick(self)
-        self._tick_panel_audio()
+        self._tick_panel_audio(panel_infos)
         self._tick_wake(st)
         self._tick_unlock(st)
         self._tick_lock(st)
         self.mi_status.setTitle_(self.engine.status_line_short())
         self._reflect()
-        self.win.refresh(st)         # 窗口没开时它自己会立刻返回
+        dirty = self._disp_tick == 0 and self.win.is_visible()
         self._sync_display()
+        self.win.refresh(st, force=dirty)  # 布局变化后先刷新档位缓存，再更新窗口
         self._sync_target_menu()
         self._upd_tick()             # 检查更新: 排期 + 取后台结果
         self._plug_tick()            # 插件: 安装进度 + 焦点跟随
-        # 位置校正控制器: 按三个开关的现状推进状态机 (应用/恢复/拓扑重应用/退避)。
-        # 内部全部短路, 不会在每秒 tick 上反复 apply。
+        self._tick_position()
+        self._poll_calibration()
+
+    @objc.python_method
+    def _tick_position(self):
+        """Keep EDID reprobes separate from temporary layouts and DDC queries."""
         try:
             self.edid.set_desired(self.enabled,
                                   self.native_touch_active(),
                                   bool(self.cfg.get("edid_correct")))
-            self.edid.tick()
+            # Do not drop an existing guard. After the worker exits the
+            # ordinary tick rechecks identity before applying or restoring.
+            if not self.mirror_preview.busy and self.brightness_probe.child is None:
+                self.edid.tick()
         except Exception as e:
             log("EDID 控制器异常: %r" % (e,))
-        self._poll_calibration()
 
     @objc.python_method
     def _sync_display(self, force=False):
@@ -2255,16 +2261,16 @@ class DPApp(NSObject):
     # ---------------- 动作 ----------------
 
     @objc.python_method
-    def _tick_panel_audio(self):
+    def _tick_panel_audio(self, panel_infos=None):
         enabled = self.enabled and not self._quitting and self.cfg.get("dp_audio_follow") is True
         connected = False
         if enabled:
             try:
-                panel, _ = DP.pick_target(infos=DP.input_displays())
+                panel, _ = DP.pick_target(infos=DP.input_displays() if panel_infos is None else panel_infos)
                 connected = bool(panel and DP.match_kind(panel) == "known")
             except Exception:
                 return  # a transient display enumeration error is not an unplug
-        self.dp_audio.tick(enabled, connected, self.cfg.get("dp_audio_output", AUDIO.AUTO))
+        self.dp_audio.observe_display(enabled, connected, self.cfg.get("dp_audio_output", AUDIO.AUTO))
 
     @objc.python_method
     def set_panel_audio(self, follow, output):
@@ -2275,10 +2281,24 @@ class DPApp(NSObject):
         save_cfg(self.cfg)
         self._tick_panel_audio()
 
+    @objc.python_method
+    def _end_panel_session(self, *, exiting=False):
+        # A failed window cleanup must not prevent other independent handbacks.
+        for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
+                                    ("亮度查询", self.brightness_probe.cancel, ()),
+                                    ("临时布局", self.mirror_preview.stop, ()),
+                                    ("调光层", self.function_keys.sync, (False,)),
+                                    ("声音输出", self.dp_audio.stop, ())):
+            try:
+                cleanup(*args)
+            except Exception as e:
+                log("清理%s失败: %r" % (name, e))
+        if exiting:
+            self.mirror_preview.wait_for_exit()
+
     def audioWillTerminate_(self, notification):
-        self.brightness_probe.cancel()
-        self.dp_audio.stop()
-        self.mirror_preview.stop()
+        if not self._quitting:
+            self._end_panel_session(exiting=True)
 
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
@@ -2316,22 +2336,13 @@ class DPApp(NSObject):
             if rc != 0:
                 self._first_run_guide(rc)
         else:
-            PEN_GUIDE.discard(self)
-            self.brightness_probe.cancel()
-            self.mirror_preview.stop()
-            self.function_keys.sync(False)
-            self.dp_audio.stop()
+            self._end_panel_session()
             self.engine.stop()
         self.cfg["enabled"] = self.enabled
         save_cfg(self.cfg)
         self._reflect()
         # 暂停时通知控制器恢复本会话持有的校正，并核对结果。
-        try:
-            self.edid.set_desired(self.enabled, self.native_touch_active(),
-                                  bool(self.cfg.get("edid_correct")))
-            self.edid.tick()
-        except Exception as e:
-            log("EDID 控制器推进失败: %r" % (e,))
+        self._tick_position()
 
     def actClearCounters_(self, sender):
         self.engine.zero_counters()      # 连 Bridge 的计数一起清 (HID 线程在动那批字段)
@@ -2679,6 +2690,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        self._disp_tick = self._tgt_tick = 0
         PEN_GUIDE.discard(self)
         self.brightness_probe.cancel()
         self.function_keys.sync(False)
@@ -2762,8 +2774,7 @@ class DPApp(NSObject):
             return False
         self._apply(touch_mode=mode, legacy_touch_ack=bool(mode == "legacy" and acknowledged))
         self.edid.reconfigure()
-        self.edid.set_desired(self.enabled, self.native_touch_active(), bool(self.cfg.get("edid_correct")))
-        self.edid.tick()
+        self._tick_position()
         return True
 
     @objc.python_method
@@ -2786,12 +2797,7 @@ class DPApp(NSObject):
             return
         self._apply(edid_correct=on)
         self.edid.reconfigure()
-        try:
-            self.edid.set_desired(self.enabled, self.native_touch_active(),
-                                  bool(self.cfg.get("edid_correct")))
-            self.edid.tick()          # 立即推一次 (开关/退出/恢复都是马上执行)
-        except Exception as e:
-            log("EDID 控制器推进失败: %r" % (e,))
+        self._tick_position()
         log("位置校正 -> %s" % ("开" if on else "关"))
         try:
             self.win.refresh(force=True)
@@ -2845,7 +2851,7 @@ class DPApp(NSObject):
     def actRelaunch_(self, sender=None):
         """重启本程序 —— 授权后 TCC 要求新进程才生效, 这一步本来要用户自己去退出再打开。"""
         log("重启: 由设置窗口里的「立即重启」触发")
-        self.dp_audio.stop()
+        self._end_panel_session(exiting=True)
         try:
             self.edid.shutdown("重启")
         except Exception as e:
@@ -3576,8 +3582,8 @@ class DPApp(NSObject):
             self._warn("更新失败", "写安装脚本失败：%s" % e)
             return
         log("更新: 交给后台脚本换包 (本进程 pid %d) -> %s" % (os.getpid(), script))
+        self._end_panel_session(exiting=True)
         try:
-            self.dp_audio.stop()
             self.edid.shutdown("更新换包")
         except Exception as e:
             log("EDID 控制器退出失败: %r" % (e,))
@@ -3693,12 +3699,8 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
-        self.brightness_probe.cancel()
-        self.mirror_preview.stop()
-        PEN_GUIDE.discard(self)
-        self.dp_audio.stop()
+        self._end_panel_session(exiting=True)
         self.function_keys.focus.cancel()
-        self.function_keys.sync(False)
         try:
             self._wake.close()
         except Exception:

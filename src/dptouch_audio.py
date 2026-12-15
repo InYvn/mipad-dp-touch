@@ -154,6 +154,7 @@ class AudioFollow:
         self._reset()
 
     def _reset(self):
+        self._missing = False
         self.session = None
         self.before = ''
         self.held = ''   # last confirmed app-selected route, retained during a rebind
@@ -208,6 +209,21 @@ class AudioFollow:
         finally:
             self._reset()
             self.message = message or '未开启'
+
+    def observe_display(self, enabled, connected, preferred=AUTO):
+        """Ignore one missing screen sample during a mode change or EDID refresh.
+
+        A single empty list must not erase a manual headphone choice or send
+        audio back to the speakers while a mirror group is being recreated.
+        Disabling the feature and stopping the app remain immediate.
+        """
+        if enabled and not connected and self.session is not None and not self._missing:
+            self._missing = True
+            if self.phase == 'waiting':
+                self.target = ''
+            return
+        self._missing = False
+        self.tick(enabled, connected, preferred)
 
     def tick(self, enabled, connected, preferred=AUTO):
         try:

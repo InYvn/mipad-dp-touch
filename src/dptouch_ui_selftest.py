@@ -283,6 +283,8 @@ def verify_native_controls(app, report):
                 assert '已切换' in win.c['dp_audio_status'].stringValue()
                 panels.return_value = []
                 app._tick_panel_audio()
+                backend.request.assert_called_once_with(screen, speaker.key)
+                app._tick_panel_audio()
                 backend.request.assert_called_with(speaker, screen.key)
                 toggle.setState_(0)
                 fire(toggle)

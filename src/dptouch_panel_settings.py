@@ -206,6 +206,8 @@ def mirror_action(owner):
     elif app.enabled and not app._quitting:
         if owner.mode_panel.isVisible():
             owner.mode_panel.orderOut_(None)
+        app.brightness_probe.cancel()
+        GUIDE.discard(app)
         app.mirror_preview.start(owner._mirror_pair)
         if app.mirror_preview.busy:
             app._disp_tick = 0

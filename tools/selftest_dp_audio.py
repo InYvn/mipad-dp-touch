@@ -119,6 +119,38 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(audio.live, HEADSET.key)
             self.assertEqual(audio.writes, before)
 
+    def test_display_transition_cannot_override_manual_headphones(self):
+        observe = self.follow.observe_display
+        for _ in range(3):
+            observe(True, True)
+        self.audio.live = HEADSET.key
+        for connected in (True, False, True, False, True, True, True):
+            observe(True, connected)
+        self.assertEqual(self.audio.live, HEADSET.key)
+        self.assertEqual(len(self.audio.writes), 1)
+        self.assertEqual(self.follow.phase, 'done')
+        observe(True, False)
+        observe(True, False)
+        self.assertIsNone(self.follow.session)
+
+    def test_one_missing_frame_neither_switches_nor_restores(self):
+        observe = self.follow.observe_display
+        for connected in (True, False, True):
+            observe(True, connected)
+        self.assertFalse(self.audio.writes)
+        for connected in (True, True, False, True, False):
+            observe(True, connected)
+        self.assertEqual(len(self.audio.writes), 1)
+        self.assertEqual(self.audio.live, MI.key)
+        observe(True, False)
+        self.assertEqual(self.audio.live, SPEAKER.key)
+
+    def test_explicit_stop_skips_display_grace(self):
+        self.attach()
+        self.follow.observe_display(False, False)
+        self.assertEqual(self.audio.live, SPEAKER.key)
+        self.assertIsNone(self.follow.session)
+
     def test_an_already_selected_tablet_is_not_owned(self):
         self.audio.live = MI.key
         self.attach()
