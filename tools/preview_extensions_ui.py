@@ -357,6 +357,104 @@ def ink(base, out, suffix):
     print("PASS", "TouchInk", suffix)
 
 
+def whiteboard_session(mod,ctl,b,event,base,out,suffix,save):
+    """Use menu choices, a private local file and the two real off-screen buffers."""
+    pdf = ctl.deck
+    with patch.object(mod.MDPTouchStage,"board_menu") as choice:
+        click(b["board"])
+        assert ctl.other is pdf and ctl.deck.whiteboard and not ctl.unsaved
+        assert b["draft"].caption=="保存" and b["next"].isEnabled()
+        for width,height in (mod.V.MIN_SIZE,(744,1080),mod.V.SIZE):
+            ctl.win.setContentSize_(A.NSMakeSize(width,height))
+            ctl.arrange()
+            validate_buttons(b,ctl.view)
+            if width==650:
+                render(ctl.view,out,"touchstageBoardSmall"+suffix)
+        click(b["pen"])
+        ctl.input("begin",event(.22,.3))
+        ctl.input("move",event(.72,.7))
+        ctl.input("end",event(.72,.7))
+        assert ctl.unsaved and ctl.deck.dirty
+        assert not ctl.thumb.isHidden()
+        ctl.thumb.mouseDown_(Mock(clickCount=lambda:1))
+        ctl.thumb.mouseDown_(Mock(clickCount=lambda:2))
+        assert ctl.deck.index==1 and len(ctl.deck)==2
+        choice.return_value="sizep"
+        click(b["demo"])
+        assert ctl.deck.sheet.shape=="p"
+        choice.return_value="paperr"
+        click(b["demo"])
+        assert ctl.deck.sheet.paper=="r"
+        click(b["board"])
+        assert ctl.unsaved and ctl.deck is pdf and not ctl.deck.dirty
+        click(b["board"])
+        assert ctl.deck.index==1 and ctl.deck.boards[0].strokes
+        save.return_value = str(Path(base)/("live-"+suffix+".mdpboard"))
+        click(b["draft"])
+        assert not ctl.unsaved and len(mod.N.Notebook.load(save.return_value))==2
+        choice.return_value="copy"
+        click(b["demo"])
+        assert ctl.deck.index==2 and len(ctl.deck)==3 and ctl.unsaved
+        with patch.object(mod.C,"alert",return_value=0):
+            choice.return_value="new"
+            click(b["open"])
+            assert len(ctl.deck)==3 and not ctl.unsaved
+        choice.return_value="new"
+        click(b["open"])
+        assert len(ctl.deck)==1 and not ctl.unsaved
+        sample = Path(__file__).resolve().parents[1]/"assets/plugin-previews/勾股练习.mdpboard"
+        panel = Mock()
+        panel.runModal.return_value = A.NSModalResponseOK
+        panel.URL.return_value = A.NSURL.fileURLWithPath_(str(sample))
+        with patch.object(mod.A,"NSOpenPanel") as dialog:
+            dialog.openPanel.return_value=panel
+            choice.return_value="open"
+            click(b["open"])
+        assert len(ctl.deck)==3 and ctl.deck.sheet.paper=="g"
+        validate_buttons(b,ctl.view)
+        render(ctl.view,out,"touchstageBoard"+suffix)
+        click(b["next"])
+        render(ctl.view,out,"touchstageBoardNext"+suffix)
+        click(b["board"])
+        assert ctl.deck is pdf and ctl.other.index==1
+        save.return_value = None
+
+
+def board_on_air(mod,ctl,b,out,suffix):
+    """An immutable hold survives a PDF/board switch in both directions."""
+    original = ctl.deck
+    click(b["hold"])
+    frozen = ctl.output()
+    assert not frozen.whiteboard
+    click(b["board"])
+    assert ctl.deck.whiteboard and ctl.output() is frozen and ctl.deck.index==1
+    assert not any(b[k].isEnabled() for k in ("open","save","draft"))
+    assert b["demo"].isEnabled()
+    render(ctl.view,out,"touchstageTeaching"+suffix)
+    click(b["hold"])
+    assert ctl.output() is ctl.deck
+    click(b["hold"])
+    assert ctl.output().whiteboard
+    before = render(ctl.audience,None,"frozen")
+    with patch.object(mod.MDPTouchStage,"board_menu",return_value="papern"):
+        click(b["demo"])
+    assert ctl.deck.sheet.paper=="n"
+    click(b["board"])
+    assert ctl.output().whiteboard and ctl.deck is original
+    after = render(ctl.audience,out,"touchstageBoardHeld"+suffix)
+    def pixels(rep):
+        return bytes(rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{}))
+    assert pixels(before)==pixels(after)
+    click(b["blank"])
+    click(b["board"])
+    assert ctl.blank
+    click(b["blank"])
+    assert pixels(render(ctl.audience,None,"frozen"))==pixels(before)
+    click(b["board"])
+    click(b["hold"])
+    assert ctl.output() is original and ctl.deck is original and ctl.unsaved
+
+
 def stage(base, out, suffix):
     mod = plugin("touchstage",base)
     ctl = mod.create()
@@ -444,6 +542,7 @@ def stage(base, out, suffix):
                               return_value=mod.T.Draft.load(draft_path,ctl.deck.surface)):
                 click(b["draft"])
             assert ctl.deck.boards is not before and ctl.deck.board.strokes and not ctl.unsaved
+            whiteboard_session(mod,ctl,b,event,base,out,suffix,save)
             layout.return_value = dict(LAYOUT,mirrored=True)
             ctl.tick()
             assert not b["start"].isEnabled() and "镜像" in ctl.status()
@@ -467,6 +566,7 @@ def stage(base, out, suffix):
                 assert ctl.output().index==0
                 click(b["hold"])
                 assert ctl.output().index==1
+                board_on_air(mod,ctl,b,out,suffix)
                 assert ctl.key(53,False) and not ctl.live
                 ctl.live = LAYOUT
                 ctl.suspend("display")

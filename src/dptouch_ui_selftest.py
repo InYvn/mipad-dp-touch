@@ -47,7 +47,20 @@ def verify_preview_files(pid, mod, ctl):
                 pass
             result = mod.D.Deck(path)
             assert result.sizes==ctl.deck.sizes and not mod.D._has_empty_offset(path)
-            return "ink draft + 3-page PDF round trip"
+            paper = mod.N.Notebook()
+            paper.board.strokes = board.strokes
+            paper.insert()
+            paper.style(shape="p",paper="d")
+            editable = Path(tmp)/"lesson.mdpboard"
+            paper.save(editable)
+            book = mod.N.Notebook.load(editable)
+            assert book.board.strokes and len(book)==2 and book.sheets==paper.sheets
+            static = Path(tmp)/"lesson.pdf"
+            publish = mod.D.Export(book,static)
+            while not publish.step():
+                pass
+            assert mod.D.Deck(static).sizes==paper.sizes
+            return "ink draft + 3-page PDF + 2 editable whiteboard pages"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

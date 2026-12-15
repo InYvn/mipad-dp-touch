@@ -12,6 +12,7 @@ MIN_SIZE = (650,490)
 SIZE = (1080,662)
 ACTIONS = {
     "demo": ("练习稿", "ghost"), "open": ("打开 PDF…", "plain"),
+    "board": ("切到白板", "plain"),
     "save": ("导出副本…", "plain"), "start": ("开始放映", "primary"),
     "prev": ("上一页", "plain"), "next": ("下一页", "plain"),
     "pages": ("跳至页面", "ghost"), "marked": ("批注索引", "plain"),
@@ -22,8 +23,14 @@ ACTIONS = {
 
 def layout(w,h):
     top = h-68
-    r = dict(start=(w-126,h-51,110,36), save=(w-234,h-51,100,36),
-             open=(w-342,h-51,100,36), demo=(w-410,h-51,60,36))
+    compact = w<790
+    r = {}
+    cursor = w-16
+    widths = (88,80,84,68,57) if compact else (110,100,100,79,65)
+    for key,width in zip(("start","save","open","board","demo"),widths):
+        cursor -= width
+        r[key] = cursor,h-51,width,36
+        cursor -= 5 if compact else 8
     text = {}
     if h > w*1.12 or w < 784:
         sh = 142 if h > 600 else 114
@@ -114,20 +121,25 @@ class MDPStageWorkspace(A.NSView):
         C.box(C.R(x,y,cw,ch),14,C.rgb(0x15171C if night else 0x222632))
         accent = C.rgb(0xF45E4A if ctl.live else ACCENT)
         C.box(C.R(17,h-51,36,36),11,accent)
-        C.symbol("play.rectangle",C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
-        title_end = w-350 if ctl.controls["demo"].isHidden() else w-414
-        C.text(ctl.deck.title,C.R(64,h-34,title_end-64,23),16,bold=True)
+        C.symbol("pencil.and.outline" if ctl.deck.whiteboard else "play.rectangle",
+                 C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
+        first = "board" if ctl.controls["demo"].isHidden() else "demo"
+        title_end = g["controls"][first][0]-6
+        title = ("•  " if ctl.deck.dirty else "")+ctl.deck.title
+        C.text(title,C.R(64,h-34,title_end-64,23),16,bold=True)
         C.text(ctl.status(),C.R(64,h-54,title_end-64,20),11.5,
                color=accent if ctl.live and not night else quiet)
         text = g["text"]
         upcoming = ctl.deck.index+1 < len(ctl.deck)
-        C.text("下一页预览" if upcoming else "已到最后一页",C.R(*text["peek"]),12,bold=True)
+        caption = "下一页预览" if upcoming else "加一页" if ctl.can_append() else "已到最后一页"
+        C.text(caption,C.R(*text["peek"]),12,bold=True)
         if upcoming:
             C.text(str(ctl.deck.index+2).zfill(2),C.R(*text["peek"]),12,
                    align="right",mono=True,color=quiet)
         else:
             C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
-            C.symbol("checkmark.circle",C.R(*g["thumb"]),28,quiet)
+            C.symbol("plus.rectangle" if ctl.can_append() else "checkmark.circle",
+                     C.R(*g["thumb"]),28,quiet)
         C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
         if text["hint"]:
             C.text("← → 翻页    Esc 结束放映",C.R(*text["hint"]),11,color=quiet,align="center")
@@ -180,11 +192,13 @@ class MDPStagePage(A.NSView):
             C.text(ctl.deck.board.notice,box,12,color=C.rgb(0xFFFFFF),align="center")
 
     def acceptsFirstMouse_(self, event):
-        return self.role == "stage"
+        return self.role in ("stage","thumb")
 
     def mouseDown_(self, event):
         if self.role == "stage" and self.owner:
             self.owner.input("begin", event)
+        elif self.role=="thumb" and self.owner and event.clickCount()==1:
+            self.owner.performAction_(self.owner.controls["next"])
         elif self.role == "audience" and self.owner and event.clickCount() == 2:
             self.owner.stop()
 

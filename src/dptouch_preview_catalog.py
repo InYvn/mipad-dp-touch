@@ -51,14 +51,14 @@ PREVIEWS = [
         "version": "0.2.0"
     },
     {
-        "access": "读取你选择的 PDF、笔迹文件和内置练习稿。确认后再放映。可手动保存独立笔迹或带批注的 PDF 副本。",
+        "access": "读取你选择的 PDF、白板、笔迹文件和内置练习稿。确认后再放映。可手动保存可编辑白板、独立笔迹或静态 PDF 副本。",
         "asset": "touchstage-plugin-0.2.0.zip",
-        "blurb": "用平板或 Mac 控场，观众屏显示当前页和批注。支持单屏预演。",
+        "blurb": "用平板或 Mac 控场，放映 PDF、讲解白板和实时笔迹。支持单屏预演。",
         "brand": "TouchStage",
         "entry": "touchstage_plugin",
         "files": {
-            "plugin.json": "145a50b6c24427b70c495ea8fbbbd023b2e26bd83d9e519fed3b102066710b90",
-            "touchstage_plugin/__init__.py": "e26a38d21586b8e11644bb9910fd7052980d25fc9fb2301d3290dcfeb0dfd98a",
+            "plugin.json": "ecbe5da483aa865494b9feff12489d408c23aa79e09844e607acca96d06dcdc0",
+            "touchstage_plugin/__init__.py": "9d99ef1611fad38ca186914c4a219a1586f07acda50aad18ffe1c3569003be3e",
             "touchstage_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchstage_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchstage_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
@@ -68,13 +68,13 @@ PREVIEWS = [
             "touchstage_plugin/notebook.py": "433179dbc0d7cc2d11c814f5156246da673c06f9841c1c88749dfa8e5b6b9083",
             "touchstage_plugin/practice.pdf": "0287205899ce589a9ce2291f0b25b71f4f4237960d9429341e8953b7b7bf5a8c",
             "touchstage_plugin/session.py": "e97d9ee66d3b5183f6a51684f9e7908d7c9d3165e4478306e82555048d4abddb",
-            "touchstage_plugin/views.py": "592e4f031523e418ef0a05373667583831627d543dbd7745b1bd1f06b8e55433"
+            "touchstage_plugin/views.py": "57dde37f142d10f42648af31e1c31ed0778eb584475ab3080c36548ae98483d3"
         },
         "id": "touchstage",
         "min_host": "2.4.1",
         "name": "双屏演示",
-        "sha256": "29cfa4809d98f91f6f3ccb65998dfb0f4dce4e4eca2ee497a03f5b5fef64fbda",
-        "size": 133606,
+        "sha256": "6b076b354909a355dd5e6bc064ee9d5cfba0134175fb16c4d48c5f9e4329f0b0",
+        "size": 142432,
         "source": "preview",
         "symbol": "play.rectangle",
         "version": "0.2.0"
