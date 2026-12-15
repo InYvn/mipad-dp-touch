@@ -111,6 +111,15 @@ import dptouch_workbench, dptouch_workbench_art, dptouch_preferences
 import dptouch_event_source, dptouch_gesture_bridge, dptouch_function_keys, dptouch_focus
 import dptouch_autostart, dptouch_update, dptouch_mode, hid_bridge
 import dptouch_edid as ED
+from pathlib import Path
+from itertools import product
+import dptouch_host
+for family in dptouch_host.FAMILIES:
+    for state in product((False, True), repeat=3):
+        for name in dptouch_workbench._layers(family, *state):
+            path = Path("assets/workbench") / (name + ".png")
+            if not path.is_file() or not path.stat().st_size:
+                sys.exit("!! 缺少工作台素材 " + str(path))
 # 模块能导入 + 纯逻辑可用 (不碰显示器): 非法 EDID 必须被拒
 try:
     ED.validate(b"\x00" * 128)
@@ -176,12 +185,16 @@ echo "==> PyInstaller 打包"
   --paths src \
   --add-data "$PWD/docs/logo.png:." \
   --add-data "$PWD/assets/dpinwindow.jpg:assets" \
+  --add-data "$PWD/assets/workbench:assets/workbench" \
   --add-binary "$PWD/$NATIVE_OUT/vedid:." \
   --distpath dist-pyi --workpath build-pyi --specpath build-pyi \
   src/dptouch.py 2>&1 | tail -4
 
 BUILT="dist-pyi/MipadDPTouch.app"
 [ -d "$BUILT" ] || { echo "!! 打包失败: $BUILT 不存在" >&2; exit 1; }
+for plate in assets/workbench/*.png; do
+  [ -s "$BUILT/Contents/Resources/$plate" ] || { echo "!! 设备工作台缺少 $plate" >&2; exit 1; }
+done
 
 # 助手必须真进了 bundle, 且是能跑的二进制 (签名后要能再执行 selftest)
 HELPER_IN_BUNDLE="$(cd "$BUILT/Contents" 2>/dev/null && find . -name vedid -type f | head -1 | sed 's#^\./##')"

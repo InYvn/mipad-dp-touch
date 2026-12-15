@@ -492,14 +492,14 @@ class _NavButton(NSButton):
         self.setNeedsDisplay_(True)
 
     def drawRect_(self, rect):
-        r = 11.0
+        r = 9.0 if self.tab else 11.0
         path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r)
         if self.tab:
             # 顶部目的地: 选中 = 白底浮起, 未选中融进灰色轨道 (设计稿的分段控件)
             if self.state():
-                _color("windowBackgroundColor").set()
+                (rgba(.32, .32, .34) if _is_dark() else NSColor.whiteColor()).set()
                 path.fill()
-                _line2().set()
+                _line().set()
                 path.setLineWidth_(1.0)
                 path.stroke()
             elif self._hover:
@@ -1820,10 +1820,10 @@ class SettingsWindow(_Pane):
         tab_w = 94
         tx = (W - tab_w * 3) / 2
         active = top_destination(self.page)
-        track = _line2().colorWithAlphaComponent_(0.18)
+        track = _line2().colorWithAlphaComponent_(0.065 if _is_dark() else 0.055)
         bg = _fill_view(self._r(tx - 3, 8, 3 * tab_w + 6, 38), track, ident="line")
         bg.setWantsLayer_(True)
-        bg.layer().setCornerRadius_(10.0)
+        bg.layer().setCornerRadius_(12.0)
         bg.layer().setMasksToBounds_(True)
         v.addSubview_(bg)
         for i, (key, icon, title) in enumerate(TOP_TABS):
@@ -3390,8 +3390,8 @@ class SettingsWindow(_Pane):
             running = bool(get("running")) and get("rc") == 0
             self.c["toolbar_status"].setStringValue_("● 后台运行中" if running else
                                                      "○ 等待权限" if a.enabled else "○ 桥接已暂停")
-            self.c["toolbar_status"].setTextColor_(_color("systemGreenColor" if running else
-                                                         "secondaryLabelColor"))
+            green = rgba(.38, .89, .67) if _is_dark() else rgba(.03, .44, .29)
+            self.c["toolbar_status"].setTextColor_(green if running else _color("secondaryLabelColor"))
         for key, text in (("ov_mode", mode_main), ("ov_mode_detail", mode_detail),
                           ("ov_hero", "设备已连接。" if get("devices") else "等待设备接入。"),
                           ("sum_scope", "当前笔与手指手势配置" if route == "legacy" else "当前笔手势配置"),
