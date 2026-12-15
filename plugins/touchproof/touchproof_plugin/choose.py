@@ -26,6 +26,26 @@ def page_number(value,limit):
     return int(value)-1
 
 
+def review_file(action):
+    loading = action=="rload"
+    pdf = action=="rpdf"
+    panel = A.NSOpenPanel.openPanel() if loading else A.NSSavePanel.savePanel()
+    panel.setAllowedFileTypes_(["pdf" if pdf else "mdpproof"])
+    if loading:
+        panel.setTitle_("打开校对草稿")
+        panel.setCanChooseDirectories_(False)
+        panel.setAllowsMultipleSelection_(False)
+        panel.setMessage_("只载入与当前 A、B 原文件一致的校对草稿。")
+    else:
+        panel.setNameFieldStringValue_("双屏校对单.pdf" if pdf else "双屏校对.mdpproof")
+        panel.setMessage_("包含所有记录、两版框内图像和文字意见，包括已核对的条目。"
+                          if pdf else "保存匹配信息、页码、区域、处理状态和文字意见。重新打开时需原文件。")
+    if panel.runModal()!=A.NSModalResponseOK:
+        return None
+    url = panel.URL()
+    return str(url.path()) if url and url.isFileURL() else None
+
+
 def pages(order):
     prompt = A.NSAlert.alloc().init()
     prompt.setMessageText_("指定两版对应的页码")

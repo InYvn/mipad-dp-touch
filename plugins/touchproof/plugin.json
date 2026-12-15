@@ -3,11 +3,11 @@
   "name": "双屏校对",
   "brand": "TouchProof",
   "entry": "touchproof_plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": 1,
   "min_host": "2.4.1",
   "symbol": "square.split.2x1",
-  "blurb": "主屏放原稿，平板看改稿。两屏同步翻页和放大，滑动分界线或逐处核对差异。",
-  "access": "只读打开你选择的 PDF、PNG 或 JPEG。手动确认后在主屏和平板显示。只在内存中进行图像对照，不截图，不写入原稿或保存文件记录。",
+  "blurb": "主屏放原稿，平板核对改稿。圈出改动、写意见，导出带局部对照的 PDF 校对单。",
+  "access": "只读打开所选的 PDF、图片和校对草稿。确认后双屏显示。未存意见可在本次运行中恢复。仅按需保存草稿或含两版局部画面的 PDF，不截图，不修改原稿。",
   "shared": ["_chrome.py"]
 }

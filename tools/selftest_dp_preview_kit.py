@@ -33,7 +33,7 @@ class PreviewKit(unittest.TestCase):
         self.assertIn("a"*40, guide)
         self.assertIn("b"*64, guide)
         self.assertIn("a"*40, data["tablet/README.md"].decode())
-        self.assertEqual({s for s in data if s.endswith((".mdpnotes", ".mdpboard"))}, set(kit.SAMPLES))
+        self.assertEqual({s for s in data if s.endswith((".mdpnotes", ".mdpboard", ".mdpproof"))}, set(kit.SAMPLES))
         self.assertEqual({s for s in data if s.endswith(".zip")},
                          {"Plugins/" + m["asset"] for m, _ in self.items})
         for meta, blob in self.items:

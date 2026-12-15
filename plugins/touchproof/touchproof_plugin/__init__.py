@@ -12,8 +12,11 @@ from . import sheets as S
 from . import art
 from . import choose
 from . import views as V
+from . import review as Rv
+from . import report
+from . import review_ui as Review
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 
@@ -31,6 +34,8 @@ class MDPTouchProof(A.NSObject):
         self.on_hide = on_hide
         self.win = self.view = self.layout = self.live = None
         self.session = self.gesture = None
+        self.review = self.pending = self.review_job = self.review_timer = None
+        self.reviewing = False
         self.index = self.timer = None
         self.surfaces = ()
         self.choosing = self.placing = self.observing = False
@@ -92,9 +97,10 @@ class MDPTouchProof(A.NSObject):
     @objc.python_method
     def stop_output(self):
         self.live = self.gesture = None
-        for win,_ in self.surfaces:
+        for win,view in self.surfaces:
             win.setAlphaValue_(0.)
             win.orderOut_(None)
+            V.RV.clear(view)
 
     @objc.python_method
     def discard_filter(self):
@@ -150,7 +156,7 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def start(self):
-        if self.live or not self.session.order.complete or not self.win.isVisible():
+        if self.live or self.review_job or not self.session.order.complete or not self.win.isVisible():
             return
         expected = self.layout
         if not self.targets or expected!=SDK.dp_layout():
@@ -161,7 +167,7 @@ class MDPTouchProof(A.NSObject):
         try:
             choice = C.alert("开始双屏校对？",
                 "主屏保留 A 原稿，平板显示 B 改稿。两边都可翻页与放大。滑动对照会在平板上显示两版。"
-                "两屏均可看到文件名，请确认适合展示。按 Esc 结束双屏。",
+                "两屏均可看到文件名和校对标记，文字意见只在平板编辑。按 Esc 结束双屏。",
                 ("取消","开始双屏"))
         finally:
             self.choosing = False
@@ -179,6 +185,7 @@ class MDPTouchProof(A.NSObject):
             if ticket!=self.epoch or not self.valid_dual():
                 raise RuntimeError("screen changed")
             self.win.orderOut_(None)
+            V.RV.clear(self.view)
             self.live = expected
             self.placing = False
             self.refresh()
@@ -201,6 +208,9 @@ class MDPTouchProof(A.NSObject):
         if not self.valid_dual():
             self.hide()
             return
+        if self.reviewing:
+            Review.finish_editing(self)
+            self.review.rubber = None
         self.stop_output()
         self.epoch += 1
         self.note = ""
@@ -254,6 +264,8 @@ class MDPTouchProof(A.NSObject):
             # Never mix a real document with the synthetic practice pages.
             docs = [d if d and d.kind!="demo" else None for d in s.docs]
             docs[side] = doc
+            if not Review.replacing(self):
+                return
             self.discard_filter()
             self.session = P.Session(docs)
         except ValueError as e:
@@ -266,6 +278,12 @@ class MDPTouchProof(A.NSObject):
             self.choosing = False
 
 
+    def controlTextDidChange_(self,notification):
+        Review.note(self,notification.object())
+
+    def reviewFrame_(self,timer):
+        Review.progress(self,timer)
+
     def performAction_(self,sender):
         if (self.choosing or self.placing or not self.session or not sender.isEnabled()
                 or sender.isHidden() or not self.presenting(sender.superview())):
@@ -277,7 +295,9 @@ class MDPTouchProof(A.NSObject):
         key = str(sender.identifier())
         s = self.session
         self.note = ""
-        if key=="filter":
+        if key=="book" or self.reviewing:
+            Review.action(self,key)
+        elif key=="filter":
             self.filter_pages()
         elif key in ("open0","open1","align"):
             self.choose(key)
@@ -286,9 +306,13 @@ class MDPTouchProof(A.NSObject):
         elif key=="end":
             self.end()
         elif key=="practice":
+            if not Review.replacing(self):
+                return
             self.discard_filter()
             self.session = P.Session(S.practice_pair())
         elif key=="clear":
+            if not Review.replacing(self,clear=True):
+                return
             self.discard_filter()
             self.session = P.Session((None,None))
         elif key==P.DIFF:
@@ -318,8 +342,14 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def pointer(self,view,phase,p,clicks=1):
-        if (self.choosing or self.timer or not self.presenting(view)
+        if (self.choosing or self.timer or self.review_job or not self.presenting(view)
                 or not all(math.isfinite(t) for t in p)):
+            return
+        if self.reviewing:
+            if self.live and not self.valid_dual():
+                self.hide()
+                return
+            Review.pointer(self,view,phase,p,clicks)
             return
         s = self.session
         if phase=="down":
@@ -360,13 +390,15 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def magnify(self,view,p,delta):
-        if (self.choosing or self.timer or not self.presenting(view) or not math.isfinite(delta)
+        if (self.choosing or self.timer or self.review_job or not self.presenting(view) or not math.isfinite(delta)
                 or not all(math.isfinite(t) for t in p)):
             return
         s = self.session
         hit = art.locate(s,view.role,view.bounds().size,p)
         if hit:
             self.gesture = None
+            if self.reviewing:
+                self.review.rubber = None
             s.camera = s.camera.scale(s.camera.zoom*(1+P.clamp(delta,-.8,1.)),hit[1])
             self.refresh()
 
@@ -377,8 +409,15 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def escape(self):
-        if self.live:
+        if self.review_job:
+            self.note = "已取消收集" if isinstance(self.review_job,Rv.Batch) else "已取消导出"
+            Review.cancel(self)
+            self.refresh()
+        elif self.live:
             self.end()
+        elif self.reviewing:
+            Review.leave(self)
+            self.refresh()
         else:
             self.hide()
 
@@ -390,6 +429,8 @@ class MDPTouchProof(A.NSObject):
         if self.placing or not self.win:
             return
         self.gesture = None
+        if self.reviewing:
+            self.review.rubber = None
         if self.live and not self.valid_dual():
             self.hide()
         else:
@@ -445,6 +486,7 @@ class MDPTouchProof(A.NSObject):
     def hide(self):
         self.epoch += 1
         self.discard_filter()
+        Review.clear(self)
         self.session = self.layout = self.gesture = None
         self.note = ""
         if self.observing:
@@ -468,8 +510,11 @@ class MDPTouchProof(A.NSObject):
     @objc.python_method
     def close(self):
         self.hide()
+        self.pending = None
         if self.win:
             for window,view in (*self.surfaces,(self.win,self.view)):
+                if view.comment is not None:
+                    view.comment.setDelegate_(None)
                 for b in view.controls.values():
                     b.setTarget_(None)
                 view.owner = None

@@ -6,6 +6,7 @@ from . import _chrome as C
 from . import art
 from . import pair as P
 from . import compare as D
+from . import review_views as RV
 
 
 R,rgb,box,text = C.R,C.rgb,C.box,C.text
@@ -113,7 +114,10 @@ class MDPProofCanvas(A.NSView):
         box(R(0,art.BAR,w,h-art.BAR-61),0,rgb(0x8FA3BD,.08))
         try:
             if A.NSMaxY(dirty)>40:
-                art.draw(c.session,self.role,(w,h))
+                art.draw(c.session,self.role,(w,h),review=c.reviewing)
+            if c.reviewing:
+                RV.draw(self,c)
+                return
             s = c.session
             if s.mode!=P.DIFF:
                 shift = s.order.shift
@@ -124,7 +128,8 @@ class MDPProofCanvas(A.NSView):
             warning = s.mismatch or bool(c.note)
             tint = rgb(0xFBD293 if C.dark() else 0x92470B) if warning else dim
             left = 13 if self.controls["filter"].isHidden() else 132
-            text(tip(c,self.role),R(left,7,w-15-left,27),12.5,color=tint,bold=warning,align="center")
+            right = 15 if self.controls["book"].isHidden() else 142
+            text(tip(c,self.role),R(left,7,w-right-left,27),12.5,color=tint,bold=warning,align="center")
         except Exception:
             A.NSColor.windowBackgroundColor().setFill()
             A.NSRectFill(R(0,art.BAR,w,h-art.BAR-61))
@@ -160,6 +165,7 @@ def controls(role,w,h):
     yield "home",w-119,43,63,"100%","恢复全页，清除定位标记"
     yield "plus",w-52,43,35,"＋","同步放大"
     yield "filter",17,5,106,"只看变化页","逐页比较本次配对，两边缺页及比例不同的页面也会保留"
+    yield "book",w-135,5,118,"校对单…","框出问题、填写意见、保存草稿或导出两版局部对照"
 
 
 def progress(view,c):
@@ -197,11 +203,16 @@ def make(controller,role=SOLO):
         b = C.button(MDPProofButton,view,controller,(x,y,width,36),key,caption,
                      tip=desc,accent=PURPLE,style="primary" if key in ("start","end") else "plain")
         view.controls[key] = b
+    RV.install(view,controller,MDPProofButton)
     win.setDelegate_(controller)
     return win,view
 
 
 def update(view,c):
+    if c.reviewing:
+        RV.update(view,c)
+        return
+    RV.clear(view)
     role = view.role
     s = c.session
     o = s.order
@@ -217,11 +228,18 @@ def update(view,c):
     for key,x,y,width,caption,_ in controls(role,w,h):
         b = view.controls[key]
         invisible = ((key in ("sense","before","after") and s.mode!=P.DIFF)
+                     or (key=="book" and not matching)
                      or (key=="filter" and (not matching or max(o.counts)<=1)))
         b.setHidden_(invisible)
         b.setFrame_(R(round(x),round(y),width,36))
         if key=="home":
             caption = f"{s.camera.zoom:.0%}"
+        if key=="book":
+            if c.review and c.review.book.items:
+                book = c.review.book
+                caption = ("校对单 · %d" % len(book.items))+(" *" if book.dirty else "")
+            elif c.pending:
+                caption = "校对单 · 暂存"
         if key=="sense":
             caption = D.LEVELS[s.sensitivity][0]
         if key=="filter" and c.index:

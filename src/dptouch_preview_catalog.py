@@ -138,31 +138,35 @@ PREVIEWS = [
         "version": "0.3.0"
     },
     {
-        "access": "只读打开你选择的 PDF、PNG 或 JPEG。手动确认后在主屏和平板显示。只在内存中进行图像对照，不截图，不写入原稿或保存文件记录。",
-        "asset": "touchproof-plugin-0.1.0.zip",
-        "blurb": "主屏放原稿，平板看改稿。两屏同步翻页和放大，滑动分界线或逐处核对差异。",
+        "access": "只读打开所选的 PDF、图片和校对草稿。确认后双屏显示。未存意见可在本次运行中恢复。仅按需保存草稿或含两版局部画面的 PDF，不截图，不修改原稿。",
+        "asset": "touchproof-plugin-0.2.0.zip",
+        "blurb": "主屏放原稿，平板核对改稿。圈出改动、写意见，导出带局部对照的 PDF 校对单。",
         "brand": "TouchProof",
         "entry": "touchproof_plugin",
         "files": {
-            "plugin.json": "633f35d79e8195c45a901acb8ec805dbfc683cdbddf859e1b74cbd8f81e63ac9",
-            "touchproof_plugin/__init__.py": "354999f0a1841ca0d48a0edd3875ef83b4bbc74300f0717d921c81d08c8a1740",
+            "plugin.json": "46863a53cff742a0cdb0b50d9d2cc1f930daadfe79e5690fe68ccc1d091d5ffe",
+            "touchproof_plugin/__init__.py": "b70bc5e5184ee1da36cb2ea01550609e46f814723ea04f0f7324fb10b0189776",
             "touchproof_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchproof_plugin/_raster.py": "fb73fe452ae8d28254f6e180ef4e8039212e62cc62b29ee0877f6d69afe4b1bc",
-            "touchproof_plugin/art.py": "b01669e0e5bab7f17bb7b1ded0555baa39a7f73777660cf03603b1fe80349d62",
-            "touchproof_plugin/choose.py": "fadb03f44dd7e5196ecea8f66d169f627ca39e018e154124c910eff2a5429995",
+            "touchproof_plugin/art.py": "c3831604296d6b47a38f45eabcb90226a0f747f1c8cbf4bb5fd6984cf7f4d123",
+            "touchproof_plugin/choose.py": "81d2744ff7175f578b93bedb239f0c7472273a260ecc17fd43aebe253f8bd730",
             "touchproof_plugin/compare.py": "a442fb6a1cf1abfebcfccf4190f9ae4dc11e6e9b4295270fa07b5408ffd2a537",
             "touchproof_plugin/pair.py": "1c1a33b629d4f831fc754b3f58772c4d07df24845495a13efd162b0c7af2da6f",
             "touchproof_plugin/practice.py": "7aec60d294040fb73ab374191c66ec92254d97dab16d119697a276cae588695e",
-            "touchproof_plugin/sheets.py": "3111e30ab460a4afcdff6ea4bd3c234fae10beffae8417c9b19781b8267931ab",
-            "touchproof_plugin/views.py": "f0114f6d15ef32a949edf014f7de0c660eae84be716bfb14efe84d50d6eeb6ee"
+            "touchproof_plugin/report.py": "1f7c67e59df06cb2b0de3be4b0525a9dd0bacfbd0a5d9280244aca195067c71c",
+            "touchproof_plugin/review.py": "5501614231b0bcd3e7d36871c1a09467a3c2448dfec6d181c10b5a50a4ac9d00",
+            "touchproof_plugin/review_ui.py": "3d74bc71b2beef1620ac783e891a8d024c7cedbb892a30f4ee58857bcbfd3761",
+            "touchproof_plugin/review_views.py": "5f8a504be4ba341d5fa341d4bf4eab6a3764d128c3135368b5590a6e319a6c3e",
+            "touchproof_plugin/sheets.py": "a95685c50024fdddc5f3d85a3f3efc9c876cbe199468cfc48cf1ec6e62c3ee20",
+            "touchproof_plugin/views.py": "d81e4afc5ebffa0c8c40227f20561818ae38ed9aea8d2480e321875b880fda68"
         },
         "id": "touchproof",
         "min_host": "2.4.1",
         "name": "双屏校对",
-        "sha256": "2ad5915f21f1a5f0e51375fbd124f52e1d3610e9afc4e1f53c1f4a7d3d78c778",
-        "size": 67231,
+        "sha256": "b00e8922d3a278e5342fc4948313ca91dc26d8e88934355bedace34ca2df4583",
+        "size": 115193,
         "source": "preview",
         "symbol": "square.split.2x1",
-        "version": "0.1.0"
+        "version": "0.2.0"
     }
 ]

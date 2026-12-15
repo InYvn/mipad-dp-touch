@@ -161,13 +161,13 @@ def _page(ctx,session,side,area,vp):
         Q.CGContextRestoreGState(ctx)
 
 
-def draw(session,role,dimensions):
+def draw(session,role,dimensions,*,review=False):
     w,h = dimensions
     if role==SOLO:
         width = (w-56)/2
         for side in (0,1):
             title(session,side,(17+(width+22)*side,h-91,width,32))
-    else:
+    elif not review:
         title(session,role,(17,h-48,w-372,33))
     ctx = A.NSGraphicsContext.currentContext().CGContext()
     for side,area,vp in panels(session,role,dimensions):

@@ -1,5 +1,6 @@
 """Read-only, bounded snapshots of user-selected files. No document registration."""
 from dataclasses import dataclass
+import hashlib
 import math
 import os
 import stat
@@ -41,21 +42,22 @@ def _read(path):
         if (len(data)!=before.st_size or after.st_size!=before.st_size or
                 after.st_mtime_ns!=before.st_mtime_ns):
             raise ValueError("读取时文件已变动，请重新选择。")
-        return data
+        return data,(before.st_dev,before.st_ino)
     finally:
         os.close(fd)
 
 
 def read(path):
     try:
-        data = _read(path)
+        data,identity = _read(path)
     except OSError:
         raise ValueError("文件无法读取，请选择可访问的本地文件。") from None
     if data.startswith((Raster.PNG,Raster.JPEG)):
         image = Raster.decode(data)
         if max(image.size)>100*min(image.size):
             raise ValueError("图片的长宽比例不适合校对。")
-        return Sheet(os.path.basename(path),"image",(image.size,),image.pixels)
+        return Sheet(os.path.basename(path),"image",(image.size,),image.pixels,
+                     hashlib.sha256(data).hexdigest(),os.path.abspath(path),identity)
     if not data.lstrip()[:10].startswith(b"%PDF-"):
         raise ValueError("请选择 PDF、PNG 或 JPEG 文件。")
     doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(data))
@@ -65,7 +67,7 @@ def read(path):
     if not 0<count<=MAX_PAGES:
         raise ValueError("请选择 1 至 300 页的 PDF。")
     sizes = tuple(_dimensions(Q.CGPDFDocumentGetPage(doc,i+1)) for i in range(count))
-    return Sheet(os.path.basename(path),"pdf",sizes,doc)
+    return Sheet(os.path.basename(path),"pdf",sizes,doc,hashlib.sha256(data).hexdigest(),os.path.abspath(path),identity)
 
 
 @dataclass(frozen=True,eq=False)
@@ -74,6 +76,9 @@ class Sheet:
     kind: str
     sizes: tuple
     payload: object
+    digest: str = ""
+    source: str = ""
+    identity: tuple = ()
 
     def draw(self,ctx,index,box):
         """Opaque paper, independent of viewer appearance. Clip to printable area."""
@@ -106,5 +111,6 @@ class Sheet:
 
 
 def practice_pair():
-    return tuple(Sheet("山间小集 · "+label,"demo",((700,900),)*3,side)
+    return tuple(Sheet("山间小集 · "+label,"demo",((700,900),)*3,side,
+                       hashlib.sha256(b"TouchProof-demo-1:"+bytes([side])).hexdigest())
                  for side,label in enumerate(("初稿","改稿")))

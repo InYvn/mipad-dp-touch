@@ -18,7 +18,8 @@ EXE = "Contents/MacOS/MipadDPTouch"
 ROOT = packages.ROOT
 ARTIFACTS = ROOT / "build/dp-plugins"
 GUIDES = ("docs/dp-in-preview.md", "docs/dp-in-plugins.md", "tablet/README.md")
-SAMPLES = ("assets/plugin-previews/沿海笔记.mdpnotes", "assets/plugin-previews/勾股练习.mdpboard")
+SAMPLES = ("assets/plugin-previews/沿海笔记.mdpnotes", "assets/plugin-previews/勾股练习.mdpboard",
+           "assets/plugin-previews/山间校对.mdpproof")
 
 
 def digest(blob):
@@ -36,7 +37,7 @@ def verify_host(bundle, catalog):
 
 
 def documents(revision):
-    """Include only linked product images and the two original practice documents."""
+    """Include only linked product images and the original practice documents."""
     repo = "https://github.com/InYvn/mipad-dp-touch/blob/" + (revision or "codex/fix-bridge-stability")
     data = {"LICENSE": (ROOT / "LICENSE").read_bytes()}
     for name in GUIDES:
@@ -58,7 +59,7 @@ def documents(revision):
                 raise ValueError("Missing or linked asset: " + target)
             data[target] = path.read_bytes()
     if not all(name in data for name in SAMPLES):
-        raise ValueError("Both practice documents must be linked by the guide.")
+        raise ValueError("All practice documents must be linked by the guide.")
     return data
 
 

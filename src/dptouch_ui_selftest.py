@@ -24,6 +24,25 @@ def verify_preview_files(pid, mod, ctl):
         rep = v.bitmapImageRepForCachingDisplayInRect_(v.bounds())
         v.cacheDisplayInRect_toBitmapImageRep_(v.bounds(),rep)
         assert rep and rep.pixelsWide()>=mod.V.W
+        ctl.performAction_(v.controls["book"])
+        ctl.performAction_(v.controls["rspot"])
+        book = ctl.review.book
+        assert len(book.items)==1
+        batch = mod.Rv.Batch(ctl.session,book,True)
+        while not batch.step():
+            pass
+        assert len(batch.pending)==4 and batch.duplicate==1
+        batch.commit(book)
+        with TemporaryDirectory() as td:
+            draft,pdf = Path(td)/"probe.mdpproof",Path(td)/"probe.pdf"
+            mod.report.save_draft(draft,ctl.session.docs,book.snapshot())
+            assert mod.Rv.read(draft,book.identity)==book.snapshot()
+            book.saved = book.items
+            job = mod.report.Export(pdf,ctl.session.docs,book.snapshot())
+            while not job.step():
+                pass
+            assert job.total==3 and pdf.read_bytes().startswith(b"%PDF")
+        ctl.performAction_(v.controls["rback"])
         for count in (2,0):
             ctl.performAction_(v.controls["next"])
             assert ctl.session.found.total==count
@@ -31,7 +50,7 @@ def verify_preview_files(pid, mod, ctl):
         assert ctl.session.mode==mod.P.WIPE and not ctl.live
         ctl.performAction_(v.controls["clear"])
         assert not any(ctl.session.docs) and not ctl.session.found
-        return "3 / 2 / 0 visual changes, synchronized zoom, wipe and clear"
+        return "3 / 2 / 0 visual changes, 5 records, draft round trip, 3-page crop report, wipe and clear"
     if pid == "touchview":
         assert not ctl.is_visible and not ctl.output.isVisible()
         assert not ctl.buttons["select"].isEnabled() and not ctl.feed and not mod.Feed._handle

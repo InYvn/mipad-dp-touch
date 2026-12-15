@@ -117,6 +117,163 @@ def hidden(c,m,out,tag):
     print("PASS TouchProof",tag,"· 3 / 2 / 0 practice edits, paired and missing pages, swipe and zoom")
 
 
+def type_comment(c,v,value):
+    field = v.comment
+    assert field.isEnabled() and not field.isHidden()
+    field.setStringValue_(value)
+    note = Mock()
+    note.object.return_value = field
+    c.controlTextDidChange_(note)
+
+
+def mark(c,m,v,a,b):
+    vp = m.art.panels(c.session,v.role,v.bounds().size)[-1][-1]
+    v.mouseDown_(sim(v,vp,*a))
+    v.mouseDragged_(sim(v,vp,*b))
+    assert c.review.rubber
+    v.mouseUp_(sim(v,vp,*b))
+    assert not c.review.rubber
+
+
+def reviewing(c,m,root,out,tag):
+    from make_proof_example import exercise
+    v,b = c.view,c.view.controls
+    docs,example = exercise(m)
+    path,pdf = Path(root)/"review.mdpproof",Path(root)/"feedback.pdf"
+    m.report.save_draft(path,docs,example.snapshot())
+    click(b["book"])
+    with patch.object(m.C,"alert") as confirm,patch.object(c,"win",Mock()):
+        confirm.return_value = 2
+        click(b["rcollect"])
+        assert c.review_job and not b["rback"].isEnabled() and b["rcollect"].isEnabled()
+        c.reviewFrame_(c.review_timer)
+        assert len(c.review_job.pending)==3
+        old = c.review_timer
+        click(b["rcollect"])
+        assert not c.review_job and not old.isValid() and not c.review.book.items
+        confirm.side_effect = (2,0,2,1)
+        for i in range(2):
+            click(b["rcollect"])
+            c.reviewFrame_(old)
+            assert not c.review_job.index
+            for _ in range(3):
+                c.reviewFrame_(c.review_timer)
+            assert not c.review_timer and not c.review_job
+            assert len(c.review.book.items)==i*5
+        click(b["rundo"])
+        assert not c.review.book.items
+        click(b["rback"])
+    click(b["diff"])
+    click(b["after"])
+    click(b["book"])
+    book = c.review.book
+    assert c.reviewing and c.session.mode==m.P.PAIR and c.review.candidate
+    validate_buttons(b,v)
+    render(v,out,"touchproof-ready"+tag)
+    click(b["rspot"])
+    first = book.current
+    assert first.area==c.session.found.regions[0] and not c.review.candidate
+    type_comment(c,v,"查")
+    type_comment(c,v,"查日期，周日开市")
+    click(b["rstatus1"])
+    assert book.current.status==1 and book.current.note=="查日期，周日开市"
+    click(b["rundo"])
+    assert book.current.status==0
+    click(b["rundo"])
+    assert book.current==first
+    click(b["rredo"])
+    assert book.current.note=="查日期，周日开市"
+    type_comment(c,v,"字"*97)
+    assert "96" in c.note and v.comment.stringValue()==book.current.note
+    click(b["rhome"])
+    mark(c,m,v,(.65,.5),(.86,.69))
+    assert len(book.items)==2 and book.index==1
+    click(b["rstatus2"])
+    click(b["rtodo"])
+    assert book.index==0
+    click(b["rnext"])
+    assert book.index==1
+    click(b["rdelete"])
+    assert len(book.items)==1
+    click(b["rback"])
+    assert c.session.mode==m.P.DIFF and not c.reviewing and v.comment.isHidden()
+    click(b["book"])
+    assert not c.review.candidate
+    with patch.object(m.choose,"review_file",return_value=str(path)) as choose, patch.object(
+            m.C,"alert",return_value=0) as ask:
+        click(b["rload"])
+        assert len(book.items)==1 and ask.called
+        ask.return_value = 1
+        click(b["rload"])
+        assert book.items==example.items and not book.dirty
+        click(b["rhome"])
+        for size in ((706,450),(719,973),(m.V.W,m.V.H)):
+            c.win.setContentSize_(size)
+            c.refresh()
+            validate_buttons(b,v)
+            for button in b.values():
+                assert button.isHidden() or not A.NSIntersectsRect(button.frame(),v.comment.frame())
+            render(v,out,f"touchproof-review{size[0]}"+tag)
+        click(b["rpagedown"])
+        assert not book.current and not v.comment.isEnabled()
+        click(b["rpageup"])
+        click(b["rnext"])
+        assert book.current==example.items[0]
+        click(b["rnext"])
+        assert book.current==example.items[1]
+        render(v,out,"touchproof-detail"+tag)
+        c.escape()
+        assert not c.reviewing and c.session and v.comment.isHidden() and not v.comment.stringValue()
+        click(b["book"])
+        click(b["rhome"])
+        type_comment(c,v,"存盘后可恢复")
+        assert v.comment.toolTip()=="存盘后可恢复"
+        click(b["rsave"])
+        assert not book.dirty and m.Rv.read(path,book.identity)==book.snapshot()
+        choose.return_value = None
+        click(b["rpdf"])
+        assert not c.review_job
+        choose.return_value = str(pdf)
+        pdf.write_bytes(b"preserve")
+        with patch.object(c,"win",Mock()):
+            click(b["rpdf"])
+            assert c.review_job and not b["rback"].isEnabled() and not v.comment.isEnabled()
+            prior = c.review_timer
+            c.reviewFrame_(prior)
+            assert c.review_job.index==1
+            click(b["rpdf"])
+            assert not c.review_job and not prior.isValid() and pdf.read_bytes()==b"preserve"
+            click(b["rpdf"])
+            c.reviewFrame_(prior)
+            assert c.review_job.index==0
+            c.reviewFrame_(c.review_timer)
+            c.reviewFrame_(c.review_timer)
+            assert not c.review_job and not c.review_timer and pdf.read_bytes().startswith(b"%PDF")
+            click(b["rpdf"])
+            c.escape()
+            assert c.reviewing and not c.review_job
+        type_comment(c,v,"切换桌面时保留")
+        click(b["rback"])
+        before = c.session
+        ask.return_value = 0
+        click(b["clear"])
+        assert c.session is before and c.review
+        c.hide()
+        assert not c.session and not c.review and c.pending.items==book.items
+        assert not v.comment.stringValue() and not v.comment.toolTip()
+        c.session = m.P.Session(m.S.practice_pair())
+        c.refresh()
+        click(b["book"])
+        assert not c.review and c.pending
+        ask.return_value = 1
+        click(b["book"])
+        assert c.review.book.items==book.items and c.review.book.dirty and not c.pending
+        click(b["rback"])
+        click(b["practice"])
+        assert not c.review and not c.pending
+    print("PASS review",tag,"· auto and manual regions, comments, matching drafts, PDF cancel, parked records")
+
+
 def dual(c,m,out,tag):
     solo = Mock()
     solo.isVisible.return_value = True
@@ -182,6 +339,25 @@ def dual(c,m,out,tag):
                 t.mouseUp_(sim(t,vp,.23,.9))
                 assert math.isclose(c.session.line,.23,abs_tol=.00001)
                 click(t.controls["pair"])
+                click(t.controls["book"])
+                assert c.reviewing and a.comment is None and not t.comment.isHidden()
+                mark(c,m,t,(.58,.76),(.954,.9))
+                type_comment(c,t,"纸面日期已核实")
+                click(t.controls["rstatus2"])
+                first_image = render(a,None,"primary-before")
+                type_comment(c,t,"只在平板显示的校对意见")
+                second_image = render(a,None,"primary-after")
+                assert first_image.TIFFRepresentation()==second_image.TIFFRepresentation()
+                for canvas in (a,t):
+                    validate_buttons(canvas.controls,canvas)
+                    render(canvas,out,f"review-dual{canvas.role}-{w}-{tag}")
+                click(t.controls["rend"])
+                assert c.reviewing and not c.live and t.comment.isHidden() and not t.comment.stringValue()
+                assert c.view.comment.stringValue()=="只在平板显示的校对意见"
+                click(buttons["rstart"])
+                assert c.live and not c.view.comment.stringValue() and t.comment.stringValue()=="只在平板显示的校对意见"
+                click(t.controls["rdelete"])
+                click(t.controls["rback"])
                 click(t.controls["end"])
                 assert not c.live and c.session and c.win.makeKeyAndOrderFront_.called
                 for win in (first,second):
@@ -299,6 +475,7 @@ def main():
                 c.build()
                 hidden(c,m,out,tag)
                 documents(c,m,root,tag)
+                reviewing(c,m,root,out,tag)
                 dual(c,m,out,tag)
             finally:
                 c.close()
