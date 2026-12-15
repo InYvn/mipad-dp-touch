@@ -70,9 +70,44 @@ def port(base, out, suffix):
             for _ in range(5):
                 ctl.advance_(ctl.timer)
             assert window.read() == (16, 66, 1240, 712) and not ctl.history
+            click(b["pair"])
+            assert ctl.paired and not b["columns"].isEnabled()
+            second = mod.W.App(773,181.,"备忘录")
+            ctl.picking_second = True
+            ctl.offerings = [None,second]
+            ctl.choose_(Mock(tag=lambda:1))
+            ctl.offerings = []
+            assert b["screens"].isEnabled()
+            validate_buttons(b,ctl.view)
+            render(ctl.view,out,"touchportPair"+suffix)
+            click(b["swap"])
+            assert ctl.displayed==second and ctl.second==process
+            other = Mock(app=second)
+            other.read.return_value = (30,70,840,620)
+            def put_second(attr,data):
+                old = other.read.return_value
+                other.read.return_value = old[:2]+data if attr=="size" else data+old[2:]
+            other.write.side_effect = put_second
+            select.side_effect = lambda app: other if app==second else window
+            click(b["rows"])
+            for _ in range(12):
+                ctl.advance_(ctl.timer)
+            assert other.read()==(-1704,-210,1704,551)
+            assert window.read()==(-1704,349,1704,551)
+            assert len(ctl.history)==1
+            click(b["undo"])
+            for _ in range(12):
+                ctl.advance_(ctl.timer)
+            assert not ctl.history
+            assert window.read()==(16,66,1240,712) and other.read()==(30,70,840,620)
+            click(b["single"])
+            validate_buttons(b,ctl.view)
+            ctl.selected = None
+            ctl.refresh(LAYOUT,process)
+            assert select.call_count==3
             front.return_value = mod.W.App(772, 183., "新应用")
             click(b["right"])
-            assert select.call_count == 1 and not ctl.task
+            assert select.call_count == 3 and not ctl.task
             layout.return_value = dict(LAYOUT, mirrored=True)
             ctl.tick()
             assert not b["left"].isEnabled()

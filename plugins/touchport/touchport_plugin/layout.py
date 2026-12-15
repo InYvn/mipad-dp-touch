@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import math
 
 
-MODES = ("keep", "fit", "left", "right")
+MODES = ("keep", "fit", "left", "right", "top", "bottom")
+PAIRS = ("columns", "rows", "lead", "screens")
 
 
 class Refused(Exception):
@@ -65,12 +66,48 @@ def placement(work, previous, mode):
         return x + math.floor((w-width)/2), y + math.floor((h-height)/2), width, height
     if mode == "fit":
         return x, y, w, h
-    half = math.floor((w - 8) / 2)
-    if half < 280:
-        raise Refused("屏幕太窄，无法左右分屏。")
-    if mode == "left":
-        return x, y, half, h
-    return x + half + 8, y, w-half-8, h
+    halves = split(work,vertical=mode in ("top","bottom"))
+    return halves[int(mode in ("right","bottom"))]
+
+
+def split(work, *, vertical=False, lead=False):
+    """The AX work area starts at top left, including on a rotated display."""
+    x,y,w,h = geometry(work)
+    length = (h if vertical else w)-8
+    first = math.floor(length*(2/3 if lead else 1/2))
+    second = length-first
+    if vertical:
+        if min(first,second) < 180 or w < 280:
+            raise Refused("可用高度不足，请尝试左右分屏。")
+        return (x,y,w,first),(x,y+first+8,w,second)
+    if min(first,second) < 280 or h < 180:
+        raise Refused("可用宽度不足，请尝试上下分屏。")
+    return (x,y,first,h),(x+first+8,y,second,h)
+
+
+def pair_placement(layout,target,mode):
+    work = geometry(destination(layout,target)["work"])
+    if mode == "screens":
+        other = destination(layout, "tablet" if target=="mac" else "mac")
+        second = geometry(other["work"])
+        if (min(work[2],second[2]) < 280 or min(work[3],second[3]) < 180
+                or all(work[i]<second[i]+second[i+2] and second[i]<work[i]+work[i+2]
+                       for i in (0,1))):
+            raise Refused("无法确认两块独立的可用区域。")
+        return work, second
+    if mode not in PAIRS:
+        raise Refused("请选择两个窗口的排列方式。")
+    vertical = mode=="rows" or mode=="lead" and work[3]>work[2]
+    return split(work,vertical=vertical,lead=mode=="lead")
+
+
+def measured(window,layout):
+    frame = geometry(window.read())
+    if not any(x < frame[0]+frame[2] and frame[0] < x+w and
+               y < frame[1]+frame[3] and frame[1] < y+h
+               for x, y, w, h in (s["work"] for s in layout["screens"])):
+        raise Refused("所选窗口已不在当前桌面。")
+    return frame
 
 
 def equal(a, b):
@@ -119,11 +156,7 @@ class Move:
     @classmethod
     def begin(cls, window, layout, target, mode):
         screen = destination(layout, target)
-        frame = geometry(window.read())
-        if not any(x < frame[0]+frame[2] and frame[0] < x+w and
-                   y < frame[1]+frame[3] and frame[1] < y+h
-                   for x, y, w, h in (s["work"] for s in layout["screens"])):
-            raise Refused("所选窗口已不在当前桌面。")
+        frame = measured(window,layout)
         return cls(window, layout, frame, placement(screen["work"], frame, mode))
 
     @classmethod
@@ -196,3 +229,97 @@ class Move:
             self.finish(str(e))
         except Exception:
             self.finish("窗口暂时不可用，请检查应用。")
+
+
+@dataclass(frozen=True)
+class PairRecord:
+    records: tuple
+    layout: dict
+
+
+class Pair:
+    """Check both participants before the first write, then move one at a time.
+
+    A partial failure can only roll back a *confirmed* previous move. Manual
+    changes, vanished windows and changes to the layout invalidate that proof.
+    """
+    def __init__(self, plans, layout, *, undo=False):
+        self.layout = layout
+        self.undo = undo
+        self.record = self.back = None
+        self.ok = self.done = False
+        self.reason = self.message = ""
+        self.plans = list(plans)
+        self.finished = []
+
+    @classmethod
+    def begin(cls, one, two, layout, target, mode):
+        wanted = pair_placement(layout,target,mode)
+        if one is two or one.app.pid == two.app.pid:
+            raise Refused("请选择两个不同的应用。")
+        plans = []
+        for window, rect in zip((one,two),wanted):
+            before = measured(window,layout)
+            if equal(before,rect):
+                window.check(False)
+                continue
+            plans.append(Move(window,layout,before,rect))
+        if not plans:
+            raise Refused("两个窗口已经在目标位置。")
+        return cls(plans,layout)
+
+    @classmethod
+    def restore(cls, entry, layout):
+        if not layout or layout != entry.layout:
+            raise Refused("屏幕布局已变化，保留当前位置。")
+        plans = [Move.restore(record,layout) for record in reversed(entry.records)]
+        return cls(plans,layout,undo=True)
+
+    def finish(self,message):
+        self.message = message
+        self.done = True
+
+    def step(self, layout, now):
+        if self.done:
+            return
+        if layout != self.layout:
+            self.finish("屏幕发生变化，已停止操作。")
+            return
+        if self.back:
+            self.back.step(layout,now)
+            if self.back.done:
+                self.finish(self.reason + (" 已撤回前一步。" if self.back.ok else " 请检查另一个窗口。"))
+            return
+        task = self.plans[0]
+        task.step(layout,now)
+        if not task.done:
+            return
+        if not task.ok:
+            if not self.finished:
+                self.finish(task.message)
+                return
+            self.reason = task.message
+            try:
+                self.back = Move.restore(self.finished[-1],layout)
+            except Exception:
+                self.finish(self.reason + " 另一个窗口已变化，未调整。")
+            return
+        self.finished.append(task.record)
+        self.plans.pop(0)
+        if self.plans:
+            return
+        if len(self.finished) > 1:
+            first = self.finished[0]
+            try:
+                if not equal(geometry(first.window.read()),first.after):
+                    raise Refused("窗口已变化")
+            except Exception:
+                # The user's later action is authoritative. Keep an undo only
+                # for the second window, whose placement was just verified.
+                self.ok = True
+                self.record = PairRecord((task.record,),layout)
+                self.finish("其中一个窗口又发生变化，未覆盖它。")
+                return
+        self.ok = True
+        self.record = PairRecord(tuple(self.finished),layout)
+        self.finish("已撤回双窗口投送。" if self.undo else "已投送并核对双窗口。")

@@ -18,7 +18,8 @@ def setUpModule():
 
 
 class Window:
-    def __init__(self, rect=(30, 70, 980, 710), fixed=False):
+    def __init__(self, rect=(30, 70, 980, 710), fixed=False, pid=1):
+        self.app = Mock(pid=pid)
         self.rect = rect
         self.writes = []
         self.dead = False
@@ -61,12 +62,14 @@ class WindowTests(unittest.TestCase):
             w, h = rng.randint(590, 4000), rng.randint(380, 2500)
             area = (x, y, w, h)
             old = (42, 22, rng.randint(200, w), rng.randint(250, h))
-            keep, fit, left, right = [L.placement(area, old, mode) for mode in L.MODES]
+            keep, fit, left, right, top, bottom = [L.placement(area, old, mode) for mode in L.MODES]
             self.assertEqual(keep[2:], old[2:])
             self.assertEqual(fit, area)
             self.assertEqual(left[0]+left[2]+8, right[0])
             self.assertEqual(right[0]+right[2], x+w)
-            for a, b, width, height in (keep, fit, left, right):
+            self.assertEqual(top[1]+top[3]+8,bottom[1])
+            self.assertEqual(bottom[1]+bottom[3],y+h)
+            for a, b, width, height in (keep, fit, left, right, top, bottom):
                 self.assertTrue(x<=a and y<=b and a+width<=x+w and b+height<=y+h)
 
     def test_cross_screens_and_undo_exact_window(self):
@@ -137,6 +140,104 @@ class WindowTests(unittest.TestCase):
         w.dead = True
         with self.assertRaises(L.Refused):
             L.Move.restore(move.record, LAYOUT)
+
+
+class PairTests(unittest.TestCase):
+    def setUp(self):
+        self.a = Window()
+        self.b = Window((410,80,900,680),pid=2)
+        self.before = self.a.rect,self.b.rect
+
+    def drain(self,task,start=0,ignore_second=False):
+        for i in range(55):
+            task.step(LAYOUT,start+i*.12)
+            self.a.commit()
+            if ignore_second:
+                self.b.pending = None
+            else:
+                self.b.commit()
+            if task.done:
+                return task
+        self.fail("pair did not finish")
+
+    def test_two_windows_one_undo_either_target(self):
+        for target in ("tablet","mac"):
+            for mode in L.PAIRS:
+                result = self.drain(L.Pair.begin(self.a,self.b,LAYOUT,target,mode))
+                self.assertTrue(result.ok,result.message)
+                self.assertEqual((self.a.rect,self.b.rect),L.pair_placement(LAYOUT,target,mode))
+                self.assertTrue(self.drain(L.Pair.restore(result.record,LAYOUT)).ok)
+                self.assertEqual((self.a.rect,self.b.rect),self.before)
+
+    def test_both_preflight_before_writing(self):
+        for other in (self.a,Window(),Window(fixed=True,pid=2)):
+            with self.assertRaises(L.Refused):
+                L.Pair.begin(self.a,other,LAYOUT,"tablet","columns")
+        self.assertFalse(self.a.writes)
+        self.b.dead = True
+        with self.assertRaises(L.Refused):
+            L.Pair.begin(self.a,self.b,LAYOUT,"tablet","screens")
+        self.assertFalse(self.a.writes)
+
+    def test_rejected_second_only_rolls_back_confirmed_first(self):
+        task = L.Pair.begin(self.a,self.b,LAYOUT,"tablet","lead")
+        self.drain(task,ignore_second=True)
+        self.assertFalse(task.ok)
+        self.assertIn("已撤回",task.message)
+        self.assertEqual((self.a.rect,self.b.rect),self.before)
+        self.assertTrue(self.a.writes)
+        self.assertEqual(len(self.b.writes),1)
+
+    def test_manual_reposition_and_disconnect_during_pair(self):
+        task = L.Pair.begin(self.a,self.b,LAYOUT,"tablet","rows")
+        for i in range(8):
+            task.step(LAYOUT,i*.12)
+            self.a.commit()
+            if task.finished:
+                break
+        count = len(self.a.writes)
+        self.a.rect = (111,237,640,400)
+        self.b.dead = True
+        self.drain(task,2.)
+        self.assertFalse(task.ok)
+        self.assertEqual(len(self.a.writes),count)
+        self.b.dead = False
+        task = L.Pair.begin(self.a,self.b,LAYOUT,"tablet","rows")
+        task.step(LAYOUT,0.)
+        self.a.commit()
+        task.step(None,.12)
+        self.assertTrue(task.done)
+        self.assertFalse(task.ok)
+        self.assertFalse(self.b.writes)
+
+    def test_skip_window_already_at_target_and_refuse_stale_undo(self):
+        self.a.rect = L.pair_placement(LAYOUT,"tablet","columns")[0]
+        task = self.drain(L.Pair.begin(self.a,self.b,LAYOUT,"tablet","columns"))
+        self.assertTrue(task.ok)
+        self.assertFalse(self.a.writes)
+        self.assertEqual(len(task.record.records),1)
+        self.assertTrue(self.drain(L.Pair.restore(task.record,LAYOUT)).ok)
+        self.assertFalse(self.a.writes)
+        self.a.rect = self.before[0]
+        task = self.drain(L.Pair.begin(self.a,self.b,LAYOUT,"tablet","columns"))
+        count = len(self.b.writes)
+        self.a.rect = (120,160,640,460)
+        with self.assertRaises(L.Refused):
+            L.Pair.restore(task.record,LAYOUT)
+        self.assertEqual(len(self.b.writes),count)
+
+    def test_portrait_work_area_uses_vertical_lead(self):
+        tablet = dict(LAYOUT["screens"][1],work=(-768,-200,768,1175))
+        layout = dict(LAYOUT,screens=[LAYOUT["screens"][0],tablet])
+        first,second = L.pair_placement(layout,"tablet","lead")
+        self.assertEqual(first[:3],(-768,-200,768))
+        self.assertEqual(first[3],778)
+        self.assertEqual(first[1]+first[3]+8,second[1])
+        self.assertEqual(second[1]+second[3],975)
+        with self.assertRaises(L.Refused):
+            L.split((0,0,500,340))
+        with self.assertRaises(L.Refused):
+            L.split((0,0,500,340),vertical=True)
 
 
 class SyntheticAXTests(unittest.TestCase):

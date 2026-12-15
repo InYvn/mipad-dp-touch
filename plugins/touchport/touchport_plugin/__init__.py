@@ -10,9 +10,10 @@ from . import window as W
 
 
 VERSION = "0.1.0"
-WIDTH, HEIGHT = 390, 288
+WIDTH, HEIGHT = 430, 306
 ACCENT = 0x2768DE
-LABELS = ("原尺寸", "铺满", "左半屏", "右半屏")
+LABELS = ("原尺寸", "铺满", "左半屏", "右半屏", "上半屏", "下半屏")
+PAIRS = ("左右对半", "上下对半", "主次分屏", "各用一屏")
 
 
 class MDPTouchPortButton(A.NSButton):
@@ -33,10 +34,15 @@ class MDPTouchPortButton(A.NSButton):
             x, y = round((w-41)/2), h-40
             C.box(C.R(x, y, 41, 27), 4, color.colorWithAlphaComponent_(.05),
                   color.colorWithAlphaComponent_(.7))
-            rect = {"keep": (9, 6, 23, 15), "fit": (3, 3, 35, 21), "left": (3, 3, 16, 21),
-                    "right": (22, 3, 16, 21)}[str(self.identifier())]
-            a, b, c, d = rect
-            C.box(C.R(x+a, y+b, c, d), 2, color)
+            rects = {"keep": [(9,6,23,15)], "fit": [(3,3,35,21)], "left": [(3,3,16,21)],
+                     "right": [(22,3,16,21)], "top": [(3,15,35,9)], "bottom": [(3,3,35,9)],
+                     "columns": [(3,3,16,21),(22,3,16,21)],
+                     "rows": [(3,15,35,9),(3,3,35,9)],
+                     "lead": ([(3,11,35,13),(3,3,35,6)] if self.vertical else
+                              [(3,3,22,21),(28,3,10,21)]),
+                     "screens": [(4,10,22,14),(19,3,18,12)]}
+            for i,(a,b,c,d) in enumerate(rects[str(self.identifier())]):
+                C.box(C.R(x+a,y+b,c,d),2,color if not i else color.colorWithAlphaComponent_(.50))
             C.text(self.caption, C.R(2, 8, w-4, 20), 12, align="center", color=label)
         elif self.style == "picker":
             w, h = self.bounds().size
@@ -54,7 +60,6 @@ class MDPTouchPortView(A.NSView):
         C.rgb(0x242529 if C.dark() else 0xFAFAFC).setFill()
         A.NSRectFill(self.bounds())
         dim = A.NSColor.secondaryLabelColor()
-        C.text("应用窗口", C.R(18, 255, 120, 22), 11.5, color=dim)
         C.text("移到", C.R(19, 153, 59, 36), 12.5, color=dim)
         C.box(C.R(18, 57, WIDTH-36, 1), 0, C.rgb(0x898F98, .21))
         C.text(getattr(self, "message", ""), C.R(19, 11, WIDTH-121, 34), 11.5, color=dim)
@@ -65,6 +70,8 @@ class MDPTouchPort(A.NSObject):
     def configure(self, log, on_hide):
         self.log, self.on_hide = log, on_hide
         self.win = self.task = self.timer = self.selected = self.displayed = None
+        self.paired = self.picking_second = False
+        self.second = None
         self.target = "tablet"
         self.snapshot = None
         self.offerings = []
@@ -97,22 +104,58 @@ class MDPTouchPort(A.NSObject):
         def add(key, label, box, style="plain"):
             self.controls[key] = C.button(MDPTouchPortButton, view, self, box, key,
                                           label, style=style, accent=ACCENT)
+        add("single","单窗口",(17,258,195,36))
+        add("pair","双窗口",(218,258,195,36))
         add("pick", "选择应用", (17, 205, WIDTH-34, 45), "picker")
-        add("tablet", "平板", (72, 150, 145, 40))
-        add("mac", "Mac", (224, 150, 149, 40))
+        add("pick2","选择第二个应用",(17,205,WIDTH-85,45),"picker")
+        add("swap","交换",(369,205,44,97))
+        self.controls["swap"].symbol = "arrow.up.arrow.down"
+        self.controls["swap"].setToolTip_("交换两个窗口的顺序")
+        add("tablet", "平板", (72, 150, 166, 40))
+        add("mac", "Mac", (244, 150, 169, 40))
         for i, mode in enumerate(L.MODES):
-            add(mode, LABELS[i], (17+91*i, 71, 83, 73), "layout")
-        add("undo", "撤回", (293, 10, 80, 36))
+            add(mode, LABELS[i], (17+67*i, 71, 61, 73), "layout")
+        for i, mode in enumerate(L.PAIRS):
+            add(mode, PAIRS[i], (17+101*i, 71, 93, 73), "layout")
+        for mode in L.MODES + L.PAIRS:
+            self.controls[mode].vertical = False
+        self.controls["lead"].setToolTip_("第一个窗口占约三分之二，竖屏自动上下排列")
+        self.controls["screens"].setToolTip_("第一个窗口铺满所选屏幕，第二个铺满另一块")
+        add("undo", "撤回", (333, 10, 80, 36))
         self.refresh(None, None)
+
+    @objc.python_method
+    def switch(self, paired):
+        if paired == self.paired:
+            return
+        self.paired = paired
+        frame = self.win.frame()
+        dy = 52 if paired else -52
+        rect = C.R(frame.origin.x,frame.origin.y-dy,frame.size.width,frame.size.height+dy)
+        self.win.setFrame_display_(self.win.constrainFrameRect_toScreen_(rect,self.win.screen()),False)
+        self.controls["single"].setFrame_(C.R(17,258+52*paired,195,36))
+        self.controls["pair"].setFrame_(C.R(218,258+52*paired,195,36))
+        self.controls["pick"].setFrame_(C.R(17,205+52*paired,WIDTH-34-51*paired,45))
+        if paired and not self.selected:
+            self.selected = self.displayed
 
     @objc.python_method
     def refresh(self, layout, current):
         self.snapshot = layout
-        self.displayed = self.selected or current
+        self.displayed = self.selected if self.paired else self.selected or current
         busy = self.task is not None
         caption = "选择应用，或切换到目标窗口"
         if self.displayed:
-            caption = ("已选  ·  " if self.selected else "当前  ·  ") + self.displayed.name
+            caption = ("主窗口  ·  " if self.paired else "已选  ·  " if self.selected else
+                       "当前  ·  ") + self.displayed.name
+        for key in ("swap","pick2"):
+            self.controls[key].setHidden_(not self.paired)
+        C.state(self.controls["pick2"],caption="搭配  ·  "+self.second.name if self.second
+                else "选择第二个应用",enabled=not busy)
+        different = bool(self.displayed and self.second and self.displayed.pid != self.second.pid)
+        C.state(self.controls["swap"],enabled=different and not busy)
+        C.state(self.controls["single"],active=not self.paired,enabled=not busy)
+        C.state(self.controls["pair"],active=self.paired,enabled=not busy)
         C.state(self.controls["pick"], caption=caption, enabled=not busy)
         ready = False
         other = None
@@ -121,6 +164,8 @@ class MDPTouchPort(A.NSObject):
             other = L.mac(layout)
             ready = True
             info = "请选择要移动的应用。" if not self.displayed else "点选布局即可投送当前窗口。"
+            if self.paired:
+                info = "可将两个窗口一起投送、一起撤回。" if different else "请选择两个不同的应用。"
         except L.Refused as e:
             info = str(e)
         if not other:
@@ -129,10 +174,28 @@ class MDPTouchPort(A.NSObject):
         C.state(self.controls["mac"], active=self.target == "mac", enabled=bool(other and not busy),
                 caption="Mac" if not other or other["builtin"] else other["name"])
         for mode in L.MODES:
+            self.controls[mode].setHidden_(self.paired)
             C.state(self.controls[mode], enabled=bool(not busy and ready and self.displayed))
+        for mode in L.PAIRS:
+            b = self.controls[mode]
+            b.setHidden_(not self.paired)
+            available = ready and different
+            if ready:
+                work = L.destination(layout,self.target)["work"]
+                b.vertical = work[3] > work[2]
+                try:
+                    L.pair_placement(layout,self.target,mode)
+                except L.Refused:
+                    available = False
+            C.state(b,enabled=available and not busy)
+            b.setNeedsDisplay_(True)
+        tip = "尚无移动记录"
+        if self.history:
+            record = self.history[-1]
+            tip = ("撤回上次双窗口投送" if isinstance(record,L.PairRecord)
+                   else "撤回 " + record.window.app.name + " 的投送")
         C.state(self.controls["undo"], enabled=bool(not busy and self.history and ready))
-        self.controls["undo"].setToolTip_(
-            "撤回 " + self.history[-1].window.app.name + " 的投送" if self.history else "尚无移动记录")
+        self.controls["undo"].setToolTip_(tip)
         self.view.message = self.message or info
         self.view.setToolTip_(self.view.message)
         self.view.setNeedsDisplay_(True)
@@ -142,13 +205,20 @@ class MDPTouchPort(A.NSObject):
         if self.task:
             return
         layout, current = SDK.dp_layout(), W.front()
+        changed = False
         if self.selected and not self.selected.live():
             self.selected = None
+            changed = True
+            self.message = "所选应用已退出。"
+        if self.second and not self.second.live():
+            self.second = None
+            changed = True
             self.message = "所选应用已退出。"
         if layout != self.snapshot:
             self.history.clear()
             self.message = ""
-        if self.snapshot != layout or self.displayed != (self.selected or current):
+        active = self.selected if self.paired else self.selected or current
+        if changed or self.snapshot != layout or self.displayed != active:
             self.refresh(layout, current)
 
     @objc.python_method
@@ -180,7 +250,7 @@ class MDPTouchPort(A.NSObject):
     def close(self):
         self.stop_timer()
         self.history.clear()
-        self.selected = self.displayed = None
+        self.selected = self.displayed = self.second = None
         self.offerings = []
         if self.win:
             self.win.setDelegate_(None)
@@ -208,13 +278,18 @@ class MDPTouchPort(A.NSObject):
     @objc.python_method
     def pick(self, sender):
         menu = A.NSMenu.alloc().initWithTitle_("选择应用")
+        self.picking_second = str(sender.identifier()) == "pick2"
+        selected = self.second if self.picking_second else self.selected
+        opposite = self.displayed if self.picking_second else self.second
         self.offerings = [None, *W.choices()]
+        menu.setAutoenablesItems_(False)
         for idx, item in enumerate(self.offerings):
-            label = "跟随当前应用" if item is None else item.name
+            label = ("清除选择" if self.paired else "跟随当前应用") if item is None else item.name
             mi = menu.addItemWithTitle_action_keyEquivalent_(label, "choose:", "")
             mi.setTarget_(self)
             mi.setTag_(idx)
-            mi.setState_(int(item == self.selected))
+            mi.setState_(int(item == selected))
+            mi.setEnabled_(not (self.paired and item and item==opposite))
             if not idx:
                 menu.addItem_(A.NSMenuItem.separatorItem())
         menu.popUpMenuPositioningItem_atLocation_inView_(None, C.P(0, 0), sender)
@@ -223,7 +298,10 @@ class MDPTouchPort(A.NSObject):
     def choose_(self, sender):
         if self.task or not 0 <= sender.tag() < len(self.offerings):
             return
-        self.selected = self.offerings[sender.tag()]
+        if self.picking_second:
+            self.second = self.offerings[sender.tag()]
+        else:
+            self.selected = self.offerings[sender.tag()]
         self.message = ""
         self.refresh(SDK.dp_layout(), W.front())
 
@@ -231,7 +309,7 @@ class MDPTouchPort(A.NSObject):
         if self.task:
             return
         key = str(sender.identifier())
-        if key == "pick":
+        if key in ("pick","pick2"):
             self.pick(sender)
             return
         layout, current = SDK.dp_layout(), W.front()
@@ -240,15 +318,28 @@ class MDPTouchPort(A.NSObject):
             if layout != self.snapshot:
                 self.history.clear()
                 raise L.Refused("屏幕布局刚刚变化，请重新选择。")
-            if key in ("tablet", "mac"):
+            if key in ("single","pair"):
+                self.switch(key=="pair")
+            elif key=="swap" and self.paired and self.second and self.displayed:
+                self.selected,self.second = self.second,self.displayed
+            elif key in ("tablet", "mac"):
                 self.target = key
             elif key == "undo" and self.history:
                 try:
-                    self.task = L.Move.restore(self.history[-1], layout)
+                    entry = self.history[-1]
+                    cls = L.Pair if isinstance(entry,L.PairRecord) else L.Move
+                    self.task = cls.restore(entry,layout)
                 except L.Refused:
                     self.history.pop()
                     raise
-            elif key in L.MODES:
+            elif key in L.PAIRS and self.paired:
+                if not self.second or not self.displayed or self.displayed != self.selected:
+                    raise L.Refused("请重新核对两个应用。")
+                if self.displayed.pid == self.second.pid:
+                    raise L.Refused("请选择两个不同的应用。")
+                self.task = L.Pair.begin(W.Window(self.displayed),W.Window(self.second),
+                                         layout,self.target,key)
+            elif key in L.MODES and not self.paired:
                 L.destination(layout, self.target)
                 if not self.displayed or self.displayed != (self.selected or current):
                     raise L.Refused("应用刚刚切换，请核对后再点一次。")
