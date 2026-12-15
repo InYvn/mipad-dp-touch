@@ -10,6 +10,7 @@ W,H = 522,460
 LEFT = (31,253,203,129)
 RIGHT = (288,253,203,129)
 CONTROLS = {
+    "practice": (397,418,104,34),
     "full": (121,156,180,36), "choose": (307,156,194,36),
     "100": (121,112,124,36), "80": (249,112,124,36), "60": (377,112,124,36),
     "cancel": (21,15,159,38), "apply": (187,15,314,38),
@@ -106,8 +107,8 @@ class MDPDigitizerDiagram(A.NSView):
         if not plan:
             return
         dim = A.NSColor.secondaryLabelColor()
-        _text("将专业笔映射到主屏",R(21,419,340,32),15,bold=True)
-        _text(self.badge,R(344,419,156,32),12,fg=dim,align="right")
+        _text("将专业笔映射到主屏",R(21,419,220,32),15,bold=True)
+        _text(self.badge,R(244,419,141,32),12,fg=dim,align="right")
         _box(R(20,204,W-40,209),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
         size = DIG.DP.PANEL_NATIVE
         if plan.source.angle in (90,270):
@@ -241,6 +242,18 @@ def picker(owner,frame):
     return window
 
 
+class MDPDigitizerBar(A.NSView):
+    def drawRect_(self,dirty):
+        _box(self.bounds(),11,A.NSColor.windowBackgroundColor(),_color(0x8194BB,.35))
+
+    @objc.python_method
+    def update_plan(self,plan):
+        if self.navigation:
+            detail = f" · {plan.level}×" if plan.level!=1 else ""
+            self.navigation.update_label("画布导航"+detail,True,plan.level!=1)
+            self.navigation.setToolTip_("在平板上定位主屏的精绘区域，手指或鼠标可操作")
+
+
 def guides(owner,frame,visible,plan):
     outline = transparent(frame)
     outline.setTitle_("数位板书写范围")
@@ -248,10 +261,17 @@ def guides(owner,frame,visible,plan):
     area = MDPDigitizerOutline.alloc().initWithFrame_(R(0,0,*frame.size))
     area.plan = plan
     outline.setContentView_(area)
-    badge = transparent(R(round(A.NSMidX(visible)-80),A.NSMinY(visible)+9,160,38))
-    badge.setLevel_(A.NSFloatingWindowLevel+1)
+    can_navigate = visible.size.width>=360 and visible.size.height>=408
+    width = 294 if can_navigate else 160
+    badge = transparent(R(round(A.NSMidX(visible)-width/2),A.NSMinY(visible)+9,width,44))
+    badge.setLevel_(A.NSFloatingWindowLevel+3)
     badge.setTitle_("结束数位板模式")
-    button = action(badge.contentView(),owner,R(0,0,160,38),"apply","stopDigitizer:")
+    bar = MDPDigitizerBar.alloc().initWithFrame_(R(0,0,width,44))
+    badge.setContentView_(bar)
+    button = action(bar,owner,R(width-152,3,149,38),"apply","stopDigitizer:")
     button.update_label("结束数位板模式",True)
     button.setToolTip_("将专业笔恢复到原有的光标基准屏")
+    bar.navigation = (action(bar,owner,R(3,3,135,38),"navigate","toggleFocus:")
+                      if can_navigate else None)
+    bar.update_plan(plan)
     return outline,badge

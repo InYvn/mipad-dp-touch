@@ -681,7 +681,7 @@ class Engine(object):
 
     def start_digitizer(self,plan):
         """Explicit opt-in only. Recheck the whole snapshot after selection."""
-        if not isinstance(plan,DIG.Plan):
+        if not isinstance(plan,DIG.Plan) or plan.level!=1:
             return False
         infos = DP.input_displays()
         with self._lk:
@@ -689,6 +689,21 @@ class Engine(object):
                     (self._pro_pen.last and self._pro_pen.last.down) or
                     self._digitizer_context_locked(infos)!=plan.source):
                 return False
+            self._end_pro_pen()
+            self._digitizer = plan
+            return True
+
+    def focus_digitizer(self,previous,plan):
+        """Swap two views of the same canvas only between complete strokes."""
+        if not isinstance(plan,DIG.Plan) or not plan.same_canvas(previous):
+            return False
+        infos = DP.input_displays()
+        with self._lk:
+            if (self._digitizer is not previous or self._blocked_pen is not None or
+                    (self._pro_pen.last and self._pro_pen.last.down) or
+                    self._digitizer_context_locked(infos)!=previous.source):
+                return False
+            # Clear hover and smoothing before the first point at the new scale.
             self._end_pro_pen()
             self._digitizer = plan
             return True

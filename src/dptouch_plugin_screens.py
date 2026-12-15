@@ -87,7 +87,8 @@ def _pen_surface(layout, panel, engine):
                        d.tablet: ((x, d.main[1]-y-d.panel[1], *d.panel), d.rotations[1])}):
         return None
     return dict(layout, pen_area=dict(view=plan.guide, size=plan.region[2:],
-                                      turn=(d.rotations[1]-plan.source.angle) % 360))
+                                      turn=(d.rotations[1]-plan.source.angle) % 360,
+                                      crop=plan.crop, session=panel.session))
 
 
 def current(host):

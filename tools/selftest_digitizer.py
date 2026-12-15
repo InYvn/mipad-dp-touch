@@ -52,6 +52,55 @@ class Mapping(TestCase):
                         cases+=1
         self.assertEqual(cases,2400)
 
+    def test_detail_stays_inside_even_at_the_corners_and_never_distorts(self):
+        rng = random.Random(21478)
+        low,high = (PP.decode(3,frame(x=i,y=i)) for i in (0,32767))
+        cases = 0
+        for angle in (0,90,180,270):
+            start = D.bind(BOTH,dict(panel_rotation=angle),44,1.)
+            for percent in D.SCALES:
+                for level in D.LEVELS:
+                    for _ in range(100):
+                        x,y = rng.randrange(90),rng.randrange(50)
+                        w,h = rng.randrange(450,1808),rng.randrange(450,980)
+                        base = D.Plan(start,(x,y,w,h),percent)
+                        anchor = rng.random()*1.6-.3,rng.random()*1.6-.3
+                        detail = base.aim(level,anchor)
+                        self.assertTrue(base.same_canvas(detail))
+                        self.assertEqual(base.guide,detail.guide)
+                        self.assertEqual(base.mapping,detail.mapping)
+                        self.assertEqual(detail.aim(1),base)
+                        a,b = detail.position(low,32767)
+                        p,q = detail.position(high,32767)
+                        self.assertTrue(x<=a<p<=x+w-1+1e-9 and y<=b<q<=y+h-1+1e-9)
+                        self.assertAlmostEqual((p-a)*level,w-1)
+                        self.assertAlmostEqual((q-b)*level,h-1)
+                        self.assertAlmostEqual((p+a)/2,x+detail.center[0]*(w-1))
+                        self.assertAlmostEqual((q+b)/2,y+detail.center[1]*(h-1))
+                        cases+=1
+        self.assertEqual(cases,3600)
+        for invalid in (-1,True,2.0,0,5):
+            with self.assertRaises(ValueError):
+                base.aim(invalid)
+        for center in ((.5,),(),(None,.3),(.3,float("inf")),(.4,math.nan),(True,.1)):
+            with self.assertRaises(ValueError):
+                base.aim(2,center)
+        for center in ((.4,.1),(.1,.4),(.5,.76),(.8,.6)):
+            with self.assertRaises(ValueError):
+                D.Plan(start,base.region,level=2,center=center)
+
+    def test_extreme_monitors_still_offer_a_valid_centered_starting_area(self):
+        for w,h in ((100,32768),(32555,101),(20000,1000),(1920,1080),(3840,1600)):
+            for angle in (0,90,180,270):
+                start = D.bind([dict(MAIN,bounds=(0,0,w,h)),TABLET],dict(panel_rotation=angle),44,1.)
+                plan = D.initial(start)
+                x,y,a,b = plan.region
+                self.assertIn(w-2*x-a,(0,1))
+                self.assertIn(h-2*y-b,(0,1))
+                self.assertGreaterEqual(min(plan.guide[2:]),.08)
+                self.assertEqual(plan.region==start.full,max(w/h,h/w)<10)
+
+
     def test_explicit_target_on_primary_only_and_inward_selection(self):
         binding = D.bind(BOTH,{},44,1.)
         self.assertEqual(D.selected((1920.,1080.),(900,420),(320,820)),(320,260,580,400))
@@ -151,6 +200,42 @@ class PenRouting(TestCase):
         self.feed()
         self.assertLess(Q.CGEventGetLocation(self.events[-1]).x,0)
         self.assertEqual(settings,e.cfg)
+
+    def test_atomic_detail_selection_between_strokes_only(self):
+        e,base = self.eng,self.pad
+        detail = base.aim(4,(1.,0.))
+        self.assertFalse(e.start_digitizer(detail))
+        self.assertFalse(e.focus_digitizer(base,detail))
+        self.assertTrue(e.start_digitizer(base))
+        self.assertFalse(e.focus_digitizer(base,D.Plan(self.source,self.source.full)))
+        self.assertFalse(e.focus_digitizer(base,D.Plan(self.source,base.region,100)))
+        self.assertFalse(e.focus_digitizer(D.Plan(self.source,base.region,80),detail))
+        self.feed()
+        self.assertFalse(e.focus_digitizer(base,detail))
+        self.assertIs(e.active_digitizer(),base)
+        self.feed(x=.52)
+        self.assertEqual(self.kinds(),[24,1,6])
+        self.feed(8)
+        self.assertTrue(e.focus_digitizer(base,detail))
+        self.assertFalse(e.focus_digitizer(base,base))
+        self.feed()
+        point = Q.CGEventGetLocation(self.events[-1])
+        self.assertAlmostEqual(point.x,300+989*.875,delta=.02)
+        self.assertAlmostEqual(point.y,110+701*.125,delta=.02)
+        self.feed(x=1.)
+        self.assertFalse(e.focus_digitizer(detail,base))
+        self.assertIs(e.active_digitizer(),detail)
+        self.feed(8)
+        self.infos = [MAIN,dict(TABLET,serial=27)]
+        self.assertFalse(e.focus_digitizer(detail,base))
+        self.infos = BOTH
+        self.assertTrue(e.focus_digitizer(detail,base))
+        self.feed()
+        self.assertAlmostEqual(Q.CGEventGetLocation(self.events[-1]).x,794.5,delta=.05)
+        self.feed(8)
+        e.stop_digitizer()
+        self.assertFalse(e.focus_digitizer(base,detail))
+
 
     def test_outside_down_and_exit_while_dragging_require_lift(self):
         e = self.eng

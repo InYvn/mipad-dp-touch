@@ -726,7 +726,27 @@ def verify_native_controls(app, report):
             fire(app.mi_digitizer)
             assert opening.call_count==2 and all(c.args==(app,) for c in opening.call_args_list)
             assert app.engine.active_digitizer() is None
-        report('数位板模式设置与菜单入口通过 · 开启已拦截')
+        digitizer = module.DIGITIZER
+        with patch.object(digitizer.MDPDigitizerPanel,"probe",return_value=None), \
+                patch.object(app.engine,"start_digitizer") as starting, \
+                patch.object(app.engine,"focus_digitizer") as applying:
+            panel = digitizer.MDPDigitizerPanel.alloc().init().configure(app)
+            try:
+                fire(panel.buttons["practice"])
+                demo = panel.practice
+                assert demo.demo and demo.draft.level==2 and not panel.win.isVisible()
+                fire(demo.buttons["4"])
+                assert demo.draft.level==4 and panel.plan.level==1
+                bitmap = demo.bitmapImageRepForCachingDisplayInRect_(demo.bounds())
+                demo.cacheDisplayInRect_toBitmapImageRep_(demo.bounds(),bitmap)
+                assert bitmap.pixelsWide()>0 and bitmap.pixelsHigh()>0
+                fire(demo.buttons["apply"])
+                assert not panel.practice and not panel.windows and not panel.focus
+                starting.assert_not_called()
+                applying.assert_not_called()
+            finally:
+                digitizer._drop(panel.win)
+        report('数位板模式设置、菜单、画布导航练习与离屏渲染通过 · 开启与应用已拦截')
         assert not UI.check_layout(win.c['settings_scroll'].documentView())
         for key, values in (('pen_pressure', range(-4, 5)), ('pen_steady', range(5))):
             for value in values:

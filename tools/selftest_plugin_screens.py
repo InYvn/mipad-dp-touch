@@ -89,11 +89,16 @@ class ReadOnlyTests(unittest.TestCase):
         pair = ARR.Layout(10,20,(1512,982),(1704,1136),(-1704,-154),(0,0))
         source = D.Binding(pair,90,103,97.,(),())
         plan = D.Plan(source,(334,50,1000,830),60)
-        panel = SimpleNamespace(routing=True,plan=plan)
+        panel = SimpleNamespace(routing=True,plan=plan,session=1)
         engine = Mock()
         engine.active_digitizer.return_value = plan
         got = S._pen_surface(layout,panel,engine)
-        self.assertEqual(got["pen_area"],dict(view=plan.guide,size=(1000,830),turn=270))
+        self.assertEqual(got["pen_area"],dict(view=plan.guide,size=(1000,830),turn=270,
+                                              crop=(0,0,1,1),session=1))
+        engine.active_digitizer.return_value = panel.plan = plan.aim(4,(0,1))
+        self.assertEqual(S._pen_surface(layout,panel,engine)["pen_area"],
+                         dict(got["pen_area"],crop=(0.,.75,.25,.25)))
+        engine.active_digitizer.return_value = panel.plan = plan
         self.assertNotIn("pen_area",layout)
         for missing in (None,dict(layout,tablet=30),dict(layout,mirrored=True),
                         dict(layout,screens=[SCREENS[1],SCREENS[0]],mirrored=True)):

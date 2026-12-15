@@ -105,7 +105,9 @@ def dp_layout():
     tablet 是物理屏 ID，drawing 是可绘制屏 ID。镜像时两者不同。
     screens 中的 frame / visible 使用 AppKit 坐标，work 使用辅助功能坐标。
     数位板模式下另含 pen_area。view 为平板左上角归一化书写区，size 为目标宽高，
-    turn 是从目标画布到平板画面需顺时针转过的度数。每次返回独立快照。
+    turn 是从目标画布到平板画面需顺时针转过的度数。crop 为画布内部左上角起算的
+    归一化取景框，session 仅用于区分本次运行中先后开启的数位板会话。
+    不暴露主屏选区原点、窗口内容或输入设备标识。每次返回独立快照。
     """
     from dptouch_plugin_screens import current
     return current(_PLUG.host())

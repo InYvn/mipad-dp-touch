@@ -3,7 +3,7 @@
 No windows, event capture, or preferences. The DP-in tablet keeps its existing
 desktop and touch mapping. A session maps only the verified exclusive pen.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 import dptouch_arrangement as ARR
@@ -12,6 +12,7 @@ import dptouch_mapping as MAP
 
 
 SCALES = (100,80,60)
+LEVELS = (1,2,4)
 MIN_REGION = 96
 
 
@@ -89,6 +90,8 @@ class Plan:
     source: Binding
     region: tuple
     percent: int = 100
+    level: int = 1
+    center: tuple = (.5,.5)  # normalized within the originally selected canvas, top left
     mapping: MAP.PanelMap = field(init=False)
 
     def __post_init__(self):
@@ -100,6 +103,11 @@ class Plan:
         mw,mh = self.source.layout.main
         if min(x,y)<0 or x+w>mw or y+h>mh or min(w,h)<MIN_REGION:
             raise ValueError(f"请在主屏内选择至少 {MIN_REGION} × {MIN_REGION} 点的区域。")
+        if (type(self.level) is not int or self.level not in LEVELS or
+                not isinstance(self.center,tuple) or len(self.center)!=2 or
+                not all(type(v) in (int,float) and .5/self.level<=v<=1-.5/self.level
+                        for v in self.center)):
+            raise ValueError("请选择绘图区内的有效范围。")
         view = _view(self.source.angle,self.region,self.percent)
         if min(view[2:])<.08:
             raise ValueError("绘图区太窄，请扩大短边或使用更大的书写范围。")
@@ -114,8 +122,49 @@ class Plan:
         return x,y,w,h
 
     def position(self,sample,maximum):
+        x,y,w,h = self.spans
+        return x+sample.x/maximum*w,y+sample.y/maximum*h
+
+    @property
+    def crop(self):
+        """Top-left normalized inside the drawing, independent of panel rotation."""
+        span = 1./self.level
+        return self.center[0]-span/2,self.center[1]-span/2,span,span
+
+    @property
+    def spans(self):
+        """Inclusive endpoint ranges. Keep subpixel precision at 2× and 4×."""
         x,y,w,h = self.region
-        return x+sample.x/maximum*(w-1),y+sample.y/maximum*(h-1)
+        a,b,u,v = self.crop
+        return x+a*(w-1),y+b*(h-1),u*(w-1),v*(h-1)
+
+    def aim(self,level,point=None):
+        """Move only the region addressed by the nib. The tablet guide is fixed."""
+        point = self.center if point is None else point
+        if (type(level) is not int or level not in LEVELS or
+                not isinstance(point,tuple) or len(point)!=2 or
+                not all(type(v) in (int,float) and math.isfinite(v) for v in point)):
+            raise ValueError("无法定位笔尖范围。")
+        half = .5/level
+        return replace(self,level=level,center=tuple(max(half,min(1-half,v)) for v in point))
+
+    def same_canvas(self,other):
+        return (isinstance(other,Plan) and self.source==other.source and
+                self.region==other.region and self.percent==other.percent)
+
+
+def initial(source):
+    """On an unusually long desktop, keep the picker usable without stretching."""
+    try:
+        return Plan(source,source.full)
+    except ValueError:
+        mw,mh = source.layout.main
+        pw,ph = DP.PANEL_NATIVE
+        if source.angle in (90,270):
+            pw,ph = ph,pw
+        w = min(mw,max(MIN_REGION,round(1+(mh-1)*pw/ph)))
+        h = min(mh,max(MIN_REGION,round(1+(mw-1)*ph/pw)))
+        return Plan(source,((mw-w)//2,(mh-h)//2,w,h))
 
 
 def selected(size,start,end):

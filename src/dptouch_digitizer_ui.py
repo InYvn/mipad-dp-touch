@@ -4,6 +4,7 @@ import objc
 
 import dptouch_arrangement as ARR
 import dptouch_digitizer as DIG
+import dptouch_digitizer_nav as NAV
 import dptouch_digitizer_views as V
 from dptouch_surface_ui import R,action
 
@@ -64,6 +65,8 @@ class MDPDigitizerPanel(A.NSObject):
         self.app = app
         self.source = self.picker = self.windows = None
         self.hidden_settings = None
+        self.session = 0
+        self.focus = self.practice = None
         self.plan = DIG.Plan(EXAMPLE,EXAMPLE.full)
         self.message = ""
         self.observing = False
@@ -94,10 +97,15 @@ class MDPDigitizerPanel(A.NSObject):
         for name in (A.NSWorkspaceWillSleepNotification,A.NSWorkspaceScreensDidSleepNotification,
                      A.NSWorkspaceSessionDidResignActiveNotification):
             center.addObserver_selector_name_object_(self,"workspacePausing:",name,None)
+        center.addObserver_selector_name_object_(self,"spaceChanged:",
+                                                 A.NSWorkspaceActiveSpaceDidChangeNotification,None)
         self.observing = True
 
     def workspacePausing_(self,notification):
         self.stop()
+
+    def spaceChanged_(self,notification):
+        self.close_focus()
 
     @objc.python_method
     def uncover(self,frame):
@@ -129,10 +137,14 @@ class MDPDigitizerPanel(A.NSObject):
             self.message = "连接或方向有变化，请重新确认。" if self.source else ""
             self.source = actual
             model = actual or EXAMPLE
-            self.plan = DIG.Plan(model,model.full)
+            self.plan = DIG.initial(model)
+            if self.plan.region!=model.full:
+                self.message = "主屏过长，已选中央区域。可重新圈选主屏画布。"
         reason = _blocker(self.app)
         ready = bool(actual and not reason)
         buttons = self.buttons
+        buttons["practice"].update_label("导航练习",True)
+        buttons["practice"].setToolTip_("在两张模拟画面上练习选区，不读取主屏或改变笔尖落点")
         buttons["choose"].update_label("在主屏圈选…",ready)
         buttons["full"].update_label("整个主屏",True,self.plan.region==self.plan.source.full)
         for n in DIG.SCALES:
@@ -140,7 +152,7 @@ class MDPDigitizerPanel(A.NSObject):
         buttons["cancel"].update_label("取消",True)
         buttons["apply"].update_label("开启数位板模式",ready and not self.view.drag)
         badge = "本次连接有效" if ready else "仅供预览"
-        tip = reason or self.message or ("可在右图拖出区域。用手指或鼠标点平板下方的按钮退出。" if ready else
+        tip = reason or self.message or ("在右图拖出区域。开启后，用手指或鼠标点平板下方「画布导航」。" if ready else
                 "需专业笔已接管，且只用一块小米副屏扩展主屏。右图可试拖。")
         picture = (self.plan,badge,tip)
         if getattr(self.view,"picture",None)!=picture:
@@ -161,7 +173,7 @@ class MDPDigitizerPanel(A.NSObject):
 
     @objc.python_method
     def drag_region(self,phase,point):
-        if self.windows or self.picker:
+        if self.windows or self.picker or self.practice:
             return
         size = self.plan.source.layout.main
         x,y,w,h = V.fit(size,V.RIGHT)
@@ -189,12 +201,19 @@ class MDPDigitizerPanel(A.NSObject):
         self.view.setNeedsDisplay_(True)
 
     def digitizerAction_(self,sender):
-        if not sender.isEnabled() or self.picker or self.windows or self.view.drag:
+        if not sender.isEnabled() or self.picker or self.windows or self.view.drag or self.practice:
             return
         key = str(sender.identifier())
         if key=="cancel":
             self.restore_settings()
             self.stop()
+        elif key=="practice":
+            card = NAV.MDPDigitizerMap.alloc().initWithFrame_(self.view.bounds())
+            self.practice = card.setup(self,DIG.initial(EXAMPLE),demo=True)
+            for button in self.buttons.values():
+                button.setHidden_(True)
+            self.view.addSubview_(self.practice)
+            self.win.invalidateCursorRectsForView_(self.view)
         elif key=="full":
             self.set_plan(self.plan.source.full,self.plan.percent)
         elif key.isdigit():
@@ -206,6 +225,16 @@ class MDPDigitizerPanel(A.NSObject):
                 self.stop()
                 self.message = "未能确认屏幕位置，已取消操作。"
                 self.show()
+
+    @objc.python_method
+    def end_practice(self):
+        view,self.practice = self.practice,None
+        if view:
+            view.owner = None
+            view.removeFromSuperview()
+            for button in self.buttons.values():
+                button.setHidden_(False)
+            self.win.invalidateCursorRectsForView_(self.view)
 
     @objc.python_method
     def prepare(self,key):
@@ -239,6 +268,8 @@ class MDPDigitizerPanel(A.NSObject):
             self.message = "请抬起笔尖，并确认专业笔和两块屏幕均已就绪。"
             self.refresh()
             return
+        self.session += 1
+        self.sync_trace()
         x,y,w,h = self.plan.region
         self.uncover(R(x,self.plan.source.layout.main[1]-y-h,w,h))
         # On success, leave the artwork uncovered until settings are reopened.
@@ -256,6 +287,83 @@ class MDPDigitizerPanel(A.NSObject):
         return (outline.isVisible() and badge.isVisible() and
                 A.NSEqualRects(outline.frame(),tablet.frame()) and
                 A.NSContainsRect(tablet.visibleFrame(),badge.frame()))
+
+    @objc.python_method
+    def focus_located(self,pair):
+        if not pair or not self.focus:
+            return False
+        outline,controls = self.focus
+        return (outline.isVisible() and controls.isVisible() and outline.ignoresMouseEvents()
+                and A.NSEqualRects(outline.frame(),pair[0].frame())
+                and A.NSContainsRect(pair[1].visibleFrame(),controls.frame()))
+
+    @objc.python_method
+    def close_focus(self):
+        old,self.focus = self.focus,None
+        if old:
+            old[1].contentView().owner = None
+            for window in old:
+                _drop(window)
+
+    def toggleFocus_(self,sender):
+        if not self.windows:
+            return
+        if self.focus:
+            self.close_focus()
+            return
+        try:
+            pair = _screens(self.source)
+            if (not pair or _blocker(self.app) or not self.located()
+                    or self.app.engine.active_digitizer() is not self.plan
+                    or self.probe()!=self.source):
+                self.stop()
+                return
+            self.focus = NAV.windows(self,pair[0].frame(),pair[1].visibleFrame(),self.plan)
+            for window in self.focus:
+                window.orderFrontRegardless()
+            if not self.focus_located(_screens(self.source)):
+                self.close_focus()
+        except Exception:
+            self.close_focus()
+
+    @objc.python_method
+    def preview_focus(self,card):
+        if self.focus and card==self.focus[1].contentView():
+            target = self.focus[0].contentView()
+            target.draft = card.draft
+            target.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def sync_trace(self):
+        # A one-second tick would leave the old guide under the first stroke.
+        # Notify only the already-open layer. Never start a plugin here.
+        ctl = getattr(self.app,"_plug_ctls",{}).get("touchtrace")
+        if ctl and ctl.is_visible:
+            try:
+                ctl.tick()
+            except Exception:
+                ctl.hide()
+
+    @objc.python_method
+    def apply_focus(self,card):
+        if not self.focus or card!=self.focus[1].contentView() or card.original is not self.plan:
+            return
+        try:
+            if (not self.located() or not self.focus_located(_screens(self.source))
+                    or _blocker(self.app) or self.probe()!=self.source
+                    or self.app.engine.active_digitizer() is not self.plan):
+                self.stop()
+                return
+            if not self.app.engine.focus_digitizer(self.plan,card.draft):
+                card.note = "请抬笔后再应用。当前落笔区域没有改变。"
+                card.refresh()
+                return
+            self.plan = card.draft
+            self.windows[1].contentView().update_plan(self.plan)
+            self.close_focus()
+            self.sync_trace()
+        except Exception:
+            self.stop()
 
     @objc.python_method
     def finish_pick(self,region,*,reopen=True):
@@ -276,6 +384,7 @@ class MDPDigitizerPanel(A.NSObject):
     def windowWillClose_(self,notification):
         if notification.object()==self.win:
             self.view.drag = None
+            self.end_practice()
             self.restore_settings()
 
     def stopDigitizer_(self,sender):
@@ -289,9 +398,12 @@ class MDPDigitizerPanel(A.NSObject):
 
     @objc.python_method
     def stop(self):
+        routed = self.routing
         try:
             self.app.engine.stop_digitizer()
         finally:
+            self.close_focus()
+            self.end_practice()
             self.clear_windows()
             self.finish_pick(None,reopen=False)
             self.view.drag = None
@@ -300,6 +412,8 @@ class MDPDigitizerPanel(A.NSObject):
             self.source = None
             self.plan = DIG.Plan(EXAMPLE,EXAMPLE.full)
             self.message = ""
+            if routed:
+                self.sync_trace()
 
     @objc.python_method
     def show(self):
@@ -318,6 +432,8 @@ class MDPDigitizerPanel(A.NSObject):
             if (self.app.engine.active_digitizer() is not self.plan or
                     _blocker(self.app) or not self.located()):
                 self.stop()
+            elif self.focus and not self.focus_located(_screens(self.source)):
+                self.close_focus()
         elif self.picker:
             if self.source!=self.probe() or _blocker(self.app) or not _screens(self.source):
                 self.stop()
