@@ -28,6 +28,8 @@ class PenFeelTests(unittest.TestCase):
             self.assertEqual((values[0], values[-1]), (0, 1))
             self.assertTrue(all(a < b for a, b in zip(values, values[1:])))
             self.assertAlmostEqual(feel.curve(.5), 1 / (1 + 2 ** (level / 2)))
+            for i in range(8192):
+                self.assertAlmostEqual(feel.input_at(values[i]), i/8191, places=12)
             filt = PP.StrokeFilter()
             filt.configure(dict(pen_pressure=level))
             self.assertGreater(filt.apply(PP.decode(3, frame(pressure=1)), 1).pressure, 0)

@@ -75,6 +75,10 @@ class PenFeel:
             return p
         return p / (p + (1 - p) * 2 ** (self.pressure / 2))
 
+    def input_at(self, output):
+        """Place an already-shaped pressure sample on the preview curve."""
+        return output / (output + (1 - output) * 2 ** (-self.pressure / 2))
+
 
 class StrokeFilter:
     """One active pen. No lookahead, extra events, timers or sample history.

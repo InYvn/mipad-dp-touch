@@ -397,14 +397,31 @@ def verify_native_controls(app, report):
         evt.locationInWindow.return_value = pad.convertPoint_toView_(NSMakePoint(70, 45), None)
         evt.subtype.return_value = Q.kCGEventMouseSubtypeTabletPoint
         evt.pressure.return_value = .45
+        evt.deviceID.return_value = module.PP.DEVICE_ID
+        evt.tilt.return_value = NSMakePoint(-.5, 1/3)
+        pad.mouseMoved_(evt)
+        assert not pad.ink and pad.hover_tip and "悬停" in pad.caption
+        assert "-30°" in pad.caption and "+20°" in pad.caption
+        assert win.c['pen_curve'].output == .45
         pad.mouseDown_(evt)
         assert pad.ink[-1][2] == .45, 'tablet pressure must not pass through the curve twice'
+        evt.pressure.return_value = .80
+        pad.tabletPoint_(evt)
+        assert pad.ink[-1][0] == pad.ink[-1][1] and win.c['pen_curve'].output == .80
+        pad.mouseUp_(evt)
+        pad.tabletPoint_(evt)
+        assert len(pad.ink) == 2 and pad.hover_tip
+        pad.mouseExited_(evt)
+        assert not pad.hover_tip and win.c['pen_curve'].output is None
+        fire(win.c['pen_clear'])
         evt.subtype.return_value = 0
         evt.timestamp.return_value = 1.
+        pad.mouseMoved_(evt)
+        assert not pad.ink and pad.hover_tip and "模拟输入" in pad.caption
         pad.mouseDown_(evt)
         assert 0 < pad.ink[-1][2] < .05
         pad.mouseUp_(evt)
-        assert len(pad.ink) == 2
+        assert len(pad.ink) == 1
         for child in (pad, win.c['pen_curve']):
             rep = child.bitmapImageRepForCachingDisplayInRect_(child.bounds())
             child.cacheDisplayInRect_toBitmapImageRep_(child.bounds(), rep)

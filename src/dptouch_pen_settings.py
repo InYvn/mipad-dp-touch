@@ -18,6 +18,17 @@ class PenTestPad(A.NSView):
     def acceptsFirstMouse_(self, event):
         return True
 
+    def updateTrackingAreas(self):
+        objc.super(PenTestPad, self).updateTrackingAreas()
+        area = getattr(self, 'pad_tracking', None)
+        if area is not None:
+            self.removeTrackingArea_(area)
+        flags = (A.NSTrackingMouseMoved | A.NSTrackingMouseEnteredAndExited |
+                 A.NSTrackingActiveInKeyWindow | A.NSTrackingInVisibleRect)
+        self.pad_tracking = A.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+            self.bounds(), flags, self, None)
+        self.addTrackingArea_(self.pad_tracking)
+
     @objc.python_method
     def configure(self, cfg):
         feel = PP.PenFeel.from_config(cfg)
@@ -30,41 +41,74 @@ class PenTestPad(A.NSView):
     @objc.python_method
     def clear_ink(self):
         self.ink = deque(maxlen=640)
+        self.pressed = False
+        self.clear_feedback()
+
+    @objc.python_method
+    def clear_feedback(self):
         self.previous = None
         self.mouse_filter.reset()
         self.caption = ''
+        self.hover_tip = None
+        self.chart.output = None
+        self.chart.setNeedsDisplay_(True)
         self.setNeedsDisplay_(True)
 
     @objc.python_method
-    def _write(self, event):
+    def _write(self, event, *, tablet_point=False, hover=False):
         pt = self.convertPoint_fromView_(event.locationInWindow(), None)
         w, h = self.bounds().size
         x, y = pt.x, pt.y
-        if not (5 <= x < w - 5 and 5 <= y < h - 5):
-            self.previous = None
-            self.mouse_filter.reset()
+        if not (5 <= x < w - 5 and 23 <= y < h - 5):
+            self.clear_feedback()
             return
-        if event.subtype() == Q.kCGEventMouseSubtypeTabletPoint:
+        tilt = None
+        if tablet_point or event.subtype() == Q.kCGEventMouseSubtypeTabletPoint:
             # The pro-pen bridge has already applied its pressure and position
             # response. Never apply the curve a second time.
             pressure = max(0., min(1., float(event.pressure())))
-            source = "笔压"
+            caption = "笔悬停" if hover else "笔压输出  %d%%" % round(100 * pressure)
+            if event.deviceID() == PP.DEVICE_ID:
+                value = event.tilt()
+                tilt = (value.x, value.y)
+                caption += "    倾斜  X %+.0f°  Y %+.0f°" % (value.x * PP.TILT_MAX, value.y * PP.TILT_MAX)
         else:
             # A mouse has no variable pressure. Simulate a left-to-right ramp
             # using the same filter as the verified 1704 x 1136 HiDPI preset.
             sx, sy = PP.XY_MAX / 1704, PP.XY_MAX / 1136
             raw = PP.Sample(True, True, round(x * sx), round(y * sy),
                             round(PP.PRESSURE_MAX * (x - 5) / (w - 10)), 0, 0)
-            sample = self.mouse_filter.apply(raw, event.timestamp())
-            x, y = sample.x / sx, sample.y / sy
-            pressure = sample.pressure / PP.PRESSURE_MAX
-            source = "模拟"
-        self.ink.append((self.previous or (x, y), (x, y), pressure))
-        self.previous = (x, y)
-        self.caption = "%s输出  %d%%" % (source, round(100 * pressure))
+            if hover:
+                pressure = self.feel.curve(raw.pressure / PP.PRESSURE_MAX)
+            else:
+                sample = self.mouse_filter.apply(raw, event.timestamp())
+                x, y = sample.x / sx, sample.y / sy
+                pressure = sample.pressure / PP.PRESSURE_MAX
+            caption = "模拟输入 %d%%    输出 %d%%" % (round(100*raw.pressure/PP.PRESSURE_MAX),
+                                                     round(100*pressure))
+        self.hover_tip = (x, y, pressure, tilt) if hover else None
+        if not hover:
+            self.ink.append((self.previous or (x, y), (x, y), pressure))
+            self.previous = (x, y)
+        self.chart.output = pressure
+        self.chart.setNeedsDisplay_(True)
+        self.caption = caption
         self.setNeedsDisplay_(True)
 
+    def mouseMoved_(self, event):
+        if not self.pressed:
+            self._write(event, hover=True)
+
+    def mouseExited_(self, event):
+        self.clear_feedback()
+
+    def tabletPoint_(self, event):
+        # At a fixed position AppKit sends pressure/tilt changes without a
+        # mouse drag. A hover is never allowed to start a stroke by itself.
+        self._write(event, tablet_point=True, hover=not self.pressed)
+
     def mouseDown_(self, event):
+        self.pressed = True
         self.previous = None
         self.mouse_filter.reset()
         self._write(event)
@@ -73,6 +117,7 @@ class PenTestPad(A.NSView):
         self._write(event)
 
     def mouseUp_(self, event):
+        self.pressed = False
         self.previous = None
         self.mouse_filter.reset()
 
@@ -81,9 +126,14 @@ class PenTestPad(A.NSView):
         w, h = self.bounds().size
         ink = brand_color()
         _fill(A.NSColor.textBackgroundColor(), 0, 0, w, h, 10)
-        for x in range(14, int(w - 7), 18):
-            for y in range(14, int(h - 7), 18):
-                _fill(A.NSColor.separatorColor(), x, y, 1.3, 1.3)
+        if getattr(self, "grid_size", None) != (w, h):
+            self.grid_size = (w, h)
+            self.grid = A.NSBezierPath.bezierPath()
+            for x in range(14, int(w - 7), 18):
+                for y in range(30, int(h - 7), 18):
+                    self.grid.appendBezierPathWithOvalInRect_(A.NSMakeRect(x, y, 1.5, 1.5))
+        A.NSColor.separatorColor().setFill()
+        self.grid.fill()
         if not self.ink:
             for i in range(80):
                 def pos(j):
@@ -96,7 +146,17 @@ class PenTestPad(A.NSView):
                 _fill(ink, end[0] - width / 2, end[1] - width / 2, width, width, width / 2)
             else:
                 _line(ink, width, start, end)
-        _text(self.caption or "用笔试写，或用鼠标从左向右模拟轻到重", A.NSMakeRect(0, 6, w, 16), 11)
+        if self.hover_tip:
+            x, y, p, tilt = self.hover_tip
+            radius = 5 + 5*p
+            ring = A.NSBezierPath.bezierPathWithOvalInRect_(
+                A.NSMakeRect(x-radius, y-radius, 2*radius, 2*radius))
+            A.NSColor.labelColor().setStroke()
+            ring.setLineWidth_(1.25)
+            ring.stroke()
+            if tilt:
+                _line(ink, 2, (x, y), (x+18*tilt[0], y-18*tilt[1]))
+        _text(self.caption or "用笔试写，或用鼠标从左向右模拟轻到重", A.NSMakeRect(0, 5, w, 16), 11)
 
 
 class PenCurve(A.NSView):
@@ -113,7 +173,14 @@ class PenCurve(A.NSView):
         curve = self.feel.curve
         _line(brand_color(), 2, *((left + dx * i / 60, bottom + dy * curve(i / 60))
                                   for i in range(61)))
-        _text("半压输出  %d%%" % round(curve(.5) * 100), A.NSMakeRect(0, 5, w, 16), 11)
+        caption = "半压输出  %d%%" % round(curve(.5) * 100)
+        if self.output is not None:
+            x, y = left + dx*self.feel.input_at(self.output), bottom + dy*self.output
+            _line(A.NSColor.secondaryLabelColor(), 1, (left, y), (x, y), (x, bottom))
+            _fill(A.NSColor.textBackgroundColor(), x-5, y-5, 10, 10, 5)
+            _fill(brand_color(), x-3.5, y-3.5, 7, 7, 3.5)
+            caption = "当前输出  %d%%" % round(100*self.output)
+        _text(caption, A.NSMakeRect(0, 5, w, 16), 11)
 
 
 def build(owner, v, x, w, y):
@@ -141,6 +208,7 @@ def build(owner, v, x, w, y):
              _label("", owner._r(x + w - 101, top + 9, 82, 18), size=12, right=True))
     _add(owner, v, "pen_curve", PenCurve.alloc().initWithFrame_(owner._r(x + 18, y + 108, 134, 103)))
     _add(owner, v, "pen_pad", PenTestPad.alloc().initWithFrame_(owner._r(x + 162, y + 108, w - 180, 103)))
+    c["pen_pad"].chart = c["pen_curve"]
     v.addSubview_(_label("仅专业笔生效。试写内容不会保存。", owner._r(x + 18, y + 224, w - 267, 17),
                          size=11.5, dim=True))
     _add(owner, v, "pen_reset", _button("恢复笔感", owner._r(x + w - 198, y + 219, 90, 26),
