@@ -136,6 +136,52 @@ def verify_native_controls(app, report):
         report('方向与镜像 AppKit 预览、开关组合及只读边界通过')
         import dptouch_audio as audio
         from unittest.mock import Mock
+        layout = module.MIRROR
+        pair = layout.Pair(301, 721, False)
+        proc, channel = Mock(), Mock()
+        proc.poll.return_value = None
+        channel.recv.side_effect = (b'R', b'K')
+        original_enabled = app.enabled
+        original_tick = app._disp_tick
+        try:
+            app.enabled = True
+            with (patch.object(app, 'mirror_preview', layout.Preview()) as preview,
+                  patch.object(layout, 'current', return_value=None) as screens,
+                  patch.object(layout, '_launch', return_value=(proc, channel)) as launching,
+                  patch.object(DP, 'apply') as changing):
+                UI.PANEL.refresh_mirror(win)
+                start, keep = win.c['mirror_action'], win.c['mirror_keep']
+                assert not start.isEnabled() and keep.isHidden()
+                screens.return_value = pair
+                UI.PANEL.refresh_mirror(win)
+                assert start.isEnabled() and start.title() == '试用镜像'
+                launching.assert_not_called()
+                fire(start)
+                launching.assert_called_once_with(pair)
+                assert not win.c['mode_change'].isEnabled()
+                assert not app.apply_display_index(0)
+                app.actDisplayRestore_(None)
+                changing.assert_not_called()
+                screens.return_value = pair.opposite()
+                preview.tick()
+                UI.PANEL.refresh_mirror(win)
+                assert not keep.isHidden() and keep.isEnabled()
+                assert '秒后' in win.c['mirror_detail'].stringValue()
+                fire(keep)
+                preview.tick()
+                UI.PANEL.refresh_mirror(win)
+                assert preview.phase == 'kept' and start.title() == '恢复原模式'
+                fire(start)
+                channel.close.assert_called_once()
+                proc.poll.return_value = 0
+                screens.return_value = pair
+                preview.tick()
+                UI.PANEL.refresh_mirror(win)
+                assert not preview.busy and '已恢复扩展' in win.c['mirror_detail'].stringValue()
+                changing.assert_not_called()
+        finally:
+            app.enabled, app._disp_tick = original_enabled, original_tick
+        report('临时镜像 AppKit 试用、确认、恢复与档位互斥通过 · 进程及显示写入已拦截')
         speaker = audio.Output(10, 'a' * 64, '系统扬声器', b'bltn')
         screen = audio.Output(11, 'b' * 64, 'MI DISPLAY', b'dprt')
         tablet = dict(id=721, vendor=25001, model=4, name='MI DISPLAY', builtin=False)

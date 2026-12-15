@@ -7,11 +7,13 @@ import AppKit as A
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import dptouch_window as W
+import dptouch_mirror as MIRROR
 
 
 class App:
     cfg = {}
     enabled = False
+    mirror_preview = MIRROR.Preview()
 
     def target_choices(self):
         return [('auto', '自动')]

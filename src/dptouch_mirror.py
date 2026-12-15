@@ -1,0 +1,288 @@
+"""Temporary, user-initiated DP-in mirror/extend preview.
+
+The tiny worker owns one kCGConfigureForAppOnly transaction. Exiting drops its
+temporary configuration. There is no persistent display write, reverse
+transaction or replay of a possibly stale desktop layout.
+"""
+from dataclasses import dataclass, replace
+import math
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+import Quartz as Q
+
+import dptouch_display as DP
+
+
+PREVIEW_SECONDS = 15
+START_LIMIT = 5
+_REQUEST = struct.Struct('!IIB')
+WORKER_ARG = '--dp-layout-preview'
+
+
+@dataclass(frozen=True)
+class Pair:
+    primary: int
+    tablet: int
+    mirrored: bool
+
+    def opposite(self):
+        return replace(self, mirrored=not self.mirrored)
+
+    @property
+    def name(self):
+        return "镜像" if self.mirrored else "扩展"
+
+
+def current():
+    """Read the whole online set, including a non-drawable hardware mirror.
+
+    This path deliberately ignores the 'allow unverified displays' preference.
+    A sleeping display, more than two online IDs, a missing primary or
+    conflicting mirror metadata prevents a transaction.
+    """
+    try:
+        err, ids, count = Q.CGGetOnlineDisplayList(32, None, None)
+        if err or count != 2 or len(ids) != 2 or len(set(ids)) != 2:
+            return None
+        infos = []
+        for did in map(int, ids):
+            if not did or Q.CGDisplayIsAsleep(did):
+                return None
+            infos.append(dict(id=did, builtin=bool(Q.CGDisplayIsBuiltin(did)),
+                              vendor=int(Q.CGDisplayVendorNumber(did)),
+                              model=int(Q.CGDisplayModelNumber(did))))
+        panel, _ = DP.pick_target(infos=infos)
+        if not panel or DP.match_kind(panel) != "known":
+            return None
+        tablet = panel["id"]
+        primary = next(d["id"] for d in infos if d["id"] != tablet)
+        if (not Q.CGDisplayIsMain(primary) or Q.CGDisplayIsMain(tablet)
+                or not Q.CGDisplayIsActive(primary) or Q.CGDisplayMirrorsDisplay(primary)):
+            return None
+        mirrored = bool(Q.CGDisplayIsInMirrorSet(tablet))
+        if (mirrored != bool(Q.CGDisplayIsInMirrorSet(primary))
+                or int(Q.CGDisplayMirrorsDisplay(tablet)) != (primary if mirrored else 0)
+                or (not mirrored and not Q.CGDisplayIsActive(tablet))):
+            return None
+        return Pair(primary, tablet, mirrored)
+    except Exception:
+        return None
+
+
+def _configure(expected):
+    """Worker only. Check identity before opening and immediately before commit."""
+    if not isinstance(expected, Pair) or current() != expected:
+        return False
+    err, cfg = Q.CGBeginDisplayConfiguration(None)
+    if err or cfg is None:
+        return False
+    try:
+        master = Q.kCGNullDirectDisplay if expected.mirrored else expected.primary
+        if Q.CGConfigureDisplayMirrorOfDisplay(cfg, expected.tablet, master) or current() != expected:
+            return False
+        option = Q.kCGConfigureForAppOnly
+        transaction, cfg = cfg, None  # Complete consumes the handle, including on failure.
+        return Q.CGCompleteDisplayConfiguration(transaction, option) == 0
+    finally:
+        if cfg is not None:
+            Q.CGCancelDisplayConfiguration(cfg)
+
+
+def _serve(channel):
+    # Only a private inherited socket can request a preview. EOF cancels at
+    # every stage, including parent crash. Never trust IDs sent by the parent.
+    channel.settimeout(START_LIMIT)
+    data = b''
+    while len(data) < _REQUEST.size:
+        part = channel.recv(_REQUEST.size - len(data))
+        if not part:
+            return 1
+        data += part
+    primary, tablet, mirrored = _REQUEST.unpack(data)
+    if primary == tablet == mirrored == 0:
+        channel.sendall(b'P')  # packaged worker probe, never inspect or change a display
+        return 0
+    if mirrored not in (0, 1) or not primary or not tablet or primary == tablet:
+        return 1
+    start = Pair(primary, tablet, bool(mirrored))
+    if not _configure(start):
+        return 2
+    channel.sendall(b'R')
+    # The user's 15 seconds start after parent readback. Bound both waits
+    # here too, even if the AppKit run loop is in a modal panel.
+    if channel.recv(1) != b'V':
+        return 0
+    channel.settimeout(PREVIEW_SECONDS)
+    try:
+        if channel.recv(1) != b'K':
+            return 0
+    except TimeoutError:
+        return 3
+    desired = start.opposite()
+    if current() != desired:
+        return 4
+    channel.sendall(b'K')
+    channel.settimeout(1.)
+    while True:
+        try:
+            channel.recv(1)
+            return 0  # explicit stop or EOF
+        except TimeoutError:
+            if current() != desired:
+                return 4
+
+
+def worker(args):
+    if len(args) != 1 or not args[0].isdigit():
+        return 1
+    try:
+        fd = int(args[0])
+        if fd < 3:
+            return 1
+        with socket.socket(fileno=fd) as channel:
+            if channel.family != socket.AF_UNIX or channel.type != socket.SOCK_STREAM:
+                return 1
+            return _serve(channel)
+    except Exception:
+        return 1
+
+
+def _launch(pair):
+    cmd = [sys.executable]
+    if not getattr(sys, 'frozen', False):
+        cmd.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dptouch.py'))
+    parent, child = socket.socketpair()
+    try:
+        fd = child.fileno()
+        proc = subprocess.Popen([*cmd, WORKER_ARG, str(fd)], pass_fds=(fd,), close_fds=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        parent.sendall(_REQUEST.pack(pair.primary, pair.tablet, int(pair.mirrored)))
+        parent.setblocking(False)
+        return proc, parent
+    except Exception:
+        parent.close()
+        raise
+    finally:
+        child.close()
+
+
+class Preview:
+    """AppKit-thread controller. Nothing is started by tick() or by reconnect."""
+    def __init__(self):
+        self.phase = 'idle'
+        self.proc = self.channel = self.before = None
+        self.deadline = self.started = 0.
+        self.message = ""
+        self._ready = False
+
+    @property
+    def busy(self):
+        return self.phase != 'idle'
+
+    @property
+    def seconds(self):
+        return max(0, math.ceil(self.deadline - time.monotonic()))
+
+    def start(self, expected):
+        if self.busy:
+            return
+        if expected is None or current() != expected:
+            self.message = "屏幕已变化，请重新检查"
+            return
+        try:
+            self.proc, self.channel = _launch(expected)
+        except Exception:
+            self.message = "无法启动临时显示模式"
+            return
+        self.before, self._ready = expected, False
+        self.started = time.monotonic()
+        self.deadline = self.started + PREVIEW_SECONDS
+        self.phase, self.message = 'starting', ""
+
+    def keep(self):
+        if self.phase != 'preview':
+            return
+        if not self.seconds or current() != self.before.opposite():
+            self.stop()
+            return
+        try:
+            self.channel.sendall(b'K')
+            self.phase = 'confirming'
+        except OSError:
+            self.stop()
+
+    def stop(self, reason=""):
+        if not self.busy or self.phase == 'stopping':
+            return
+        self.phase, self.message = 'stopping', reason
+        self.started = time.monotonic()
+        self.channel.close()
+        self.channel = None
+
+    def tick(self):
+        if not self.busy:
+            return
+        now = time.monotonic()
+        rc = self.proc.poll()
+        if self.phase == 'stopping':
+            # A modal OS operation may take a moment to unwind. Never submit
+            # another transaction to repair it. Watch the OS readback instead.
+            if rc is None:
+                if now - self.started >= 4:
+                    try:
+                        self.proc.terminate()
+                    except OSError:
+                        pass
+                    self.started = now
+                return
+            actual = current()
+            if actual != self.before and now - self.started < 4:
+                return
+            if actual != self.before:
+                self.message = "未确认原模式，请检查显示器设置"
+            elif not self.message:
+                self.message = "已恢复" + self.before.name
+            self.phase = 'idle'
+            self.proc = self.before = None
+            return
+        if rc is not None:
+            self.stop("系统未接受临时切换" if rc in (1, 2) else "")
+            return
+        try:
+            response = self.channel.recv(1)
+        except BlockingIOError:
+            response = None
+        except OSError:
+            response = b''
+        if response == b'':
+            self.stop("临时切换已结束")
+            return
+        if response == b'R' and self.phase == 'starting':
+            self._ready = True
+        if response == b'K' and self.phase == 'confirming':
+            self.phase = 'kept'
+        actual = current()
+        if self.phase == 'starting':
+            if self._ready and actual == self.before.opposite():
+                try:
+                    self.channel.sendall(b'V')
+                except OSError:
+                    self.stop()
+                    return
+                self.deadline = now + PREVIEW_SECONDS
+                self.phase = 'preview'
+            elif now - self.started >= START_LIMIT or (actual and actual != self.before and
+                                                        actual != self.before.opposite()):
+                self.stop("无法确认新模式")
+                return
+        elif actual != self.before.opposite():
+            self.stop("显示器连接或模式已变化")
+            return
+        if self.phase != 'kept' and now >= self.deadline:
+            self.stop()

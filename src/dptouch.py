@@ -29,6 +29,12 @@ import sys
 import threading
 import time
 
+# The preview process owns a temporary display transaction. It must not
+# initialize NSApplication, input, log files, preferences or a second bridge.
+if __name__ == "__main__" and sys.argv[1:2] == ["--dp-layout-preview"]:
+    from dptouch_mirror import worker
+    sys.exit(worker(sys.argv[2:]))
+
 import objc
 from AppKit import (NSAlert, NSApplication, NSApplicationActivationPolicyAccessory,
                     NSApplicationActivationPolicyRegular, NSMenu, NSMenuItem,
@@ -44,6 +50,7 @@ import dptouch_autostart as AS
 import dptouch_audio as AUDIO
 import dptouch_display as DP
 import dptouch_mapping as MAP
+import dptouch_mirror as MIRROR
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_pen_guide as PEN_GUIDE
@@ -448,6 +455,7 @@ class DPApp(NSObject):
         self.enabled = bool(self.cfg.get("enabled", True))
         self._quitting = False
         self.dp_audio = AUDIO.AudioFollow()
+        self.mirror_preview = MIRROR.Preview()
         self.function_keys = FunctionKeys(log, self._keyboard_connected)
         from AppKit import (NSApplicationDidChangeScreenParametersNotification,
                             NSApplicationWillTerminateNotification)
@@ -2150,6 +2158,10 @@ class DPApp(NSObject):
 
     @objc.python_method
     def _tick_body(self):
+        if self.mirror_preview.busy:
+            self.mirror_preview.tick()
+            if not self.mirror_preview.busy:
+                self._disp_tick = 0
         # 笔上「切换屏幕」: 生效那一半在 HID 线程里已经做完了 (笔要立刻能用), 这里补上
         # 主线程这一半 —— 写配置 + 让菜单的勾跟上。菜单一秒内刷新, 勾就跟着走。
         _v = self.engine.take_pending_target()
@@ -2205,7 +2217,9 @@ class DPApp(NSObject):
         tgt, why, _others = DP.summary(allow_unverified=self.cfg["display_allow_unknown"])
         self._disp_tgt = tgt
         self.mi_disp_parent.setTitle_("显示缩放")
-        if tgt is None:
+        if self.mirror_preview.busy:
+            self.mi_disp.append(self._mk(self.mg_disp, "结束临时显示模式", "actEndDisplayPreview:"))
+        elif tgt is None:
             self.mi_disp.append(self._mk(self.mg_disp, why))
         elif tgt.get("mirrored"):
             self.mi_disp.append(self._mk(self.mg_disp, "镜像中 · 请在系统显示器设置中调整"))
@@ -2222,7 +2236,8 @@ class DPApp(NSObject):
                 self.mi_disp.append(self._mk(self.mg_disp, "这块屏没有可选档位"))
         self.mi_disp.append(NSMenuItem.separatorItem())
         it = self._mk(self.mg_disp, "退回切换前的档位", "actDisplayRestore:")
-        if not self.cfg.get("display_saved") or not tgt or tgt.get("mirrored"):
+        if (not self.cfg.get("display_saved") or not tgt or tgt.get("mirrored")
+                or self.mirror_preview.busy):
             it.setEnabled_(False)
         self.mi_disp.append(it)
         self.mi_disp.append(NSMenuItem.separatorItem())
@@ -2256,6 +2271,7 @@ class DPApp(NSObject):
 
     def audioWillTerminate_(self, notification):
         self.dp_audio.stop()
+        self.mirror_preview.stop()
 
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
@@ -2294,6 +2310,7 @@ class DPApp(NSObject):
                 self._first_run_guide(rc)
         else:
             PEN_GUIDE.discard(self)
+            self.mirror_preview.stop()
             self.function_keys.sync(False)
             self.dp_audio.stop()
             self.engine.stop()
@@ -2440,6 +2457,9 @@ class DPApp(NSObject):
     def actDisplayScale_(self, sender):
         self.apply_display_index(int(sender.tag()))
 
+    def actEndDisplayPreview_(self, sender):
+        self.mirror_preview.stop()
+
     @objc.python_method
     def apply_display_index(self, i):
         """切到「显示缩放」列表里的第 i 档 —— 菜单与窗口共用这一条路径。
@@ -2447,6 +2467,8 @@ class DPApp(NSObject):
         返回 True = 已经在这一档(或切换成功)。已经在的那档直接返回: 窗口的下拉每次
         重建都会重新选一次, 不能因为这个平白跑一遍显示器配置事务。
         """
+        if self.mirror_preview.busy:
+            return False
         tgt = self._disp_tgt
         if tgt is None or not (0 <= i < len(self._disp_opts)):
             return False
@@ -2467,6 +2489,8 @@ class DPApp(NSObject):
         return True
 
     def actDisplayRestore_(self, sender):
+        if self.mirror_preview.busy:
+            return
         saved = self.cfg.get("display_saved")
         tgt = self._disp_tgt
         if not saved or tgt is None:
@@ -3657,6 +3681,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        self.mirror_preview.stop()
         PEN_GUIDE.discard(self)
         self.dp_audio.stop()
         self.function_keys.focus.cancel()

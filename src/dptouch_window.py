@@ -3029,6 +3029,13 @@ class SettingsWindow(_Pane):
     def onPanelMap_(self, sender):
         PANEL.on_mapping(self)
 
+    def onMirrorAction_(self, sender):
+        PANEL.mirror_action(self)
+
+    def onMirrorKeep_(self, sender):
+        self.app.mirror_preview.keep()
+        PANEL.refresh_mirror(self)
+
     def onPanelDim_(self, sender):
         PANEL.on_dimming(self, sender.integerValue())
 
@@ -3623,6 +3630,8 @@ class SettingsWindow(_Pane):
         self.c["mode_apply"].setEnabled_(False)
 
     def onModePanel_(self, sender):
+        if self.app.mirror_preview.busy:
+            return
         self.app._sync_display(force=True)
         self._sync_display()
         self.mode_panel.center()
@@ -3673,6 +3682,15 @@ class SettingsWindow(_Pane):
         tgt = getattr(self.app, "_disp_tgt", None)
         sig = (tgt.get("id") if tgt else None, tuple(DP.mode_key(o) for o in opts))
         target = getattr(getattr(self.app, "engine", None), "target", {}) or {}
+        if self.app.mirror_preview.busy:
+            if has_popup:
+                self.c["disp_summary"].setStringValue_("临时显示模式")
+                self.c["disp_hint"].setStringValue_("结束临时模式后可更改分辨率")
+                for key in ("mode_change", "mode_apply", "disp"):
+                    self.c[key].setEnabled_(False)
+                self.c["mode_status"].setStringValue_("已暂停档位切换")
+                self._disp_sig = None
+            return
         if (tgt and tgt.get("mirrored")) or (not tgt and target.get("panel") and target.get("mirrored")):
             rect = target.get("rect") if not tgt else tgt.get("bounds")
             self._disp_wh = rect[2:] if rect else None

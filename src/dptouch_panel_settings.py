@@ -3,6 +3,7 @@ import objc
 import AppKit as A
 
 import dptouch_mapping as M
+import dptouch_mirror as MIRROR
 import dptouch_audio as AUDIO
 from dptouch_preferences import _add, _fill, _line
 
@@ -60,23 +61,34 @@ def build_mapping(owner, v, x, w, y):
                                                     size=13, bold=True))
         _add(owner, parent, "panel_detail", _label("", owner._r(x+190, top+36, w-210, 17),
                                                     size=11.5, dim=True))
-        parent.addSubview_(_label("画面旋转和镜像由系统设置控制。", owner._r(x+190, top+72, w-384, 17),
+        parent.addSubview_(_label("画面旋转请在系统设置中调整。", owner._r(x+190, top+72, w-384, 17),
                                   size=11.5, dim=True))
         _add(owner, parent, "panel_settings", _button("打开显示器设置…",
              owner._r(x+w-165, top+65, 145, 28), owner.app, "actOpenDisplaySettings:", small=True))
+
+    def mirror(parent, top, inner_w):
+        parent.addSubview_(_label("临时镜像与扩展", owner._r(x+20, top+10, w-264, 18), 13.5))
+        _add(owner, parent, "mirror_detail", _label(
+            "", owner._r(x+20, top+32, w-264, 17), size=11.5, dim=True))
+        _add(owner, parent, "mirror_keep", _button(
+            "保留", owner._r(x+w-227, top+16, 82, 28), owner, "onMirrorKeep:", small=True))
+        _add(owner, parent, "mirror_action", _button(
+            "试用镜像", owner._r(x+w-135, top+16, 115, 28), owner, "onMirrorAction:", small=True))
 
     end = owner._group(v, x, y, w, [
         dict(title="输入方向", desc="跟随系统旋转，或指定平板顺时针转过的角度", cw=320,
              control=control("panel_rotation", "输入方向", ("自动", "0°", "90°", "180°", "270°"))),
         dict(title="画面范围", desc="自动仅在镜像时按比例排除黑边", cw=320,
              control=control("panel_fit", "画面范围", ("自动", "铺满屏幕", "等比留边"))),
-        dict(h=114, full=preview)
+        dict(h=114, full=preview),
+        dict(h=60, full=mirror),
     ], title="方向与镜像", note="调整桥接笔、兼容触控和画布插件的落点。系统原生手指触控仍由 macOS 处理。")
     refresh_mapping(owner)
     return end + 10
 
 
 def refresh_mapping(owner):
+    refresh_mirror(owner)
     cfg, c = owner.app.cfg, owner.c
     angle = M.rotation(cfg.get("panel_rotation"))
     fit = M.fit(cfg.get("panel_fit"))
@@ -108,6 +120,51 @@ def refresh_mapping(owner):
     if getattr(preview, "panel", None) != panel:
         preview.panel = panel
         preview.setNeedsDisplay_(True)
+
+
+def refresh_mirror(owner):
+    session = owner.app.mirror_preview
+    action, keep = owner.c["mirror_action"], owner.c["mirror_keep"]
+    phase = session.phase
+    keep.setHidden_(phase not in ('preview', 'confirming'))
+    keep.setEnabled_(phase == 'preview' and session.seconds > 0)
+    if not session.busy:
+        pair = MIRROR.current() if owner.app.enabled else None
+        owner._mirror_pair = pair
+        title = "试用" + (pair.opposite().name if pair else "镜像")
+        hint = ("试用 15 秒，确认后保留至断开、暂停或退出" if pair else
+                "仅连接主屏和一块已识别的小米副屏时可用")
+        if not owner.app.enabled:
+            hint = "桥接已暂停"
+        elif session.message:
+            hint = session.message
+        action.setEnabled_(pair is not None)
+    else:
+        title = "结束试用" if phase != 'kept' else "恢复原模式"
+        action.setEnabled_(phase != 'stopping')
+        mode = session.before.opposite().name
+        hint = {"starting": "正在检查" + mode + "是否生效…",
+                "preview": "%s试用中，%d 秒后自动结束" % (mode, session.seconds),
+                "confirming": "正在确认当前布局…",
+                "kept": mode + "中 · 断开、暂停或退出时结束",
+                "stopping": "正在检查系统是否恢复原模式…"}.get(phase, "")
+    if action.title() != title:
+        action.setTitle_(title)
+    owner.c["mirror_detail"].setStringValue_(hint)
+
+
+def mirror_action(owner):
+    app = owner.app
+    if app.mirror_preview.busy:
+        app.mirror_preview.stop()
+    elif app.enabled and not app._quitting:
+        if owner.mode_panel.isVisible():
+            owner.mode_panel.orderOut_(None)
+        app.mirror_preview.start(owner._mirror_pair)
+        if app.mirror_preview.busy:
+            app._disp_tick = 0
+    refresh_mirror(owner)
+    owner._sync_display()
 
 
 def on_mapping(owner):
