@@ -3064,8 +3064,11 @@ class SettingsWindow(_Pane):
             PEN.refresh(self)
 
     def onPenReset_(self, sender):
-        self.app._apply(pen_pressure=0, pen_steady=0)
+        self.app._apply(pen_pressure=0, pen_steady=0, pen_response=None)
         PEN.refresh(self)
+
+    def onPenGuide_(self, sender):
+        self.app.actPressureGuide_(sender)
 
     def onPenClear_(self, sender):
         self.c["pen_pad"].clear_ink()

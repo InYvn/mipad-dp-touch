@@ -11,6 +11,8 @@ import time
 import Quartz as Q
 from objc import autorelease_pool
 
+from dptouch_pressure import Response
+
 
 REPORT_ID = 3
 DEVICE_ID = 0x4D50
@@ -60,24 +62,33 @@ def setting(value, minimum, maximum):
 
 @dataclass(frozen=True)
 class PenFeel:
-    """The two discrete controls shown in the professional pen settings."""
+    """Optional personal response followed by the existing soft/hard adjustment."""
     pressure: int = 0
     steady: int = 0
+    response: Response | None = None
 
     @classmethod
     def from_config(cls, cfg):
         return cls(setting(cfg.get('pen_pressure'), -4, 4),
-                   setting(cfg.get('pen_steady'), 0, 4))
+                   setting(cfg.get('pen_steady'), 0, 4),
+                   Response.read(cfg.get("pen_response")))
 
     def curve(self, p):
         """Monotonic from 0 to 1, with no dead zone or early full pressure."""
+        if self.response is not None:
+            p = self.response.curve(p)
         if not self.pressure or p == 0 or p == 1:
             return p
         return p / (p + (1 - p) * 2 ** (self.pressure / 2))
 
     def input_at(self, output):
         """Place an already-shaped pressure sample on the preview curve."""
-        return output / (output + (1 - output) * 2 ** (-self.pressure / 2))
+        base = output / (output + (1 - output) * 2 ** (-self.pressure / 2))
+        return self.response.input_at(base) if self.response is not None else base
+
+    def settings(self):
+        return dict(pen_pressure=self.pressure,pen_steady=self.steady,
+                    pen_response=list(self.response.levels) if self.response else None)
 
 
 class StrokeFilter:
@@ -105,8 +116,10 @@ class StrokeFilter:
             return sample
         strength = self.feel.steady
         p = sample.pressure
-        if self.feel.pressure and p:
+        if (self.feel.pressure or self.feel.response) and p:
             p = max(1, round(PRESSURE_MAX * self.feel.curve(p / PRESSURE_MAX)))
+            if self.feel.response and sample.pressure<PRESSURE_MAX:
+                p = min(p,PRESSURE_MAX-1)
         x, y = sample.x, sample.y
         if strength:
             if self._previous is not None:

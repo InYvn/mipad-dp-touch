@@ -220,8 +220,10 @@ def build(owner, v, x, w, y):
     c["pen_pad"].setAccessibilityLabel_("试写区，内容不会保存")
     c["pen_curve"].setAccessibilityElement_(True)
     c["pen_curve"].setAccessibilityRole_("AXImage")
-    v.addSubview_(_label("笔感仅影响专业笔，试写内容不会保存。", owner._r(x + 18, y + 239, w - 267, 17),
+    v.addSubview_(_label("仅影响专业笔，试写内容不会保存。", owner._r(x + 18, y + 239, w - 329, 17),
                          size=11.5, dim=True))
+    _add(owner, v, "pen_guide", _button("笔感向导…", owner._r(x + w - 304, y + 234, 100, 26),
+                                       owner, "onPenGuide:", small=True))
     _add(owner, v, "pen_reset", _button("恢复笔感", owner._r(x + w - 198, y + 234, 90, 26),
                                        owner, "onPenReset:", small=True))
     _add(owner, v, "pen_clear", _button("清空试写", owner._r(x + w - 105, y + 234, 90, 26),
@@ -290,6 +292,8 @@ def refresh(owner):
     c['pen_pressure'].setIntegerValue_(feel.pressure)
     c['pen_steady'].setIntegerValue_(feel.steady)
     label = "标准" if not feel.pressure else ("偏软" if feel.pressure < 0 else "偏硬") + " %d" % abs(feel.pressure)
+    if feel.response:
+        label = "个人" + (label if feel.pressure else "")
     c['pen_pressure_value'].setStringValue_(label)
     c['pen_steady_value'].setStringValue_(("关闭", "轻微", "适中", "较强", "强")[feel.steady])
-    c['pen_reset'].setEnabled_(bool(feel.pressure or feel.steady))
+    c['pen_reset'].setEnabled_(bool(feel.pressure or feel.steady or feel.response))

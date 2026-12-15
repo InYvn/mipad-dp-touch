@@ -104,10 +104,10 @@ def hidden(c,out,style):
         assert not c.source and not c.results
         for plug in ("touchink","touchport","touchstage","touchtrace","touchview"):
             c.app._plug_ctls = {plug:Mock(is_visible=True)}
-            assert UI._blocker(c.app)
+            assert UI.input_blocker(c.app)
         c.app._plug_ctls = {}
         c.app._digitizer_ui = SimpleNamespace(routing=True)
-        assert UI._blocker(c.app)
+        assert UI.input_blocker(c.app)
         c.app._digitizer_ui = None
         assert not c.win.isVisible()
 

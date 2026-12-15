@@ -111,6 +111,32 @@ class ProPenTests(unittest.TestCase):
         self.assertEqual(self.kinds()[-1], Q.kCGEventLeftMouseUp)
         self.assertEqual(Q.CGEventGetDoubleValueField(self.events[-1], Q.kCGTabletEventPointPressure), 0)
 
+    def test_profile_at_the_appkit_boundary_reconstructs_the_three_input_levels(self):
+        import dptouch_pressure as P
+        from dptouch_sdk import pen_pressure
+        profile = PP.PenFeel(-2,1,P.Response((122,347,644)))
+        self.eng.update(**profile.settings())
+        lesson = P.Lesson(profile)
+        for i,v in enumerate((.144,.412,.686)):
+            raw = round(v*8191)
+            for k in range(49):
+                # Real CGEvent -> NSEvent conversion, without any system delivery.
+                self.feed(frame(x=2900+k*510,pressure=raw))
+                self.assertEqual(self.eng.pres_cur,raw)
+                evt = NSEvent.eventWithCGEvent_(self.events[-1])
+                pressure = pen_pressure(evt)
+                self.assertIsNotNone(pressure)
+                self.assertAlmostEqual(pressure,profile.curve(v),delta=.004)
+                method = lesson.start if k==0 else lesson.feed
+                method(k/48,pressure)
+            self.feed(frame(flags=8))
+            self.assertEqual(pen_pressure(NSEvent.eventWithCGEvent_(self.events[-1])),0.)
+            lesson.finish()
+            self.assertAlmostEqual(lesson.values[i],v*1000,delta=5)
+        self.assertTrue(lesson.reviewing)
+        self.assertFalse(self.nav)
+
+
     def test_first_contact_is_a_tablet_down_at_mapped_point(self):
         self.feed(frame())
         self.assertEqual(self.kinds(), [24, 1])

@@ -11,7 +11,7 @@ from dptouch_sdk import pen_pressure
 from dptouch_preview_catalog import PREVIEWS
 
 
-def _blocker(app):
+def input_blocker(app):
     if not app.enabled or app._quitting:
         return "请先开启输入桥接。"
     if getattr(app,"_pen_guide_window",None) is not None:
@@ -63,7 +63,7 @@ class MDPCheckController(A.NSObject):
 
     @objc.python_method
     def binding(self):
-        reason = _blocker(self.app)
+        reason = input_blocker(self.app)
         if reason:
             return None,reason
         layout = Screens.current(self.app)
@@ -197,7 +197,7 @@ class MDPCheckController(A.NSObject):
 
     @objc.python_method
     def frame_update(self):
-        if (not _located(self.area,self.source) or _blocker(self.app) or
+        if (not _located(self.area,self.source) or input_blocker(self.app) or
                 time.monotonic()-self.started>=C.LIMIT):
             self.stop()
             return

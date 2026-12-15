@@ -788,6 +788,9 @@ def verify_native_controls(app, report):
         fire(win.c['prefs_pen_pro'])
         assert app.cfg['pro_pen'] is True
         pad = win.c['pen_pad']
+        with patch.object(module.PRESSURE,'open_panel') as opening:
+            fire(win.c['pen_guide'])
+            opening.assert_called_once_with(app)
         with patch.object(module.DIGITIZER,'toggle') as opening:
             fire(win.c['digitizer'])
             assert not app.mi_digitizer.isHidden()
@@ -861,9 +864,20 @@ def verify_native_controls(app, report):
             assert rep.pixelsWide() > 0
         fire(win.c['pen_clear'])
         assert not pad.ink
+        app._apply(pen_pressure=0,pen_steady=0,pen_response=[125,345,625])
+        import dptouch_pen_settings as pen_settings
+        pen_settings.refresh(win)
+        assert win.c['pen_pressure_value'].stringValue()=='个人' and win.c['pen_reset'].isEnabled()
+        win.c['pen_pressure'].setIntegerValue_(-2)
+        fire(win.c['pen_pressure'])
+        assert win.c['pen_pressure_value'].stringValue()=='个人偏软 2'
+        assert module.load_cfg()['pen_response']==[125,345,625]
+        assert app.engine._stroke_filter.feel.response.levels==(125,345,625)
         fire(win.c['pen_reset'])
         assert app.cfg['pen_pressure'] == app.cfg['pen_steady'] == 0
+        assert app.cfg['pen_response'] is None and app.engine._stroke_filter.feel.response is None
         assert not win.c['pen_reset'].isEnabled()
+        report('笔感向导入口、软硬微调和恢复默认值通过 · 使用临时配置、未采集输入')
         _verify_pen_guide(app, module, fire)
         report('专业笔五点对齐 AppKit 过滤、取点、重试、应用与重置通过 · 未显示窗口或投递事件')
         fire(win.c['prefs_pen_nav'])

@@ -399,6 +399,7 @@ class Engine(object):
             "pro_pen": False,         # 独立数位笔路径，不使用手势绑定
             "pen_pressure": 0,
             "pen_steady": 0,
+            "pen_response": None,
             "allow_unknown": False,   # 允许未验证设备
             "input_mode": "auto",      # auto | pen | touch —— 认哪种 HID 接口（见 H.INPUT_MODES）
                                        # 默认 auto = 0x02 笔 / 0x04 触摸+笔 两种都认:
@@ -652,6 +653,21 @@ class Engine(object):
             if mode not in ("native","legacy"):
                 reason = "未开启手指输入，请检查平板模块和接口。"
             return CHECK.Source(screen,self.started_at,mode,mapping,touch,cookies,pen,reason)
+
+    def set_pen_feel(self,source,before,after):
+        """Apply only a pressure change while the same verified pen is up."""
+        with self._lk:
+            if (not isinstance(source,CHECK.Source) or source.blocker(CHECK.PEN) or
+                    source!=self.input_check_source(source.screen) or self._input_check is not None or
+                    (self._pro_pen.last and self._pro_pen.last.down) or self._blocked_pen is not None or
+                    before!=self._stroke_filter.feel or not isinstance(after,PP.PenFeel) or
+                    type(after.pressure) is not int or type(after.steady) is not int or
+                    before.steady!=after.steady or not isinstance(after.response,(PP.Response,type(None))) or
+                    PP.PenFeel.from_config(after.settings())!=after):
+                return False
+            self.cfg.update(after.settings())
+            self._stroke_filter.configure(self.cfg)
+            return True
 
     def start_input_check(self,source,task):
         with self._lk:

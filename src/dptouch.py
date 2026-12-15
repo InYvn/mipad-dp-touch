@@ -58,6 +58,7 @@ import dptouch_desk as DESK
 import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
+import dptouch_pressure_ui as PRESSURE
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_pen_guide as PEN_GUIDE
@@ -134,6 +135,7 @@ DEFAULTS = {
     "pro_pen": False,
     "pen_pressure": 0,
     "pen_steady": 0,
+    "pen_response": None,
     "pen_alignment": {},
     # 独占笔设备（kIOHIDOptionsTypeSeizeDevice）：macOS 27.3 起系统自己也会把笔当数位板
     # 处理（移动光标 + 点击），与 App 的合成事件叠加会导致一次点击触发多次、拖拽时
@@ -274,7 +276,7 @@ def load_cfg():
     cfg["touch_mode"] = migrate(raw)
     cfg["pro_pen"] = cfg.get("pro_pen") is True
     feel = PP.PenFeel.from_config(cfg)
-    cfg["pen_pressure"], cfg["pen_steady"] = feel.pressure, feel.steady
+    cfg.update(feel.settings())
     cfg["pen_alignment"] = ALIGN.clean(cfg.get("pen_alignment"))
     cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
@@ -1955,6 +1957,18 @@ class DPApp(NSObject):
         save_cfg(self.cfg)
         self._reflect()
 
+    @objc.python_method
+    def apply_pen_profile(self, source, before, after):
+        """None for a stale change, False if active but not written to disk."""
+        if (self._quitting or not self.enabled or self.cfg.get("pro_pen") is not True or
+                PP.PenFeel.from_config(self.cfg) != before or
+                not self.engine.set_pen_feel(source, before, after)):
+            return None
+        self.cfg.update(after.settings())
+        saved = save_cfg(self.cfg)
+        self._reflect()
+        return saved
+
     # ---------------- 断开即锁屏 ----------------
 
     @objc.python_method
@@ -2205,6 +2219,7 @@ class DPApp(NSObject):
         except Exception as e:
             log("数位板模式已中止: %r" % (e,))
         INPUT_CHECK.tick(self)
+        PRESSURE.tick(self)
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         if self.icon_check.snapshot()[0] is not None and (
@@ -2330,6 +2345,7 @@ class DPApp(NSObject):
         self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("触控检查", INPUT_CHECK.close, (self,)),
+                                    ("笔感向导", PRESSURE.close, (self,)),
                                     ("数位板模式", DIGITIZER.close, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
@@ -2353,6 +2369,9 @@ class DPApp(NSObject):
 
     def actInputCheck_(self, sender):
         INPUT_CHECK.open_panel(self)
+
+    def actPressureGuide_(self, sender):
+        PRESSURE.open_panel(self)
 
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
@@ -2775,6 +2794,7 @@ class DPApp(NSObject):
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
         INPUT_CHECK.close(self)
+        PRESSURE.close(self)
         DIGITIZER.close(self)
         EXT.notify(self, "display", log)
         self._disp_tick = self._tgt_tick = 0
