@@ -7,8 +7,9 @@ import dptouch_window_feed as Feed
 from . import camera as G
 from . import views as V
 from . import _chrome as C
+from . import annotation as Ink
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ENDED = {
     "cancelled": "已取消选择。没有共享窗口。",
     "busy": "系统选择器正在使用中，请稍后再试。",
@@ -38,6 +39,7 @@ class MDPTouchView(A.NSObject):
         self.mode,self.note = "sample",""
         self.framing = G.Framing(G.SAMPLE,V.PREVIEW)
         self.observing = self.mark = self.placing = False
+        self.ink = None
         self.gesture = self.selection = None
         self.supported = Feed.available()
         return self
@@ -57,6 +59,14 @@ class MDPTouchView(A.NSObject):
     @property
     def choosing(self):
         return self.mode=="choosing"
+
+    @property
+    def editing(self):
+        return bool(self.ink and self.ink.editing)
+
+    @property
+    def frozen(self):
+        return bool(self.ink and not self.framing.axis)
 
     @objc.python_method
     def build(self):
@@ -86,6 +96,12 @@ class MDPTouchView(A.NSObject):
             return self.note
         if self.choosing:
             return "在系统选择器里选一个窗口。窗口内可见的内容会同步到平板。"
+        if self.editing:
+            where = "在平板" if self.mode!="sample" else "在左侧"
+            return (where+" A 区批注，B 区仍可拖动取景。点「完成」保留，恢复 A 时清除。" if self.area else
+                    where+"定格画面上批注。「完成」保留笔迹，恢复、换布局或结束会清除。")
+        if self.frozen:
+            return "画面已定格。可继续批注。「恢复」会清除定格画面和全部临时笔迹。"
         if self.mark:
             return "在取景区拖出要放大的范围。再点一次「框选」可取消。"
         if self.framing.held:
@@ -111,20 +127,33 @@ class MDPTouchView(A.NSObject):
                     self.mode,"结束镜像"))
         b["select"].accent = 0xC54A3C if busy else V.ACCENT
         b["select"].setNeedsDisplay_(True)
-        if self.view.dual != bool(self.area):
+        if getattr(self.view,"tool_mode",None)!=(bool(self.area),bool(self.ink),self.editing):
             V.arrange(self)
         for group in (b,self.tools):
             if group:
-                C.state(group["mark"],active=self.mark,enabled=not self.choosing)
+                compact = group is not b and self.screen.bounds().size.width<680
+                C.state(group["mark"],active=self.mark,enabled=not self.choosing and not self.frozen,
+                        caption="框选" if group is not b or self.ink else "框选放大")
                 holding = self.framing.held
                 title = "恢复 A" if holding else "定格 A"
-                compact = group is not b and self.screen.bounds().size.width<640
                 button = group["hold"]
                 C.state(button,active=holding,caption=title[:2] if compact else title,
                         enabled=bool(self.area and self.mode in ("sample","lesson","live") and
                                      (not self.feed or hasattr(self.feed,"setFirstPaneHeld_"))))
                 button.setAccessibilityLabel_(title+" 区")
-                button.setToolTip_("清除定格，恢复 A 区" if holding else "只定格 A 区可见画面，B 区继续更新")
+                button.setToolTip_("清除定格和临时批注，恢复 A 区" if holding else "只定格 A 区可见画面，B 区继续更新")
+                title = ("恢复实时" if self.feed else "恢复练习") if self.frozen else "定格批注"
+                C.state(group["freeze"],active=self.frozen,caption=title[:2] if compact else title,
+                        enabled=bool(not self.area and self.mode in ("sample","lesson","live") and
+                                     (not self.feed or hasattr(self.feed,"setPictureHeld_"))))
+                group["freeze"].setAccessibilityLabel_(title)
+                group["freeze"].setToolTip_("恢复当前窗口的最新画面，清除临时批注" if self.frozen else
+                                             "定格当前可见区域并开始批注。共享仍会继续。")
+                label = "批注 A" if self.area else "继续批注"
+                C.state(group["ink"],enabled=bool(self.ink),caption="批注" if compact else label)
+                group["ink"].setToolTip_("只在 A 区的定格画面上批注" if holding else "继续在定格画面上批注")
+                if self.editing:
+                    self.update_ink(group)
                 for axis,title in zip(G.AXES,("上下","左右")):
                     selected = axis==self.framing.axis
                     label = ("回到单区" if selected else title+"对照") if group is b else (
@@ -134,10 +163,13 @@ class MDPTouchView(A.NSObject):
                     group[axis].setToolTip_(("回到单区" if selected else title+"对照")+
                                             ("，并清除定格" if holding else ""))
                 for i,value in enumerate(G.ZOOMS):
-                    C.state(group["z"+str(i)],enabled=not self.choosing,
+                    C.state(group["z"+str(i)],enabled=not self.choosing and not self.frozen,
                             active=abs(value-self.camera.zoom)<.004)
         if self.tools:
-            C.state(self.tools["stop"],caption="结束练习" if self.mode=="lesson" else "结束镜像")
+            label = "结束练习" if self.mode=="lesson" else "结束镜像"
+            short = self.tools["stop"].frame().size.width<63
+            C.state(self.tools["stop"],caption="结束" if short else label)
+            self.tools["stop"].setAccessibilityLabel_(label)
         for view in (self.view,self.canvas,self.canvas.outline,self.nav,self.screen,self.picture,
                      self.picture.outline if self.picture else None):
             if view:
@@ -149,25 +181,93 @@ class MDPTouchView(A.NSObject):
                     if not self.feed.showFirstPane_frame_secondPane_frame_(
                             C.R(*a),C.R(*first),C.R(*b),C.R(*second)):
                         self.end(ENDED["changed"])
-                else:
+                elif not self.frozen:
                     self.feed.setPictureFrame_(C.R(*self.camera.layer))
             except Exception:
                 self.end(ENDED["failed"])
 
     @objc.python_method
+    def update_ink(self,group):
+        pen,board = self.ink.pen,self.ink.board
+        for key in Ink.TITLES:
+            C.state(group[key],active=key==pen.tool)
+        C.state(group["undo"],enabled=bool(board.past))
+        C.state(group["redo"],enabled=bool(board.future))
+        C.state(group["clear"],enabled=bool(board.strokes))
+        color,name = Ink.I.COLORS[pen.color]
+        width = Ink.I.WIDTHS[pen.weight][1]
+        group["color"].tint = color
+        group["color"].setNeedsDisplay_(True)
+        C.state(group["color"],enabled=pen.tool!="erase",caption=name if pen.tool!="erase" else "笔色")
+        C.state(group["weight"],caption=width+"线" if pen.tool!="erase" else width+"橡皮")
+        for key,tip in (("color",name+"，点击切换颜色"),("weight",width+"，点击切换粗细"),
+                        ("clear","清空临时笔迹，可以撤回"),("done","收起画笔，保留定格和笔迹")):
+            group[key].setToolTip_(tip)
+            group[key].setAccessibilityLabel_(tip)
+
+    @objc.python_method
+    def drop_ink(self):
+        if self.ink:
+            self.ink.discard()
+            self.ink = None
+
+    @objc.python_method
+    def ink_surface(self,surface):
+        # The Mac's live control diagram never shows a frame or handwritten marks.
+        return (surface is self.canvas if self.mode=="sample" else
+                self.mode in ("lesson","live") and surface is self.picture and surface is not None)
+
+    @objc.python_method
+    def annotate(self,surface,phase,point,event):
+        sheet = self.ink
+        if not self.editing or not self.ink_surface(surface):
+            return False
+        if not sheet.matches(self.framing):
+            self.end(ENDED["changed"])
+            return True
+        if phase!="down" and sheet.tracking is not surface:
+            return False
+        if phase=="down":
+            sheet.abort()
+            if sheet.point(point) is None:
+                return False
+            self.gesture = self.selection = None
+        if self.mode!="sample" and phase in ("down","up"):
+            if not self.current() or not _placed(self.output,self.target):
+                self.end(ENDED["changed"])
+                return True
+        pressure = SDK.pen_pressure(event) if event is not None else None
+        if sheet.stroke(surface,phase,point,pressure):
+            # A pressure update never reconfigures the native stream or moves B.
+            surface.outline.setNeedsDisplay_(True)
+            if phase=="up":
+                self.view.setNeedsDisplay_(True)
+                for group in self.buttons,self.tools:
+                    if group:
+                        self.update_ink(group)
+            return True
+        return False
+
+
+    @objc.python_method
     def cancel_gesture(self):
         self.mark = False
         self.gesture = self.selection = None
+        if self.ink:
+            self.ink.abort()
 
     @objc.python_method
     def hold(self,value):
-        if not self.framing.axis or self.mode not in ("sample","lesson","live"):
+        if self.mode not in ("sample","lesson","live") or type(value) is not bool:
             return False
+        if value==bool(self.ink):
+            return True
         self.cancel_gesture()
         self.note = ""
         if self.feed:
             try:
-                if not self.feed.setFirstPaneHeld_(value):
+                setter = self.feed.setFirstPaneHeld_ if self.framing.axis else self.feed.setPictureHeld_
+                if not setter(value):
                     if value and self.feed.state()=="live":
                         self.note = "暂时无法定格。请等待窗口画面稳定后再试。"
                         self.refresh()
@@ -177,12 +277,17 @@ class MDPTouchView(A.NSObject):
             except Exception:
                 self.end(ENDED["failed"])
                 return False
-        self.framing.hold(value)
+        if self.framing.axis:
+            self.framing.hold(value)
+        if value:
+            self.ink = Ink.Sheet(self.framing,editing=not self.framing.axis)
+        else:
+            self.drop_ink()
         return True
 
     @objc.python_method
     def zoom(self,level,anchor=None):
-        if self.choosing:
+        if self.choosing or self.frozen:
             return
         self.cancel_gesture()
         self.note = ""
@@ -191,7 +296,7 @@ class MDPTouchView(A.NSObject):
 
     @objc.python_method
     def zoom_at(self,surface,factor,point):
-        if self.choosing or (surface is not self.canvas and surface is not self.picture):
+        if self.choosing or self.frozen or (surface is not self.canvas and surface is not self.picture):
             return
         anchor = self.framing.pick(point)
         if anchor is not None:
@@ -199,7 +304,7 @@ class MDPTouchView(A.NSObject):
 
     @objc.python_method
     def locate(self,point):
-        if self.choosing:
+        if self.choosing or self.frozen:
             return
         self.cancel_gesture()
         self.note = ""
@@ -210,8 +315,10 @@ class MDPTouchView(A.NSObject):
         self.refresh()
 
     @objc.python_method
-    def drag(self,surface,phase,point,clicks=1):
+    def drag(self,surface,phase,point,clicks=1,event=None):
         if self.choosing or (surface is not self.canvas and surface is not self.picture):
+            return
+        if self.annotate(surface,phase,point,event) or phase=="pressure" or self.frozen:
             return
         if phase=="down":
             self.gesture = self.selection = None
@@ -264,6 +371,7 @@ class MDPTouchView(A.NSObject):
         feed,self.feed = self.feed,None
         self.mode,self.note = "sample",note
         self.cancel_gesture()
+        self.drop_ink()
         try:
             if feed:
                 feed.stop()
@@ -328,6 +436,9 @@ class MDPTouchView(A.NSObject):
             self.set_layout(SDK.dp_layout())
             return
         self.cancel_gesture()
+        if self.ink:
+            self.drop_ink()
+            self.framing = G.Framing(G.SAMPLE,V.PREVIEW)
         self.note = ""
         if lesson:
             self.mode = "lesson"
@@ -360,7 +471,8 @@ class MDPTouchView(A.NSObject):
 
     def performAction_(self,sender):
         key = str(sender.identifier())
-        if (sender is not self.buttons.get(key) and sender is not self.tools.get(key)) or not sender.isEnabled():
+        if ((sender is not self.buttons.get(key) and sender is not self.tools.get(key)) or
+                not sender.isEnabled() or sender.isHidden()):
             return
         if key=="select":
             if self.mode=="sample":
@@ -372,15 +484,24 @@ class MDPTouchView(A.NSObject):
         elif key=="lesson":
             self.select(True)
         elif key in G.AXES:
-            if self.framing.held and not self.hold(False):
+            if self.ink and not self.hold(False):
                 return
             self.cancel_gesture()
             self.framing.toggle(key)
             self.note = ""
             self.refresh()
-        elif key=="hold":
-            if self.hold(not self.framing.held):
+        elif key in ("hold","freeze"):
+            if self.hold(not self.ink):
                 self.refresh()
+        elif key=="ink" and self.ink:
+            self.cancel_gesture()
+            self.ink.editing = True
+            self.note = ""
+            self.refresh()
+        elif key in Ink.TITLES and self.editing:
+            self.cancel_gesture()
+            self.ink.tool(key)
+            self.refresh()
         elif key=="mark":
             was = self.mark
             self.cancel_gesture()

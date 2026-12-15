@@ -24,18 +24,33 @@ def verify_preview_files(pid, mod, ctl):
         ctl.zoom(4)
         assert ctl.framing.held and ctl.framing.cameras[0]==reference
         assert ctl.framing.active==1 and ctl.camera.zoom==4
+        ctl.performAction_(ctl.buttons["ink"])
+        sheet = ctl.ink
+        left,top,w,h = sheet.bounds
+        for phase,u in (("down",.1),("move",.6),("up",.8)):
+            ctl.drag(ctl.canvas,phase,(left+w*u,top+h/2))
+        assert ctl.editing and len(sheet.board.strokes)==1 and not ctl.feed
         rep = ctl.view.bitmapImageRepForCachingDisplayInRect_(ctl.view.bounds())
         ctl.view.cacheDisplayInRect_toBitmapImageRep_(ctl.view.bounds(),rep)
         assert rep and rep.pixelsWide() >= mod.V.W
+        ctl.performAction_(ctl.buttons["done"])
+        ctl.performAction_(ctl.buttons["rows"])
+        assert not ctl.ink and not sheet.renderer and not sheet.board.strokes
+        ctl.performAction_(ctl.buttons["freeze"])
+        assert ctl.frozen and ctl.editing and not ctl.feed
+        ctl.performAction_(ctl.buttons["done"])
+        ctl.performAction_(ctl.buttons["freeze"])
+        assert not ctl.ink
         if ctl.supported:
             feed = mod.Feed.create()
             assert feed.state() == "idle" and not feed.startInView_displayNumber_(None,0)
             frame = mod.V.R(0,0,100,72)
             assert not feed.showFirstPane_frame_secondPane_frame_(frame,frame,frame,frame)
             assert not feed.setFirstPaneHeld_(True)
+            assert not feed.setPictureHeld_(True)
             feed.stop()
             assert feed.state() == "stopped"
-            return "single window + dual practice + reference + idle native layer (no picker)"
+            return "single / dual practice + held ink + cleanup + idle native layer (no picker)"
         return "practice only (no native component)"
     if pid == "touchtrace":
         from Foundation import NSMutableData

@@ -112,26 +112,29 @@ PREVIEWS = [
         "version": "0.2.0"
     },
     {
-        "access": "由你在系统选择器里共享一个窗口到平板。同一窗口内的标签、通知和文件也可能显示。画面仅在本机显示，不采集音频。手动定格将 A 区可见画面暂存于内存，切换排列或结束时清空。不写入文件，结束后需重新选择。",
-        "asset": "touchview-plugin-0.2.0.zip",
-        "blurb": "在平板上镜像 Mac 的一个窗口。上下或左右对照两处细节，分别框选放大、拖动取景。",
+        "access": "你在系统选择器中共享一个窗口。同一窗口内的新标签和文件也可能显示。定格不会暂停共享，画面和临时批注只在本机内存中，恢复、换布局或结束时清空定格和笔迹。不采集声音或写入文件。",
+        "asset": "touchview-plugin-0.3.0.zip",
+        "blurb": "平板上查看一个窗口，框选放大、定格圈画。双区对照时可边写 A 区，边看 B 区更新。",
         "brand": "TouchView",
         "entry": "touchview_plugin",
         "files": {
-            "plugin.json": "2018937f76b7d5de7fc67b0d2c4f61fe69bec7ca00d47c4d2bd92761536e9e5e",
-            "touchview_plugin/__init__.py": "cb72d8bb8f84c15c951dea83bb4dfbacf78516d77340cc0ff4004e01502cdce6",
+            "plugin.json": "566640ecc936d1920e976906a23c03c6d235a978367e64a16401e1987134a60a",
+            "touchview_plugin/__init__.py": "b96b522411241e537d453c75c8f85865d0be7089af9263ab8b3333a150cd85b6",
             "touchview_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
+            "touchview_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
+            "touchview_plugin/_paint.py": "4cba25c717374b2eec7e6917d202f4a475831651103657a668cecb49cf01aa15",
+            "touchview_plugin/annotation.py": "674db4dc7e1487a70a79ceefbb2e5540c992e7e1ff373ccf3ff735d2a16b1359",
             "touchview_plugin/camera.py": "a7152892e1434576d7fa408d90b3c7fd73c01f28a249b1f1f64a675cb83c028d",
             "touchview_plugin/sample.py": "41f737cdf13d3f4cd180302b3c40f523cddb82d2385343859ceeeb211df2d9af",
-            "touchview_plugin/views.py": "0dd3ed411cb852d6fcaaac55921f69353852158edb393d46717f3f1b5407abca"
+            "touchview_plugin/views.py": "4b87796c9e8e338de1cf64b328c62d65498e2f60778bcf0ea96deef359a94808"
         },
         "id": "touchview",
         "min_host": "2.4.1",
         "name": "单窗镜像",
-        "sha256": "ca6f04a8d3cacd0b592ad8cc0d2377c4e4437e8c4735d77405b84e201f095b91",
-        "size": 48978,
+        "sha256": "dcf913158f1aece7589ae2e31f26b4786125a509a9130daeed5c4c33fc5d8221",
+        "size": 83793,
         "source": "preview",
         "symbol": "macwindow.on.rectangle",
-        "version": "0.2.0"
+        "version": "0.3.0"
     }
 ]

@@ -265,6 +265,50 @@ static void tests(void) {
         assert(!a.contents && !b.contents && [feed.state isEqual:@"changed"]);
         [feed checkStopped];
     }
+    for (int kind=0; kind<7; kind++) {
+        Fixture *feed = [Fixture new];
+        [feed prepare];
+        assert([feed begin]);
+        [feed.testStream complete:YES];
+        [feed setPictureFrame:crop];
+        assert(![feed setPictureHeld:YES]);
+        frame(feed,sample,SCFrameStatusComplete);
+        CALayer *first = feed.layer.sublayers.firstObject;
+        CALayer *second = feed.layer.sublayers.lastObject;
+        CALayer *a = first.sublayers.firstObject;
+        CALayer *b = second.sublayers.firstObject;
+        assert(first && !first.hidden && second.hidden && !b.contents);
+        for (int k=0; k<8; k++) {
+            id live = a.contents;
+            assert(live && [feed setPictureHeld:YES]);
+            assert(![feed setFirstPaneHeld:YES]);
+            id still = a.contents;
+            assert(still && still!=live && b.contents==live && second.hidden);
+            [feed setPictureFrame:crop];
+            assert([feed setPictureHeld:YES] && a.contents==still);
+            assert(CGRectEqualToRect(a.frame,first.bounds));
+            if (k%2) frame(feed,sample,SCFrameStatusComplete);
+            id newest = b.contents;
+            assert(newest && (k%2 ? newest!=live : newest==live));
+            assert(a.contents==still && second.hidden);
+            assert([feed setPictureHeld:NO] && a.contents==newest && !b.contents);
+            assert(CGRectEqualToRect(a.frame,crop) && second.hidden);
+        }
+        assert([feed setPictureHeld:YES]);
+        if (kind==0) frame(feed,sample,SCFrameStatusBlank);
+        if (kind==1) [feed setPictureFrame:full];
+        if (kind==2) [feed stop];
+        if (kind==3) [feed interrupted:nil];
+        if (kind==4) assert(![feed showFirstPane:top frame:full secondPane:bottom frame:crop]);
+        if (kind==5) { feed.safe = NO; assert(![feed setPictureHeld:NO]); }
+        if (kind==6) [feed streamDidBecomeInactive:(id)feed.testStream];
+        frame(feed,sample,SCFrameStatusComplete);
+        assert(!a.contents && !b.contents);
+        assert(![feed setPictureHeld:NO]);
+        [feed checkStopped];
+    }
+
+
     for (int kind=0; kind<9; kind++) {
         Fixture *feed = [Fixture new];
         [feed prepare];
@@ -339,7 +383,7 @@ static void tests(void) {
 int main(void) {
     @autoreleasepool {
         tests();
-        puts("PASS window feed: one stream, two panes, cropped reference pixels, privacy and stale callbacks");
+        puts("PASS window feed: single & dual holds, cropped reference pixels, latest frame, privacy and stale callbacks");
     }
     return 0;
 }

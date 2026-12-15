@@ -179,6 +179,76 @@ class Geometry(unittest.TestCase):
                 replace(c,**change)
 
 
+class Markup(unittest.TestCase):
+    def test_letterboxes_projections_and_local_coordinates(self):
+        rng = random.Random(243321)
+        checked = 0
+        for axis in (None,"rows","columns"):
+            for _ in range(1200):
+                w,h = rng.uniform(480,2600),rng.uniform(294,2600)
+                f = G.Framing((rng.uniform(320,2560),rng.uniform(160,2200)),(w,h))
+                if axis:
+                    f.toggle(axis)
+                f.update(f.current.scale(rng.uniform(1.,4.)).locate((rng.random(),rng.random())))
+                if axis:
+                    f.hold(True)
+                s = mod.Ink.Sheet(f,True)
+                x,y,a,b = s.bounds
+                left,top,pw,ph = s.pane
+                self.assertGreater(min(a,b),0)
+                self.assertTrue(x>=0 and y>=0 and x+a<=pw+1e-7 and y+b<=ph+1e-7)
+                u,v = rng.random(),rng.random()
+                pt = (x+a*u+left,y+b*v+top)
+                found = s.point(pt)
+                self.assertAlmostEqual(found[0],u*a)
+                self.assertAlmostEqual(found[1],(1.-v)*b)
+                self.assertIsNone(s.point((left+x-.01,top+y+.1)))
+                self.assertIsNone(s.point((left+x+.5,top+y+b+.01)))
+                self.assertIsNone(s.point((math.nan,0)))
+                ox,oy,aw,ah = s.projection((23,53,pw*.35,ph*.35))
+                self.assertAlmostEqual(ox+u*aw,23+(x+a*u)*.35)
+                self.assertAlmostEqual(oy+(1.-v)*ah,53+(ph-y-b*v)*.35)
+                if axis:
+                    other = f.panes[1]
+                    self.assertIsNone(s.point((other[0]+1,other[1]+1)))
+                    f.update(f.current.scale(1.1))
+                    self.assertTrue(s.matches(f))
+                    f.hold(False)
+                else:
+                    f.update(f.current.scale(2.))
+                self.assertFalse(s.matches(f))
+                checked += 1
+        self.assertEqual(checked,3600)
+
+    def test_ink_history_never_leaves_frozen_frame(self):
+        f = G.Framing(G.SAMPLE,(800,600))
+        f.toggle("rows")
+        f.hold(True)
+        s = mod.Ink.Sheet(f,True)
+        a,b = object(),object()
+        x,y,w,h = s.bounds
+        self.assertTrue(s.stroke(a,"down",(x+12,y+15),.3))
+        self.assertFalse(s.stroke(b,"move",(0,300),.9))
+        self.assertFalse(s.stroke(b,"up",(0,300),None))
+        s.stroke(a,"pressure",(0,0),.77)
+        s.stroke(a,"move",(1000,550),.5)
+        s.stroke(a,"up",(1000,550),0.)
+        self.assertEqual(s.board.strokes[0].points[-1],(1.,0.,.5))
+        self.assertEqual(s.board.strokes[0].points[0][2],.77)
+        s.tool("clear")
+        self.assertFalse(s.board.strokes)
+        s.tool("undo")
+        self.assertTrue(s.board.strokes)
+        s.tool("redo")
+        self.assertFalse(s.board.strokes)
+        s.stroke(a,"down",(x+12,y+15),None)
+        self.assertTrue(s.tracking)
+        s.discard()
+        self.assertFalse(s.tracking or s.source or s.renderer or s.board.strokes)
+        self.assertFalse(s.board.points or s.board.past or s.board.future)
+        self.assertFalse(s.stroke(a,"up",(50,90),None))
+
+
 class Safety(unittest.TestCase):
     def test_only_independent_verified_secondary(self):
         self.assertEqual(G.destination(LAYOUT),LAYOUT["screens"][1])

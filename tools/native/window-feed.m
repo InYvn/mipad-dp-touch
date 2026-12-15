@@ -77,6 +77,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 - (void)selectWindow;
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display;
 - (void)setPictureFrame:(CGRect)frame;
+- (BOOL)setPictureHeld:(BOOL)held;
 - (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second;
 - (BOOL)setFirstPaneHeld:(BOOL)held;
 - (void)stop;
@@ -309,12 +310,18 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
         [self finish:@"changed"];
         return;
     }
+    if (_held && _panes[1].hidden) {
+        if (!CGRectEqualToRect(_panes[0].frame,bounds) || !CGRectEqualToRect(_liveFirst,frame))
+            [self finish:@"changed"];
+        return;
+    }
     withoutActions(^{
         if (self->_held) self->_pictures[0].contents = self->_pictures[1].contents;
         self->_held = NO;
         self->_panes[1].hidden = YES;
         self->_pictures[1].contents = nil;
         self->_panes[0].frame = bounds;
+        self->_liveFirst = frame;
         self->_pictures[0].frame = frame;
         self->_panes[0].hidden = NO;
     });
@@ -324,7 +331,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     if (!NSThread.isMainThread || !_pictures[0]) return NO;
     CGRect bounds = _surface.layer.bounds;
     if (![self targetIsCurrent] || !usablePane(bounds,a,first) || !usablePane(bounds,b,second) ||
-        CGRectIntersectsRect(a,b) || (_held && (!CGRectEqualToRect(_panes[0].frame,a) ||
+        CGRectIntersectsRect(a,b) || (_held && (_panes[1].hidden || !CGRectEqualToRect(_panes[0].frame,a) ||
                                                 !CGRectEqualToRect(_liveFirst,first)))) {
         [self finish:@"changed"];
         return NO;
@@ -344,9 +351,10 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     return YES;
 }
 
-- (BOOL)setFirstPaneHeld:(BOOL)held {
-    if (!NSThread.isMainThread || ![_state isEqualToString:@"live"] || _panes[1].hidden ||
-        !_pictures[0].contents || !_pictures[1].contents) return NO;
+- (BOOL)holdVisibleArea:(BOOL)held single:(BOOL)single {
+    if (!NSThread.isMainThread || ![_state isEqualToString:@"live"] || _panes[0].hidden ||
+        _panes[1].hidden != single || !_pictures[0].contents ||
+        ((!single || _held) && !_pictures[1].contents)) return NO;
     if (![self targetIsCurrent]) {
         [self finish:@"changed"];
         return NO;
@@ -357,12 +365,24 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
                                           (__bridge CGImageRef)_pictures[0].contents) : NULL;
     if (held && !still) return NO;
     withoutActions(^{
+        // When B is hidden, reuse that layer for only the latest live frame.
+        // Unfreezing can immediately switch to it even if the source is idle.
+        if (single && held) self->_pictures[1].contents = self->_pictures[0].contents;
         self->_pictures[0].frame = held ? area : self->_liveFirst;
         self->_pictures[0].contents = held ? (__bridge id)still : self->_pictures[1].contents;
+        if (single && !held) self->_pictures[1].contents = nil;
         self->_held = held;
     });
     if (still) CGImageRelease(still);
     return YES;
+}
+
+- (BOOL)setFirstPaneHeld:(BOOL)held {
+    return [self holdVisibleArea:held single:NO];
+}
+
+- (BOOL)setPictureHeld:(BOOL)held {
+    return [self holdVisibleArea:held single:YES];
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -411,7 +431,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     }
     withoutActions(^{
         if (!self->_held) self->_pictures[0].contents = (__bridge id)frame;
-        if (!self->_panes[1].hidden) self->_pictures[1].contents = (__bridge id)frame;
+        if (self->_held || !self->_panes[1].hidden) self->_pictures[1].contents = (__bridge id)frame;
     });
     CGImageRelease(frame);
     _state = @"live";
