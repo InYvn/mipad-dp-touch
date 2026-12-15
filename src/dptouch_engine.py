@@ -27,6 +27,7 @@ import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_viewport as VP
 import dptouch_canvas_touch as CT
+import dptouch_input_check as CHECK
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_digitizer as DIG
@@ -443,6 +444,7 @@ class Engine(object):
         self._pointer_device = None   # 触发本次按下的 IOHIDDeviceRef
         self._touch_cookies = set()   # 「触摸+笔」接口里第 1 根手指的元素 cookie
         self._finger_map = []         # 全部触点的 cookie 表 (双指滚动用)
+        self._input_check = None      # 仅在用户打开平板检查窗口时存在
         self._cookie2finger = {}      # cookie -> (手指序号, 类型)
         self._fstate = []             # 每根手指: down / x / y
         # 触控可视化: 只读快照, 面板打开时才更新, 不参与任何合成。
@@ -619,6 +621,63 @@ class Engine(object):
         infos = DP.input_displays()
         with self._lk:
             return self._digitizer_context_locked(infos)
+
+    def input_check_source(self,screen):
+        """A read-only binding. Do not change the normal target or gesture state."""
+        with self._lk:
+            if (not isinstance(screen,CHECK.Screen) or not self.running or
+                    self._stop_flag or self._digitizer is not None):
+                return None
+            def single(devices):
+                if len(devices)==1:
+                    device = next(iter(devices))
+                    record = self._device_records.get(device)
+                    if record and record[3]:
+                        return device
+                return 0
+            mode = self._mode["selected_mode"]
+            target = self.target
+            bound = (target.get("panel") and target.get("id")==screen.tablet and
+                     not target.get("mirrored") and target.get("takeover") and
+                     tuple(target.get("rect") or ())[2:]==screen.frame[2:])
+            pen = single(self._pro_devices) if self.cfg.get("pro_pen") and bound else 0
+            touch = single(self._touch_devices)
+            cookies = tuple(sorted(self._cookie2finger.items())) if touch else ()
+            # The OS owns native touch. Never apply app-only overrides to
+            # the prediction of where those contacts should have landed.
+            mapping = MAP.PanelMap(screen.rotation) if mode=="native" else self.panel_map
+            reason = ""
+            if mode=="legacy" and not bound:
+                reason = "兼容模拟请先把光标基准屏设为小米平板。"
+            if mode not in ("native","legacy"):
+                reason = "未开启手指输入，请检查平板模块和接口。"
+            return CHECK.Source(screen,self.started_at,mode,mapping,touch,cookies,pen,reason)
+
+    def start_input_check(self,source,task):
+        with self._lk:
+            if (self._input_check is not None or task not in (CHECK.GRID,CHECK.PAIR)
+                    or not isinstance(source,CHECK.Source) or source.blocker(task)
+                    or source!=self.input_check_source(source.screen)):
+                return None
+            token = object()
+            self._input_check = token,CHECK.Observer(source,time.monotonic())
+            return token
+
+    def read_input_check(self,token):
+        with self._lk:
+            if self._input_check is None or token is not self._input_check[0]:
+                return None
+            check = self._input_check[1]
+            now = time.monotonic()
+            if now>=check.expires or check.source!=self.input_check_source(check.source.screen):
+                self._input_check = None
+                return None
+            return check.drain(now)
+
+    def stop_input_check(self,token):
+        with self._lk:
+            if self._input_check is not None and token is self._input_check[0]:
+                self._input_check = None
 
     def start_digitizer(self,plan):
         """Explicit opt-in only. Recheck the whole snapshot after selection."""
@@ -1035,6 +1094,7 @@ class Engine(object):
             if not th.is_alive():
                 self._th = None
         with self._lk:
+            self._input_check = None
             self._cancel_gesture()
             self._stop_digitizer_locked()
             self._end_pro_pen()
@@ -1086,6 +1146,7 @@ class Engine(object):
                     name = friendly_name(vid, pid, raw)
                     known = is_tablet(vid, pid, raw)
                     with eng._lk:
+                        eng._input_check = None
                         eng._device_records[int(device)] = (name, vid, pid, known)
                         if known and exclusive:
                             eng._pro_devices.add(int(device))
@@ -1124,6 +1185,7 @@ class Engine(object):
                         dev = int(device)
                         rec = eng._device_records.pop(dev, None)
                         name = rec[0] if rec else "HID"
+                        eng._input_check = None
                         owns_touch = eng.b.src_touch and dev in eng._touch_devices
                         if eng._pointer_device == dev or (eng._pointer_device is None and
                                                           (owns_touch or not eng._device_records)):
@@ -1254,6 +1316,13 @@ class Engine(object):
         """
         with self._lk:
             self._feed_locked(page, usage, v, lo, hi, rid, cookie, device)
+            # Observe after normal routing. A diagnostic error must never
+            # suppress a finger event or affect the gesture state machine.
+            if self._input_check is not None and rid==TOUCH_REPORT_ID:
+                try:
+                    self._input_check[1].feed(device,cookie,v,lo,hi,time.monotonic())
+                except Exception:
+                    self._input_check = None
 
     # ---- 触摸坐标缓冲 ----------------------------------------------------
     # 实测（2026-10-14, 914B「触摸+笔」接口）固件的一笔事件顺序是:
