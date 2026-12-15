@@ -1,0 +1,527 @@
+"""TouchStage · dual-screen PDF presenter with an offline rehearsal mode."""
+import time
+import AppKit as A
+import objc
+import dptouch_sdk as SDK
+from . import _chrome as C
+from . import _ink as I
+from . import _paint as Paint
+from . import _toolbar as T
+from . import document as D
+from . import session as S
+from . import views as V
+
+VERSION = "0.1.0"
+
+
+class MDPTouchStage(A.NSObject):
+    @objc.python_method
+    def configure(self, log, on_hide):
+        self.log, self.on_hide = log, on_hide
+        self.win = self.screen = self.geometry = self.deck = None
+        self.layout = self.live = self.held = None
+        self.clock = S.Timer()
+        self.blank = self.modal = self.observing = False
+        self.job = self.writer = self.timer = None
+        self.note = ""
+        return self
+
+    @property
+    def is_visible(self):
+        return bool(self.win and (self.win.isVisible() or self.screen.isVisible()))
+
+    @property
+    def unsaved(self):
+        return bool(self.job or self.deck and self.deck.dirty)
+
+    @objc.python_method
+    def build(self):
+        if self.win:
+            return
+        self.deck = D.Deck()
+        self.win = V.presenter()
+        self.screen = V.audience()
+        self.win.owner = self
+        self.view = V.MDPStageWorkspace.alloc().initWithFrame_(C.R(0,0,*V.SIZE))
+        self.view.owner = self
+        self.win.setContentView_(self.view)
+        def page(role):
+            return V.MDPStagePage.alloc().initWithFrame_(C.R(0,0,200,140)).setup(self,role)
+        self.stage, self.thumb, self.audience = page("stage"), page("thumb"), page("audience")
+        self.view.addSubview_(self.stage)
+        self.view.addSubview_(self.thumb)
+        self.screen.setContentView_(self.audience)
+        self.controls = {k:C.button(V.MDPStageButton,self.view,self,(0,0,60,36),k,title,
+                                   style=style,accent=V.ACCENT)
+                         for k,(title,style) in V.ACTIONS.items()}
+        self.controls["hold"].setToolTip_("定格当前观众画面，此后翻页和批注只在平板上显示")
+        self.controls["blank"].setToolTip_("将观众画面暂时切到纯黑")
+        self.controls["pages"].setToolTip_("跳至指定页，有批注的页面以圆点标记")
+        self.controls["marked"].setToolTip_("只列出有笔迹的页面，点选后跳至对应页")
+        self.bar = T.Toolbar(V.MDPStageButton,self.view,self,T.MARKS,accent=V.ACCENT)
+        self.bar.buttons["clear"].setToolTip_("清空当前页批注，可撤回")
+        self.win.setDelegate_(self)
+        self.arrange()
+        self.refresh()
+
+    @objc.python_method
+    def output(self):
+        return self.held if self.held is not None else self.deck
+
+    @objc.python_method
+    def arrange(self):
+        g = self.geometry = V.layout(*self.view.bounds().size)
+        self.controls["marked"].setHidden_("marked" not in g["controls"])
+        for key,frame in g["controls"].items():
+            self.controls[key].setFrame_(C.R(*frame))
+        self.bar.place(*g["toolbar"])
+        self.stage.setFrame_(A.NSInsetRect(C.R(*g["canvas"]),8,8))
+        self.thumb.setFrame_(C.R(*g["thumb"]))
+        self.view.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def status(self):
+        if self.job:
+            return f"正在导出第 {self.job.index+1} / {len(self.deck)} 页"
+        if self.live:
+            name = S.pair(self.live)[1]["name"]
+            if self.blank:
+                return "观众屏已暂黑 · " + name
+            if self.held is not None:
+                return f"观众屏定格在第 {self.held.index+1} 页 · " + name
+            return "正在放映到 " + name
+        return self.note or S.availability(self.layout)
+
+    @objc.python_method
+    def refresh(self):
+        if not self.win:
+            return
+        b, d = self.controls, self.deck
+        ready = self.job is None
+        local = ready and not self.live
+        b["demo"].setHidden_(d.path == D.DEMO.resolve())
+        C.state(b["demo"],enabled=local)
+        C.state(b["open"],enabled=local)
+        C.state(b["save"],enabled=not ready or local and d.exportable,
+                caption="取消导出" if not ready else "导出副本…")
+        b["save"].setToolTip_("放映结束后，可将每页笔迹保存到新的静态 PDF" if d.exportable
+                              else "此文档含表单、签名或受限制，仅支持预演和放映")
+        b["start"].accent = 0xC83D35 if self.live else V.ACCENT
+        C.state(b["start"],enabled=bool(ready and (self.live or S.pair(self.layout))),
+                caption="结束放映" if self.live else "开始放映")
+        b["start"].setToolTip_("结束放映，保留练习和批注" if self.live else S.availability(self.layout))
+        C.state(b["prev"],enabled=ready and d.index > 0)
+        C.state(b["next"],enabled=ready and d.index < len(d)-1)
+        C.state(b["pages"],enabled=ready,
+                caption=("•  " if d.board.strokes else "") + f"第 {d.index+1} / {len(d)} 页  ▾")
+        count = sum(bool(board.strokes) for board in d.boards)
+        C.state(b["marked"],enabled=ready and count>0,
+                caption=f"批注索引 · {count} 页  ▾" if count else "暂无批注")
+        C.state(b["time"],enabled=ready,caption="暂停计时" if self.clock.running else
+                "继续计时" if self.clock.seconds else "开始计时")
+        C.state(b["reset"],enabled=ready)
+        C.state(b["blank"],enabled=bool(self.live),active=self.blank,
+                caption="恢复" if self.blank else "暂黑")
+        C.state(b["hold"],enabled=bool(self.live and not self.blank),active=self.held is not None,
+                caption="回到当前页" if self.held is not None else "定格")
+        self.bar.update(d.board)
+        if not ready:
+            for button in self.bar.buttons.values():
+                C.state(button,enabled=False)
+        self.thumb.setHidden_(d.index == len(d)-1)
+        self.thumb.setNeedsDisplay_(True)
+        self.view.setNeedsDisplay_(True)
+        self.redraw()
+
+    @objc.python_method
+    def redraw(self):
+        self.stage.setNeedsDisplay_(True)
+        if self.live and not self.blank and self.held is None:
+            self.audience.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def position(self, tablet, *, fill=False):
+        x,y,w,h = tablet["visible"]
+        if fill:
+            frame = C.R(x,y,w,h)
+        else:
+            fw,fh = self.win.frame().size
+            frame = C.panel_frame(tablet,min(w,fw),min(h,fh))
+        self.win.setFrame_display_(frame,False)
+        self.arrange()
+
+    @objc.python_method
+    def show(self):
+        self.build()
+        self.layout = SDK.dp_layout()
+        if self.win.isMiniaturized():
+            self.win.deminiaturize_(None)
+        pair = S.pair(self.layout)
+        if not self.live:
+            if pair:
+                self.position(pair[0])
+            else:
+                self.win.center()
+        self.refresh()
+        self.win.makeKeyAndOrderFront_(None)
+        A.NSApp.activateIgnoringOtherApps_(True)
+
+    @objc.python_method
+    def located(self):
+        pair = S.pair(self.live)
+        return bool(pair and self.win.isVisible() and self.screen.isVisible()
+                    and not self.win.isMiniaturized()
+                    and A.NSContainsRect(C.R(*pair[0]["frame"]),self.win.frame())
+                    and A.NSEqualRects(C.R(*pair[1]["frame"]),self.screen.frame()))
+
+    @objc.python_method
+    def start(self):
+        layout = SDK.dp_layout()
+        pair = S.pair(layout)
+        if self.live or self.job or not pair or self.layout != layout:
+            self.layout = layout
+            self.refresh()
+            return
+        tablet, target = pair
+        if C.alert("开始双屏放映？",
+                   f"「{tablet['name']}」用于控场。\n「{target['name']}」放映当前页和实时批注。"
+                   "\n\n按 Esc、双击观众屏或点「结束放映」返回预演。系统通知仍可能显示。",
+                   ("开始放映", "取消")) != 0:
+            return
+        if SDK.dp_layout() != layout or not self.win.isVisible():
+            self.hide()
+            return
+        try:
+            self.position(tablet,fill=True)
+            self.screen.setFrame_display_(C.R(*target["frame"]),False)
+            self.blank = True
+            self.live = layout
+            self.audience.setNeedsDisplay_(True)
+            self.screen.orderFrontRegardless()
+            self.win.makeKeyAndOrderFront_(None)
+            if not self.located() or SDK.dp_layout() != layout:
+                raise ValueError("未能将两个窗口分别放在指定屏幕，请检查扩展桌面。")
+            center = A.NSWorkspace.sharedWorkspace().notificationCenter()
+            center.addObserver_selector_name_object_(
+                self,"spaceChanged:",A.NSWorkspaceActiveSpaceDidChangeNotification,None)
+            self.observing = True
+            self.blank = False
+            self.note = ""
+            if not self.clock.running:
+                self.clock.toggle()
+            self.refresh()
+        except Exception:
+            self.stop()
+            raise
+
+    @objc.python_method
+    def stop(self):
+        self.live = self.held = None
+        self.blank = False
+        self.clock.pause()
+        self.stop_draw()
+        if self.screen:
+            self.screen.orderOut_(None)
+            self.audience.cache.reset()
+            self.audience.setNeedsDisplay_(True)
+        if self.observing:
+            A.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(self)
+            self.observing = False
+        self.refresh()
+
+    @objc.python_method
+    def hide(self):
+        if self.win:
+            self.win.orderOut_(None)
+            self.cancel_export()
+            self.stop()
+            self.stage.cache.reset()
+            self.thumb.cache.reset()
+        if self.on_hide:
+            self.on_hide()
+
+    @objc.python_method
+    def toggle(self):
+        self.hide() if self.is_visible else self.show()
+
+    @objc.python_method
+    def close(self):
+        self.hide()
+        if self.win:
+            self.win.setDelegate_(None)
+            for view in (self.win,self.view,self.stage,self.thumb,self.audience):
+                view.owner = None
+            self.screen.close()
+            self.win.close()
+            self.deck = self.screen = self.win = None
+
+    @objc.python_method
+    def suspend(self, reason):
+        if self.win and (self.live or reason in ("display","pause","sleep")):
+            self.hide()
+
+    def spaceChanged_(self, notice):
+        if self.live:
+            self.hide()
+
+    def windowWillClose_(self, notice):
+        self.hide()
+
+    def windowWillMiniaturize_(self, notice):
+        self.cancel_export()
+        self.stop()
+
+    def windowDidMove_(self, notice):
+        if self.live and not self.located():
+            self.hide()
+
+    def windowDidResize_(self, notice):
+        self.stop_draw()
+        self.arrange()
+        if self.live and not self.located():
+            self.hide()
+        else:
+            self.redraw()
+
+    @objc.python_method
+    def tick(self):
+        layout = SDK.dp_layout()
+        if self.live and (self.live != layout or not self.located()):
+            self.hide()
+        elif self.layout != layout:
+            self.layout = layout
+            self.note = ""
+            self.refresh()
+        elif self.clock.running:
+            self.view.setNeedsDisplayInRect_(C.R(*self.geometry["text"]["timer"]))
+
+    @objc.python_method
+    def stop_draw(self):
+        if self.deck:
+            self.deck.board.cancel()
+        if self.timer:
+            self.timer.invalidate()
+            self.timer = None
+
+    @objc.python_method
+    def input(self, kind, event):
+        if self.job or self.modal:
+            return
+        x,y,w,h = self.stage.paper()
+        u,v = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
+        pt = (u-x,v-y)
+        now = time.monotonic()
+        board = self.deck.board
+        if kind == "begin":
+            if self.live and (self.live != SDK.dp_layout() or not self.located()):
+                self.hide()
+                return
+            self.note = ""
+            self.stop_draw()
+            self.deck.begin(self.bar.pen,(w,h),pt,SDK.pen_pressure(event),now)
+        elif kind == "move":
+            board.move(pt,SDK.pen_pressure(event),now)
+        elif kind == "end":
+            if board.tool in I.SHAPES or board.tool == "erase":
+                board.move(pt,None,now)
+            board.end()
+            self.refresh()
+        if board.trace and self.timer is None:
+            self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                1./30,self,"fade:",None,True)
+        self.redraw()
+
+    def fade_(self, timer):
+        if self.timer == timer:
+            if not self.deck.board.age(time.monotonic()):
+                timer.invalidate()
+                self.timer = None
+            self.redraw()
+
+    @objc.python_method
+    def go(self, index):
+        if not self.job and self.deck.goto(index):
+            self.stop_draw()
+            self.note = ""
+            self.refresh()
+
+    def pickPage_(self, sender):
+        self.go(sender.tag())
+
+    def pickTool_(self, sender):
+        self.bar.pick(sender.tag())
+        self.refresh()
+
+    @objc.python_method
+    def pages(self, marked=False):
+        menu = A.NSMenu.alloc().initWithTitle_("")
+        pages = [i for i,b in enumerate(self.deck.boards) if not marked or b.strokes]
+        count = len(pages)
+        for n,i in enumerate(pages):
+            if count <= 24:
+                group = menu
+            elif n % 20 == 0:
+                title = f"第 {i+1} – {pages[min(count-1,n+19)]+1} 页"
+                item = menu.addItemWithTitle_action_keyEquivalent_(title,None,"")
+                group = A.NSMenu.alloc().initWithTitle_(title)
+                item.setSubmenu_(group)
+            label = f"第 {i+1} 页" + ("  •" if self.deck.boards[i].strokes else "")
+            item = group.addItemWithTitle_action_keyEquivalent_(label,"pickPage:","")
+            item.setTarget_(self)
+            item.setTag_(i)
+            item.setState_(int(i==self.deck.index))
+        menu.popUpMenuPositioningItem_atLocation_inView_(None,C.P(0,0),
+                                                       self.controls["marked" if marked else "pages"])
+
+    @objc.python_method
+    def key(self, code, repeated):
+        if self.modal:
+            return False
+        if code == 53:
+            if self.job:
+                self.cancel_export()
+            elif self.live:
+                self.stop()
+            elif self.deck.board.tool:
+                self.stop_draw()
+                self.redraw()
+            return True
+        if code not in (49,116,121,123,124) or self.job:
+            return False
+        if not repeated:
+            if self.live and (self.live != SDK.dp_layout() or not self.located()):
+                self.hide()
+            else:
+                self.go(self.deck.index + (-1 if code in (116,123) else 1))
+        return True
+
+    def performAction_(self, sender):
+        if self.modal or not sender.isEnabled():
+            return
+        key = str(sender.identifier())
+        if self.job:
+            if key == "save":
+                self.cancel_export()
+            return
+        if self.live and (self.live != SDK.dp_layout() or not self.located()):
+            self.hide()
+            return
+        self.stop_draw()
+        self.note = ""
+        self.modal = True
+        try:
+            if key in ("open","demo") and not self.live:
+                self.open_doc(key == "demo")
+            elif key == "save" and not self.live:
+                self.export()
+            elif key == "start":
+                self.stop() if self.live else self.start()
+            elif key == "blank" and self.live:
+                self.blank = not self.blank
+                self.audience.setNeedsDisplay_(True)
+            elif key == "hold" and self.live and not self.blank:
+                self.held = D.HeldPage(self.deck) if self.held is None else None
+                self.audience.setNeedsDisplay_(True)
+            elif key in ("prev","next"):
+                self.go(self.deck.index + (-1 if key=="prev" else 1))
+            elif key in ("pages","marked"):
+                self.pages(key=="marked")
+            elif key == "time":
+                self.clock.toggle()
+            elif key == "reset":
+                self.clock.reset()
+            else:
+                self.bar.perform(sender,self.deck.board)
+        except Exception as exc:
+            if self.live:
+                self.stop()
+            C.alert("未能完成操作", str(exc) if isinstance(exc,ValueError) else
+                    "请检查文档和文件权限。本次的批注仍保留。")
+        finally:
+            self.modal = False
+            self.refresh()
+
+    @objc.python_method
+    def open_doc(self, demo):
+        path = D.DEMO
+        if not demo:
+            panel = A.NSOpenPanel.openPanel()
+            panel.setAllowedFileTypes_(["pdf"])
+            panel.setAllowsMultipleSelection_(False)
+            panel.setCanChooseDirectories_(False)
+            panel.setMessage_("打开本地 PDF，最多 500 页、96 MB。")
+            if (panel.runModal() != A.NSModalResponseOK or not panel.URL()
+                    or not panel.URL().isFileURL()):
+                return
+            path = str(panel.URL().path())
+        if self.deck.dirty:
+            body = ("可以先导出当前副本。" if self.deck.exportable else "此文档无法导出。")
+            answer = C.alert("保存当前批注？","更换文档后不能回到这次批注。" + body,
+                             ("先导出…","放弃并打开","取消") if self.deck.exportable else
+                             ("取消","放弃并打开"))
+            if answer == 0 and self.deck.exportable:
+                self.export()
+            if answer != 1:
+                return
+        deck = D.Deck(path)
+        self.stop_draw()
+        self.clock.pause()
+        self.clock.reset()
+        self.stage.cache.reset()
+        self.thumb.cache.reset()
+        self.deck = deck
+        if not deck.exportable:
+            self.note = "含表单、签名或受限制 · 无法导出"
+
+    @objc.python_method
+    def export(self):
+        if self.job or self.live or not self.deck.exportable:
+            return
+        path = Paint.save_location(self.deck.title[:54]+" · 批注.pdf","pdf",
+             "仅导出静态页面和已完成的笔迹，链接、原有交互批注和表单不保留。请另存为新文件。")
+        if not path:
+            return
+        self.job = D.Export(self.deck,path)
+        try:
+            self.writer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                .02,self,"writePage:",None,True)
+            if not self.writer:
+                raise RuntimeError("无法开始导出")
+        except Exception:
+            self.cancel_export()
+            raise
+
+    @objc.python_method
+    def cancel_export(self):
+        if self.writer:
+            self.writer.invalidate()
+            self.writer = None
+        if self.job:
+            job,self.job = self.job,None
+            job.cancel()
+            self.note = "已取消导出 · 批注仍保留"
+            self.refresh()
+
+    def writePage_(self, timer):
+        if not self.job or self.writer != timer:
+            return
+        try:
+            if not self.job.step():
+                self.view.setNeedsDisplay_(True)
+                return
+            self.note = f"已导出 {len(self.deck)} 页 · 原稿已保留"
+        except Exception as exc:
+            self.note = "导出失败 · 批注仍保留"
+            C.alert("导出失败",str(exc) if isinstance(exc,ValueError) else
+                    "请检查文件权限和可用空间。尚未替换目标文件。")
+        finally:
+            if self.job and self.job.ctx is None:
+                self.writer.invalidate()
+                self.writer = self.job = None
+                self.refresh()
+
+
+def create(on_hide=None, log=None):
+    if not hasattr(SDK,"dp_layout"):
+        raise RuntimeError("请先打开配套的 Mipad DP Touch 预览版。")
+    return MDPTouchStage.alloc().init().configure(log,on_hide)

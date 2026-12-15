@@ -1,0 +1,18 @@
+{
+  "id": "touchstage",
+  "name": "双屏演示",
+  "brand": "TouchStage",
+  "entry": "touchstage_plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.4.1",
+  "symbol": "play.rectangle",
+  "blurb": "平板翻页和批注，另一块屏幕只放当前 PDF。支持单屏预演。",
+  "access": "只读取你选择的本地 PDF 和内置练习稿。确认后在另一块屏幕放映，手动导出才保存带批注的副本。",
+  "shared": [
+    "_chrome.py",
+    "_ink.py",
+    "_paint.py",
+    "_toolbar.py"
+  ]
+}

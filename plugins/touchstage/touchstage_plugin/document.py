@@ -1,0 +1,293 @@
+"""PDF snapshots and page-local ink. All coordinates are in upright crop space.
+
+Only Core Graphics draws the PDF. No links, actions, external resources, search
+index or recent-document registration. Export draws a new static document and
+never edits the source. A step writes at most one page.
+"""
+import math
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+import AppKit as A
+import Quartz as Q
+from . import _ink as I
+from . import _paint as Paint
+
+MAX_BYTES = 96 * 1024 * 1024
+MAX_OUTPUT = 384 * 1024 * 1024
+MAX_PAGES = 500
+MAX_POINTS = 240_000
+MAX_STROKES = 10_000
+DEMO = Path(__file__).with_name("practice.pdf")
+
+
+def fit(size, box):
+    w, h = size
+    x, y, bw, bh = box
+    scale = min(bw / w, bh / h)
+    return x + (bw - w*scale)/2, y + (bh - h*scale)/2, w*scale, h*scale
+
+
+def dimensions(page):
+    if not page:
+        raise ValueError("文档中有无法读取的页面。")
+    crop = Q.CGPDFPageGetBoxRect(page, Q.kCGPDFCropBox)
+    media = Q.CGPDFPageGetBoxRect(page, Q.kCGPDFMediaBox)
+    box = Q.CGRectIntersection(crop, media)
+    w, h = box.size
+    angle = int(Q.CGPDFPageGetRotationAngle(page)) % 360
+    if (not all(math.isfinite(t) and abs(t) <= 1_000_000 for t in (*box.origin, w, h))
+            or min(w,h) < 1 or max(w,h) > 20_000 or max(w,h)/min(w,h) > 100
+            or angle % 90):
+        raise ValueError("文档中的页面尺寸或旋转角度不受支持。")
+    return (h,w) if angle in (90,270) else (w,h)
+
+
+def _read(path):
+    if not path.is_file():
+        raise ValueError("请选择本地 PDF 文件。")
+    with path.open("rb") as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+            raise ValueError("请选择不超过 96 MB 的 PDF 文件。")
+        data = f.read(MAX_BYTES+1)
+        if len(data) != info.st_size or info.st_mtime_ns != os.fstat(f.fileno()).st_mtime_ns:
+            raise ValueError("文件在打开时发生变化，请重新选择。")
+    if b"%PDF-" not in data[:1024]:
+        raise ValueError("无法识别此文件，请选择有效的 PDF。")
+    return data, (info.st_dev, info.st_ino)
+
+
+def _allow_export(doc):
+    if not (Q.CGPDFDocumentAllowsPrinting(doc) and Q.CGPDFDocumentAllowsCopying(doc)):
+        return False
+    catalog = Q.CGPDFDocumentGetCatalog(doc)
+    if not catalog:
+        return False
+    # Don't silently flatten the contents or signatures of a form.
+    return not any(Q.CGPDFDictionaryGetDictionary(catalog, key, None)[0]
+                   for key in (b"AcroForm", b"Perms"))
+
+
+class Deck:
+    def __init__(self, path=DEMO):
+        self.path = Path(path).resolve()
+        self.title = "沿海慢行 · 练习稿" if self.path == DEMO.resolve() else self.path.stem
+        self.data, self.identity = _read(self.path)
+        self.doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(self.data))
+        if not self.doc or Q.CGPDFDocumentIsEncrypted(self.doc) or not Q.CGPDFDocumentIsUnlocked(self.doc):
+            raise ValueError("无法打开加密或损坏的 PDF。")
+        count = Q.CGPDFDocumentGetNumberOfPages(self.doc)
+        if not 0 < count <= MAX_PAGES:
+            raise ValueError("请选择包含 1 到 500 页的 PDF。")
+        self.exportable = _allow_export(self.doc)
+        self.sizes = tuple(dimensions(self.page(i)) for i in range(count))
+        self.boards = [I.Board() for _ in self.sizes]
+        self.index = 0
+        self.saved = self.snapshot()
+
+    def __len__(self):
+        return len(self.sizes)
+
+    def page(self, index):
+        return Q.CGPDFDocumentGetPage(self.doc, index+1)
+
+    @property
+    def board(self):
+        return self.boards[self.index]
+
+    def snapshot(self):
+        return tuple(b.strokes for b in self.boards)
+
+    @property
+    def dirty(self):
+        return self.snapshot() != self.saved
+
+    def goto(self, index):
+        if 0 <= index < len(self) and index != self.index:
+            self.board.cancel()
+            self.index = index
+            return True
+        return False
+
+    def begin(self, pen, size, pt, pressure, now):
+        board = self.board
+        board.begin(pen, size, pt, pressure, now)
+        if board.draft is None:
+            return
+        # Include undo, redo and the last export, so repeating write/clear
+        # across hundreds of pages can't accumulate an unbounded history.
+        used = set()
+        for b, saved in zip(self.boards, self.saved):
+            used.update(saved)
+            used.update(b.strokes)
+            for group in (*b.past, *b.future):
+                used.update(group)
+        room = MAX_POINTS - sum(len(s.points) for s in used)
+        if room < 2 or len(used) >= MAX_STROKES:
+            # Drop inactive history only. Never drop any current marks.
+            for b in self.boards:
+                if b is not board:
+                    b.past.clear()
+                    b.future.clear()
+            used = {s for b in self.boards for s in b.strokes}
+            room = MAX_POINTS - sum(len(s.points) for s in used)
+            if room < 2 or len(used) >= MAX_STROKES:
+                board.cancel()
+                board.notice = "整份批注已满，请先导出或清理部分页面。"
+                return
+        board.room = min(board.room, room)
+
+    def paper(self, ctx, index, area):
+        page = self.page(index)
+        rect = Q.CGRectMake(*area)
+        Q.CGContextSaveGState(ctx)
+        try:
+            Q.CGContextClipToRect(ctx,rect)
+            Q.CGContextSetRGBFillColor(ctx,1,1,1,1)
+            Q.CGContextFillRect(ctx,rect)
+            transform = Q.CGPDFPageGetDrawingTransform(page, Q.kCGPDFCropBox, rect, 0, True)
+            Q.CGContextConcatCTM(ctx,transform)
+            Q.CGContextDrawPDFPage(ctx,page)
+        finally:
+            Q.CGContextRestoreGState(ctx)
+
+
+class HeldPage:
+    """One immutable visual snapshot for the audience while the presenter works."""
+    def __init__(self, deck):
+        self.index = deck.index
+        self.sizes = deck.sizes
+        self.paper = deck.paper
+        board = I.Board()
+        board.strokes = deck.board.strokes
+        self.boards = {self.index:board}
+
+    def __len__(self):
+        return len(self.sizes)
+
+
+class PageCache:
+    """One background per viewport. Vector marks/effects remain independent."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.key = self.image = None
+        self.renderer = Paint.Renderer()
+
+    def draw(self, ctx, deck, index, area, scale, *, live=True):
+        _, _, w, h = area
+        if min(w,h) <= 0:
+            return
+        factor = min(max(1,scale), 4096/max(w,h), math.sqrt(4_000_000/(w*h)))
+        iw, ih = max(1,round(w*factor)), max(1,round(h*factor))
+        key = deck, index, iw, ih
+        if self.key != key:
+            self.reset()
+            raster = Q.CGBitmapContextCreate(None,iw,ih,8,iw*4,
+                     Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),Q.kCGImageAlphaNoneSkipLast)
+            if raster:
+                # Use the exact same transform as vector export, even when
+                # pixel dimensions have to be rounded to a whole number.
+                Q.CGContextScaleCTM(raster,iw/w,ih/h)
+                deck.paper(raster,index,(0,0,w,h))
+                self.image = Q.CGBitmapContextCreateImage(raster)
+                self.key = key
+        if self.image is not None:
+            Q.CGContextDrawImage(ctx,Q.CGRectMake(*area),self.image)
+        else:
+            deck.paper(ctx,index,area)
+        self.renderer.draw(ctx,deck.boards[index],area,live=live)
+
+
+def _target(path, deck):
+    if path.suffix.lower() != ".pdf" or path.is_symlink() or path.resolve() == deck.path:
+        raise ValueError("请使用新文件名保存为 PDF，原稿将保留。")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    identity = info.st_dev, info.st_ino
+    if (not stat.S_ISREG(info.st_mode) or identity == deck.identity or
+            (deck.path.exists() and deck.path.samefile(path))):
+        raise ValueError("不能覆盖原稿，请使用新文件名。")
+    return identity, info.st_mtime_ns, info.st_size
+
+
+class Export:
+    def __init__(self, deck, path):
+        if not deck.exportable:
+            raise ValueError("含表单、签名或受限制的 PDF 不支持导出。")
+        self.deck = deck
+        self.path = Path(path).absolute()
+        self.target = _target(self.path, deck)
+        self.marks = deck.snapshot()
+        self.index = 0
+        self.ctx = None
+        fd, name = tempfile.mkstemp(prefix=".mipad-stage-", suffix=".pdf", dir=self.path.parent)
+        os.close(fd)
+        self.temp = Path(name)
+        try:
+            consumer = Q.CGDataConsumerCreateWithURL(A.NSURL.fileURLWithPath_(str(self.temp)))
+            if consumer:
+                self.ctx = Q.CGPDFContextCreate(consumer,Q.CGRectMake(0,0,*deck.sizes[0]),None)
+            if not self.ctx:
+                raise OSError("无法创建 PDF。")
+        except Exception:
+            self.cancel()
+            raise
+
+    def _finish(self):
+        ctx, self.ctx = self.ctx, None
+        if ctx is not None:
+            Q.CGPDFContextClose(ctx)
+
+    def cancel(self):
+        try:
+            self._finish()
+        finally:
+            self.temp.unlink(missing_ok=True)
+
+    def step(self):
+        if self.ctx is None:
+            raise ValueError("导出已经结束。")
+        try:
+            area = (0,0,*self.deck.sizes[self.index])
+            Q.CGContextBeginPage(self.ctx,Q.CGRectMake(*area))
+            try:
+                self.deck.paper(self.ctx,self.index,area)
+                board = I.Board()
+                board.strokes = self.marks[self.index]
+                Paint.Renderer().draw(self.ctx,board,area,live=False)
+            finally:
+                Q.CGContextEndPage(self.ctx)
+            self.index += 1
+            if self.temp.stat().st_size > MAX_OUTPUT:
+                raise ValueError("导出文件过大，请分段演示。")
+            if self.index < len(self.deck):
+                return False
+            self._finish()
+            self._check()
+            if _target(self.path,self.deck) != self.target:
+                raise ValueError("目标文件发生变化，已停止导出。")
+            os.replace(self.temp, self.path)
+            self.deck.saved = self.marks
+            return True
+        except Exception:
+            self.cancel()
+            raise
+
+    def _check(self):
+        if not 0 < self.temp.stat().st_size <= MAX_OUTPUT:
+            raise ValueError("导出大小异常。")
+        url = A.NSURL.fileURLWithPath_(str(self.temp))
+        copy = Q.CGPDFDocumentCreateWithURL(url)
+        if not copy or Q.CGPDFDocumentGetNumberOfPages(copy) != len(self.deck):
+            raise ValueError("导出的页数不完整。")
+        for i, size in enumerate(self.deck.sizes):
+            actual = dimensions(Q.CGPDFDocumentGetPage(copy,i+1))
+            if any(abs(x-y) > .01 for x,y in zip(size,actual)):
+                raise ValueError("导出页面的尺寸异常。")

@@ -30,6 +30,8 @@ def package(pid):
         files[entry + "/" + path.name] = path.read_bytes()
     if entry + "/__init__.py" not in files:
         raise ValueError("missing entry " + pid)
+    if pid == "touchstage":
+        files[entry + "/practice.pdf"] = (folder / entry / "practice.pdf").read_bytes()
     for name in data.get("shared", ()):
         if not re.fullmatch(r"_[a-z]+\.py", name) or entry + "/" + name in files:
             raise ValueError("invalid shared module")
@@ -53,7 +55,7 @@ def package(pid):
 
 
 def builds():
-    return [package(pid) for pid in ORDER if (SOURCE / pid / "plugin.json").is_file()]
+    return [package(pid) for pid in ORDER]
 
 
 def catalog(items):

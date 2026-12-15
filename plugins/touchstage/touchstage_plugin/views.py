@@ -1,0 +1,226 @@
+"""TouchStage AppKit views. The output and next-page tile share only the
+drawing primitive, never the presenter view hierarchy or its controls.
+"""
+import AppKit as A
+import objc
+from . import _chrome as C
+from . import _toolbar as T
+from . import document as D
+
+ACCENT = 0x6654CF
+MIN_SIZE = (650,490)
+SIZE = (1080,662)
+ACTIONS = {
+    "demo": ("练习稿", "ghost"), "open": ("打开 PDF…", "plain"),
+    "save": ("导出副本…", "plain"), "start": ("开始放映", "primary"),
+    "prev": ("上一页", "plain"), "next": ("下一页", "plain"),
+    "pages": ("跳至页面", "ghost"), "marked": ("批注索引", "plain"),
+    "blank": ("暂黑", "plain"), "hold": ("定格", "plain"),
+    "time": ("开始计时", "plain"), "reset": ("归零", "ghost"),
+}
+
+
+def layout(w,h):
+    top = h-68
+    r = dict(start=(w-126,h-51,110,36), save=(w-234,h-51,100,36),
+             open=(w-342,h-51,100,36), demo=(w-410,h-51,60,36))
+    text = {}
+    if h > w*1.12 or w < 760:
+        sh = 142 if h > 600 else 114
+        card = 16,16,w-32,sh
+        shelf = 16,26+sh,w-32,73
+        canvas = (16,sh+110,w-32,top-sh-110)
+        pw = int((w-76)*.34)
+        mid = pw+42
+        mw = int((w-76)*.34)
+        last = mid+mw+16
+        rw = w-last-28
+        text["peek"] = (28,sh-11,pw,22)
+        thumb = 28,27,pw,sh-41
+        text["timer"] = (last,sh-19,rw,30)
+        text["hint"] = None
+        r.update(pages=(mid,sh-19,mw,32),
+                 prev=(mid,round(sh/2)+1,(mw-6)//2,32),
+                 next=(mid+(mw-6)//2+6,round(sh/2)+1,(mw-6)//2,32),
+                 blank=(mid,24,mw,32),
+                 time=(last,round(sh/2)+1,rw,32), reset=(last,24,rw,32))
+    else:
+        sw = max(206,min(278,round(w*.221)))
+        sx = w-16-sw
+        card = sx,16,sw,top-16
+        shelf = 16,16,sx-30,73
+        canvas = 16,101,sx-30,top-101
+        ax,aw = sx+13,sw-26
+        text["peek"] = ax,top-33,aw,26
+        th = max(62,min(round(aw*.68),top-353))
+        ty = top-39-th
+        thumb = ax,ty,aw,th
+        r.update(pages=(ax,ty-44,aw,38),
+                 prev=(ax,ty-87,(aw-6)//2,38),
+                 next=(ax+(aw-6)//2+6,ty-87,(aw-6)//2,38),
+                 blank=(ax,31,aw,40), time=(ax,86,aw-54,36), reset=(ax+aw-50,86,50,36))
+        text["timer"] = (ax,125,aw,40)
+        text["hint"] = (ax,173,aw,32) if ty-87 > 212 else None
+        if ty-87 > 262:
+            r["marked"] = ax,ty-135,aw,36
+    x,y,bw,bh = r["blank"]
+    r["hold"] = x,y,(bw-6)//2,bh
+    r["blank"] = x+(bw-6)//2+6,y,(bw-6)//2,bh
+    (bw,bh), frames = T.grid(T.MARKS, shelf[2], max_cell=68)
+    return dict(controls=r,text=text,card=card,shelf=shelf,canvas=canvas,thumb=thumb,
+                toolbar=(frames,round(shelf[0]+(shelf[2]-bw)/2),shelf[1]))
+
+
+class MDPStageButton(A.NSButton):
+    def isFlipped(self):
+        return False
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def drawRect_(self, dirty):
+        T.draw_item(self)
+
+
+class MDPStageWindow(A.NSWindow):
+    def sendEvent_(self, event):
+        if (event.type() == A.NSEventTypeKeyDown and getattr(self,"owner",None)
+                and not (event.modifierFlags() & (A.NSEventModifierFlagControl |
+                         A.NSEventModifierFlagOption | A.NSEventModifierFlagCommand))
+                and self.owner.key(int(event.keyCode()),bool(event.isARepeat()))):
+            return
+        objc.super(MDPStageWindow,self).sendEvent_(event)
+
+
+class MDPStageWorkspace(A.NSView):
+    def isOpaque(self):
+        return True
+
+    def drawRect_(self, dirty):
+        ctl = getattr(self,"owner",None)
+        night = C.dark()
+        C.rgb(0x191A20 if night else 0xF1F2F7).setFill()
+        A.NSRectFill(self.bounds())
+        if not ctl or not ctl.geometry:
+            return
+        w,h = self.bounds().size
+        g = ctl.geometry
+        card = C.rgb(0x272931 if night else 0xFFFFFF)
+        edge = C.rgb(0xA7A8BD,.16)
+        quiet = A.NSColor.secondaryLabelColor()
+        for k in ("card","shelf"):
+            C.box(C.R(*g[k]),15,card,edge)
+        x,y,cw,ch = g["canvas"]
+        C.box(C.R(x,y,cw,ch),14,C.rgb(0x15171C if night else 0x222632))
+        accent = C.rgb(0xF45E4A if ctl.live else ACCENT)
+        C.box(C.R(17,h-51,36,36),11,accent)
+        C.symbol("play.rectangle",C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
+        title_end = w-350 if ctl.controls["demo"].isHidden() else w-414
+        C.text(ctl.deck.title,C.R(64,h-34,title_end-64,23),16,bold=True)
+        C.text(ctl.status(),C.R(64,h-54,title_end-64,20),11.5,
+               color=accent if ctl.live and not night else quiet)
+        text = g["text"]
+        upcoming = ctl.deck.index+1 < len(ctl.deck)
+        C.text("下一页预览" if upcoming else "已到最后一页",C.R(*text["peek"]),12,bold=True)
+        if upcoming:
+            C.text(str(ctl.deck.index+2).zfill(2),C.R(*text["peek"]),12,
+                   align="right",mono=True,color=quiet)
+        else:
+            C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
+            C.symbol("checkmark.circle",C.R(*g["thumb"]),28,quiet)
+        C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
+        if text["hint"]:
+            C.text("← → 翻页    Esc 结束放映",C.R(*text["hint"]),11,color=quiet,align="center")
+        if "marked" in g["controls"]:
+            x,y,w,_ = g["controls"]["marked"]
+            C.box(C.R(x+3,y-13,w-6,4),2,C.rgb(0x8D8FA8,.18))
+            C.box(C.R(x+3,y-13,max(4,(w-6)*(ctl.deck.index+1)/len(ctl.deck)),4),2,
+                  C.rgb(0x9A91FF if night else ACCENT))
+
+
+class MDPStagePage(A.NSView):
+    @objc.python_method
+    def setup(self, owner, role):
+        self.owner,self.role,self.cache = owner,role,D.PageCache()
+        self.setAccessibilityLabel_({"stage":"当前页，按住并移动来批注",
+                                     "audience":"观众屏", "thumb":"下一页预览"}[role])
+        return self
+
+    @objc.python_method
+    def paper(self):
+        deck = self.owner.output() if self.role == "audience" else self.owner.deck
+        index = deck.index + int(self.role == "thumb")
+        if index >= len(deck):
+            return None
+        return D.fit(deck.sizes[index], (0,0,*self.bounds().size))
+
+    def drawRect_(self, dirty):
+        ctl = getattr(self,"owner",None)
+        output = self.role == "audience"
+        if output:
+            A.NSColor.blackColor().setFill()
+            A.NSRectFill(self.bounds())
+            if not ctl or not ctl.live or ctl.blank:
+                return
+        if not ctl:
+            return
+        area = self.paper()
+        if not area:
+            return
+        scale = self.window().backingScaleFactor() if self.window() else 1.
+        deck = ctl.output() if output else ctl.deck
+        index = deck.index + int(self.role == "thumb")
+        ctx = A.NSGraphicsContext.currentContext().CGContext()
+        self.cache.draw(ctx,deck,index,area,scale,live=self.role != "thumb" and deck is ctl.deck)
+        if self.role == "stage" and ctl.deck.board.notice:
+            w,h = self.bounds().size
+            width = min(w-10,330)
+            box = C.R((w-width)/2,h/2-21,width,42)
+            C.box(box,10,C.rgb(0x1B1E27,.92))
+            C.text(ctl.deck.board.notice,box,12,color=C.rgb(0xFFFFFF),align="center")
+
+    def acceptsFirstMouse_(self, event):
+        return self.role == "stage"
+
+    def mouseDown_(self, event):
+        if self.role == "stage" and self.owner:
+            self.owner.input("begin", event)
+        elif self.role == "audience" and self.owner and event.clickCount() == 2:
+            self.owner.stop()
+
+    def mouseDragged_(self, event):
+        if self.role == "stage" and self.owner:
+            self.owner.input("move", event)
+
+    def mouseUp_(self, event):
+        if self.role == "stage" and self.owner:
+            self.owner.input("end", event)
+
+
+def presenter():
+    styles = (A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable |
+              A.NSWindowStyleMaskMiniaturizable | A.NSWindowStyleMaskResizable)
+    win = MDPStageWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        C.R(0,0,*SIZE), styles, A.NSBackingStoreBuffered, False)
+    win.setTitle_("双屏演示  ·  TouchStage")
+    win.setContentMinSize_(A.NSMakeSize(*MIN_SIZE))
+    win.setReleasedWhenClosed_(False)
+    win.setCollectionBehavior_(A.NSWindowCollectionBehaviorFullScreenNone)
+    win.setTabbingMode_(A.NSWindowTabbingModeDisallowed)
+    return win
+
+
+def audience():
+    flags = A.NSWindowStyleMaskBorderless | A.NSWindowStyleMaskNonactivatingPanel
+    win = A.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        C.R(0,0,640,360),flags,A.NSBackingStoreBuffered,False)
+    win.setTitle_("观众屏")
+    win.setOpaque_(True)
+    win.setBackgroundColor_(A.NSColor.blackColor())
+    win.setReleasedWhenClosed_(False)
+    win.setHasShadow_(False)
+    win.setHidesOnDeactivate_(False)
+    win.setLevel_(A.NSMainMenuWindowLevel+1)
+    win.setCollectionBehavior_(A.NSWindowCollectionBehaviorMoveToActiveSpace |
+                               A.NSWindowCollectionBehaviorFullScreenAuxiliary)
+    return win

@@ -1,0 +1,269 @@
+"""Synthetic PDF fixtures, rendering and session logic. No real screens or files."""
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import Quartz as Q
+
+from preview_test_support import plugin, LAYOUT
+
+
+def setUpModule():
+    global mod, D, S, I
+    temp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(temp.cleanup)
+    mod = plugin("touchstage",temp.name)
+    D, S, I = mod.D, mod.S, mod.I
+
+
+def fixture(angles=(0,90,180,270), *, extras="", crop="25 50 265 170"):
+    # A 240 x 120 crop within a displaced 300 x 200 media rectangle.
+    # Red at (20,20), blue at (220,100), green outside the crop.
+    paint = ("0 1 0 rg 0 15 14 14 re f\n"
+             "1 0 0 rg 35 60 20 20 re f\n"
+             "0 0 1 rg 235 140 20 20 re f\n")
+    kids = " ".join(f"{4+i} 0 R" for i,_ in enumerate(angles))
+    objs = [f"<< /Type /Catalog /Pages 2 0 R {extras} >>",
+            f"<< /Type /Pages /Count {len(angles)} /Kids [{kids}] >>",
+            f"<< /Length {len(paint)} >>\nstream\n{paint}endstream"]
+    for angle in angles:
+        objs.append("<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 3 0 R "
+                    f"/MediaBox [-5 10 295 210] /CropBox [{crop}] /Rotate {angle} >>")
+    data = "%PDF-1.4\n"
+    rows = ["0000000000 65535 f \n"]
+    for i, name in enumerate(objs):
+        rows.append(f"{len(data):010d} 00000 n \n")
+        data += f"{i+1} 0 obj\n{name}\nendobj\n"
+    pos = len(data)
+    data += f"xref\n0 {len(rows)}\n" + "".join(rows)
+    data += f"trailer\n<< /Size {len(rows)} /Root 1 0 R >>\nstartxref\n{pos}\n%%EOF\n"
+    return data.encode("ascii")
+
+
+def draw(deck,start,end,kind="pen"):
+    pen = I.Pen()
+    pen.select(kind)
+    pen.colors[kind] = 2
+    pen.weights[kind] = 2
+    deck.begin(pen,deck.sizes[deck.index],start,.6,0)
+    deck.board.move(end,.6,.1)
+    deck.board.end()
+
+
+def raster(deck,index,cache=None):
+    w,h = (int(x) for x in deck.sizes[index])
+    surface = bytearray(w*h*4)
+    ctx = Q.CGBitmapContextCreate(surface,w,h,8,w*4,
+                                 Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),
+                                 Q.kCGImageAlphaPremultipliedLast)
+    rect = (0,0,w,h)
+    if cache is None:
+        deck.paper(ctx,index,rect)
+    else:
+        cache.draw(ctx,deck,index,rect,2)
+    Q.CGContextFlush(ctx)
+    def sample(x,y):
+        n = ((h-y-1)*w+x)*4
+        return tuple(surface[n:n+3])
+    return sample
+
+
+class Document(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.src = self.root/"source.pdf"
+        self.dst = self.root/"copy.pdf"
+        self.src.write_bytes(fixture())
+        self.deck = D.Deck(self.src)
+
+    def test_cache_crop_rotation_and_export_preserve_geometry_and_ink(self):
+        d = self.deck
+        cache = D.PageCache()
+        sizes = ((240,120),(120,240))*2
+        self.assertEqual(d.sizes,sizes)
+        # Test known on-paper orientation independently of the export code.
+        red = [(20,20),(20,220),(220,100),(100,20)]
+        for i,(x,y) in enumerate(red):
+            d.goto(i)
+            direct = raster(d,i)
+            preview = raster(d,i,cache)
+            w,h = sizes[i]
+            for sample in direct,preview:
+                self.assertEqual(sample(x,y),(255,0,0))
+                self.assertEqual(sample(w-x,h-y),(0,0,255))
+                self.assertEqual(sample(w//2,54),(255,255,255))
+            draw(d,(24,55),(w-24,55))
+            self.assertGreater(raster(d,i,cache)(w//2,55)[1],150)
+            self.assertLess(raster(d,i,cache)(w//2,55)[0],70)
+        # Source removal or replacement must not change the snapshot.
+        self.src.write_bytes(b"replaced after opening")
+        d.goto(1)
+        laser = I.Pen()
+        laser.select("spot")
+        d.begin(laser,(120,240),(100,100),None,0)
+        job = D.Export(d,self.dst)
+        for i in range(4):
+            self.assertEqual(job.step(),i==3)
+        self.assertFalse(d.dirty)
+        self.assertEqual(self.src.read_bytes(),b"replaced after opening")
+        result = D.Deck(self.dst)
+        self.assertEqual(result.sizes,sizes)
+        for i,pt in enumerate(red):
+            w,h = sizes[i]
+            sample = raster(result,i)
+            self.assertEqual(sample(*pt),(255,0,0))
+            self.assertGreater(sample(w//2,55)[1],150)
+            self.assertLess(sample(w//2,55)[0],70)
+            self.assertEqual(sample(w//2,74),(255,255,255))
+
+    def test_page_history_hold_and_pending_work(self):
+        d = self.deck
+        self.assertFalse(d.goto(-1))
+        self.assertFalse(d.goto(4))
+        draw(d,(19,35),(190,35))
+        held = D.HeldPage(d)
+        d.board.edit("clear")
+        self.assertTrue(held.boards[0].strokes)
+        self.assertFalse(d.dirty)
+        d.board.edit("undo")
+        self.assertTrue(d.dirty)
+        d.begin(I.Pen(),(240,120),(140,77),None,0)
+        self.assertTrue(d.goto(2))
+        self.assertFalse(d.boards[0].draft)
+        self.assertFalse(d.board.past)
+        self.assertEqual(held.index,0)
+        job = D.Export(d,self.dst)
+        draw(d,(19,67),(190,67))
+        while not job.step():
+            pass
+        self.assertTrue(d.dirty)
+        self.assertEqual(raster(D.Deck(self.dst),2)(70,67),(255,255,255))
+        d.board.edit("undo")
+        self.assertFalse(d.dirty)
+
+    def test_no_original_overwrite_symlink_or_hardlink(self):
+        soft = self.root/"soft.pdf"
+        hard = self.root/"hard.pdf"
+        soft.symlink_to(self.src)
+        hard.hardlink_to(self.src)
+        for name in (self.src,soft,hard,self.root/"test.txt"):
+            with self.assertRaises(ValueError):
+                D.Export(self.deck,name)
+        self.assertEqual(self.src.read_bytes(),fixture())
+        self.assertFalse(list(self.root.glob(".mipad*")))
+
+    def test_cancel_or_failure_keeps_target_and_removes_partial_files(self):
+        d = self.deck
+        draw(d,(20,40),(50,40))
+        self.dst.write_bytes(b"old")
+        job = D.Export(d,self.dst)
+        self.assertFalse(job.step())
+        job.cancel()
+        self.assertFalse(job.temp.exists())
+        self.assertTrue(d.dirty)
+        self.assertEqual(self.dst.read_bytes(),b"old")
+        for owner,name in ((d,"paper"),(D.Export,"_check"),(D.os,"replace")):
+            job = D.Export(d,self.dst)
+            with patch.object(owner,name,side_effect=OSError("simulated write failure")):
+                with self.assertRaises(OSError):
+                    while not job.step():
+                        pass
+            self.assertTrue(d.dirty)
+            self.assertEqual(self.dst.read_bytes(),b"old")
+            self.assertFalse(job.temp.exists())
+        job = D.Export(d,self.dst)
+        self.dst.write_bytes(b"newer version")
+        with self.assertRaises(ValueError):
+            while not job.step():
+                pass
+        self.assertEqual(self.dst.read_bytes(),b"newer version")
+        self.assertFalse(job.temp.exists())
+
+    def test_file_validation(self):
+        for body in (b"",b"not a pdf"):
+            self.src.write_bytes(body)
+            with self.assertRaises(ValueError):
+                D.Deck(self.src)
+        self.src.write_bytes(fixture(extras="/AcroForm << /Fields [] >>"))
+        d = D.Deck(self.src)
+        self.assertFalse(d.exportable)
+        with self.assertRaises(ValueError):
+            D.Export(d,self.dst)
+        for name in ("MAX_PAGES","MAX_BYTES"):
+            with patch.object(D,name,1):
+                with self.assertRaises(ValueError):
+                    D.Deck(self.src)
+        with patch.object(D,"MAX_OUTPUT",20):
+            job = D.Export(self.deck,self.dst)
+            with self.assertRaises(ValueError):
+                while not job.step():
+                    pass
+            self.assertFalse(self.dst.exists())
+        self.assertEqual(len(D.Deck()),3)
+
+    def test_mark_budget_excludes_effects(self):
+        d = self.deck
+        with patch.object(D,"MAX_POINTS",4):
+            for i in range(3):
+                d.goto(i)
+                draw(d,(5,6),(22,35))
+            self.assertFalse(d.board.strokes)
+            self.assertIn("已满",d.board.notice)
+            self.assertTrue(all(d.boards[i].strokes for i in (0,1)))
+            draw(d,(5,6),(22,35),"laser")
+            self.assertTrue(d.board.trace)
+            d.goto(0)
+            d.board.edit("clear")
+            d.goto(2)
+            draw(d,(5,6),(22,35))
+            self.assertTrue(d.board.strokes)
+
+
+class Policy(unittest.TestCase):
+    def test_guard(self):
+        a,b = S.pair(LAYOUT)
+        self.assertEqual(a["id"],20)
+        self.assertTrue(b["builtin"])
+        self.assertEqual(S.pair(dict(LAYOUT,primary=20)),(a,b))
+        self.assertFalse(S.pair(None))
+        for patch_layout in (dict(mirrored=True),dict(drawing=1),dict(screens=[a,b,b]),
+                             dict(screens=[a]),dict(screens=[a,a]),
+                             dict(screens=[dict(a,frame=b["frame"]),b])):
+            self.assertIsNone(S.pair(dict(copy.deepcopy(LAYOUT),**patch_layout)))
+
+    def test_elapsed(self):
+        seconds = [0]
+        timer = S.Timer(lambda:seconds[0])
+        timer.toggle()
+        seconds[0] = 190.
+        self.assertEqual(timer.label(),"03:10")
+        timer.pause()
+        seconds[0] += 300.
+        self.assertEqual(timer.label(),"03:10")
+        timer.toggle()
+        seconds[0] += 3599.
+        self.assertEqual(timer.label(),"1:03:09")
+        timer.reset()
+        self.assertTrue(timer.running)
+        self.assertEqual(timer.label(),"00:00")
+
+    def test_presenter_geometry(self):
+        self.assertEqual(D.fit((20,40),(50,40,200,180)),(105,40,90,180))
+        self.assertEqual(D.fit((120,30),(50,40,200,180)),(50,105,200,50))
+        for w in (650,729,759,760,880,960,1200,1600,2200):
+            for h in (490,501,601,690,812,1024,1470,1700):
+                g = mod.V.layout(w,h)
+                boxes = [g["canvas"],g["thumb"],g["shelf"],*g["controls"].values(),
+                         *(v for v in g["text"].values() if v)]
+                for i,(x,y,bw,bh) in enumerate(boxes):
+                    self.assertTrue(x>=0 and y>=0 and x+bw<=w and y+bh<=h)
+                    for u,v,cw,ch in boxes[:i]:
+                        self.assertFalse(x<u+cw and y<v+ch and u<x+bw and v<y+bh,
+                                         (w,h,(x,y,bw,bh),(u,v,cw,ch)))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -148,6 +148,120 @@ def ink(base, out, suffix):
     print("PASS", "TouchInk", suffix)
 
 
+def stage(base, out, suffix):
+    mod = plugin("touchstage",base)
+    ctl = mod.create()
+    with patch.object(SDK,"dp_layout",return_value=LAYOUT) as layout, \
+            patch.object(mod.C,"alert",return_value=1) as alert, \
+            patch.object(mod.Paint,"save_location",return_value=None) as save:
+        try:
+            ctl.build()
+            assert not ctl.is_visible and not ctl.live
+            b = {**ctl.bar.buttons,**ctl.controls}
+            assert not b["start"].isEnabled() and not b["prev"].isEnabled()
+            ctl.tick()
+            assert b["start"].isEnabled()
+            for width,height in (mod.V.MIN_SIZE,(744,1080),(805,520),(1160,790),mod.V.SIZE):
+                ctl.win.setContentSize_(A.NSMakeSize(width,height))
+                ctl.arrange()
+                validate_buttons(b,ctl.view)
+                for view in (ctl.stage,ctl.thumb):
+                    assert A.NSContainsRect(ctl.view.bounds(),view.frame())
+                    for button in b.values():
+                        if not button.isHidden():
+                            assert not A.NSIntersectsRect(view.frame(),button.frame()), button.identifier()
+                if width == 744:
+                    render(ctl.view,out,"touchstageVertical"+suffix)
+            click(b["start"])
+            alert.assert_called_once()
+            assert not ctl.live
+            def event(x,y):
+                e = Mock()
+                u,v,w,h = ctl.stage.paper()
+                pt = A.NSMakePoint(u+w*x,v+h*y)
+                e.locationInWindow.return_value = ctl.stage.convertPoint_toView_(pt,None)
+                e.subtype.return_value = 0
+                return e
+            ctl.bar.pen.select("ellipse")
+            ctl.bar.shape = "ellipse"
+            ctl.bar.pen.colors["ellipse"] = 1
+            ctl.input("begin",event(.366,.37))
+            ctl.input("move",event(.427,.27))
+            ctl.input("end",event(.427,.27))
+            assert len(ctl.deck.board.strokes) == 1 and b["undo"].isEnabled()
+            click(b["laser"])
+            ctl.input("begin",event(.59,.32))
+            ctl.input("move",event(.531,.203))
+            render(ctl.view,out,"touchstage"+suffix)
+            assert ctl.timer
+            ctl.input("end",event(.531,.203))
+            click(b["next"])
+            assert not ctl.timer and ctl.deck.index==1 and not ctl.deck.board.strokes
+            assert ctl.key(124,False) and ctl.deck.index==2 and ctl.thumb.isHidden()
+            assert ctl.key(123,True) and ctl.deck.index==2 and not b["next"].isEnabled()
+            assert not ctl.key(47,False)
+            click(b["prev"])
+            assert ctl.key(123,False) and ctl.deck.index==0
+            click(b["undo"])
+            assert not ctl.deck.dirty
+            click(b["redo"])
+            assert ctl.deck.dirty
+            click(b["time"])
+            assert ctl.clock.running
+            click(b["reset"])
+            assert ctl.clock.label()=="00:00"
+            click(b["time"])
+            assert not ctl.clock.running
+            save.return_value = str(Path(base)/"annotated.pdf")
+            click(b["save"])
+            assert ctl.job and ctl.writer and not b["next"].isEnabled()
+            ctl.writePage_(ctl.writer)
+            assert not Path(save.return_value).exists()
+            click(b["save"])
+            assert not ctl.job and not ctl.writer and ctl.deck.dirty
+            click(b["save"])
+            for _ in range(3):
+                ctl.writePage_(ctl.writer)
+            assert not ctl.job and not ctl.writer and not ctl.deck.dirty
+            assert len(mod.D.Deck(save.return_value))==3
+            Path(save.return_value).unlink()
+            layout.return_value = dict(LAYOUT,mirrored=True)
+            ctl.tick()
+            assert not b["start"].isEnabled() and "镜像" in ctl.status()
+            # All panel ordering remains disabled. Exercise two independent views.
+            layout.return_value = LAYOUT
+            ctl.tick()
+            with patch.object(mod.MDPTouchStage,"located",return_value=True):
+                ctl.live = LAYOUT
+                ctl.refresh()
+                assert not b["open"].isEnabled() and not b["save"].isEnabled()
+                click(b["hold"])
+                click(b["next"])
+                assert ctl.deck.index==1 and ctl.output().index==0
+                render(ctl.audience,out,"touchstageHeld"+suffix)
+                click(b["blank"])
+                assert ctl.blank and not b["hold"].isEnabled()
+                rep=render(ctl.audience,None,"black")
+                pixel=rep.colorAtX_y_(rep.pixelsWide()//2,rep.pixelsHigh()//2)
+                assert max(pixel.redComponent(),pixel.greenComponent(),pixel.blueComponent())<.01
+                click(b["blank"])
+                assert ctl.output().index==0
+                click(b["hold"])
+                assert ctl.output().index==1
+                assert ctl.key(53,False) and not ctl.live
+                ctl.live = LAYOUT
+                ctl.suspend("display")
+                assert not ctl.live and not ctl.is_visible
+                ctl.live = LAYOUT
+                layout.return_value=None
+                ctl.tick()
+                assert not ctl.live and not ctl.is_visible and not ctl.held
+            assert alert.call_count==1 and not ctl.screen.isVisible()
+        finally:
+            ctl.close()
+    print("PASS","TouchStage",suffix)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path)
@@ -158,6 +272,7 @@ def main():
             app.setAppearance_(A.NSAppearance.appearanceNamed_(style))
             port(base, args.out, title)
             ink(base, args.out, title)
+            stage(base, args.out, title)
 
 
 if __name__ == "__main__":
