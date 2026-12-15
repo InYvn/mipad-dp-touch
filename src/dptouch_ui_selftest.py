@@ -1,4 +1,5 @@
 """Isolated real AppKit dispatch tests. Caller guards Quartz and config."""
+import os
 from unittest.mock import patch
 from AppKit import NSApplication, NSImageView, NSSegmentedControl, NSSlider, NSMakePoint
 import hid_bridge as HB
@@ -282,12 +283,16 @@ def _verify_local_market(app, fire):
     win = app.win
     win.page = "plugins"
     original = P.installed
+    companion = X.companion_dir(app) if os.environ.get("DPTOUCH_SELFTEST_KIT") else None
+    if os.environ.get("DPTOUCH_SELFTEST_KIT"):
+        assert companion and (companion.parent / "Plugins.sha256").is_file()
     db = {}
     def read(pid=P.DEFAULT_ID, base=None):
         return db.get(pid) if P.preview(pid) else original(pid, base=base)
     with patch.object(P, "installed", side_effect=read), patch.object(X, "choose", return_value=None) as choose, \
             patch.object(P, "load") as load, patch.object(P, "install_from_zip") as put, \
-            patch.object(win, "_market_later_"), patch.object(app, "_sync_kb_item"):
+            patch.object(win, "_market_later_"), patch.object(app, "_sync_kb_item"), \
+            patch.object(X, "companion_dir", return_value=None) as folder:
         for step in ("new", "upgrade", "installed"):
             for item in P.PREVIEWS:
                 if step != "new":
@@ -330,6 +335,22 @@ def _verify_local_market(app, fire):
                     assert button.title() == "导入 ZIP…" and menu.isHidden()
                     fire(button)
                     choose.assert_called_with(item)
+        if companion:
+            folder.return_value = companion
+            db.clear()
+            choose.reset_mock()
+            win._relayout(animate=False)
+            assert not UI.check_layout(win.c["market_scroll"].documentView())
+            with patch.object(app, "_ask", return_value=1) as cancel:
+                for item in P.PREVIEWS:
+                    button = win.c["mk_%s_main" % item["id"]]
+                    assert button.title() == "安装配套版…"
+                    fire(button)
+                    assert str(companion / item["asset"]) in cancel.call_args.args[1]
+                    assert not app._plug_busy
+                assert cancel.call_count == len(P.PREVIEWS)
+            choose.assert_not_called()
+            folder.return_value = None
         # Verify two installed cards on one row and straddling a row break.
         # Installed extension data and menu actions are all synthetic.
         for other in ((), ("touchkeys",)):
@@ -367,6 +388,8 @@ def verify_native_controls(app, report):
         module = sys.modules[app.__class__.__module__]
         _verify_local_market(app, fire)
         report('本地预览插件 AppKit 图片、导入、取消、版本提示、菜单栏及打开与收起派发通过')
+        if os.environ.get("DPTOUCH_SELFTEST_KIT"):
+            report('试用包全部配套 ZIP 通过本机校验，取消安装后零写入、零加载')
         defaults = module.DEFAULTS
         assert defaults['edid_correct'] is True, 'verified geometry must default to automatic'
         import tempfile, json

@@ -3,23 +3,69 @@
 This module is intentionally ignorant of the plugins' AppKit classes. Preview
 packages are separate artifacts and are only loaded after explicit Open.
 """
-import os
+from pathlib import Path
+import re
+import sys
 import dptouch_plugin as PLUG
 
 
-def choose(meta):
+def companion_dir(app):
+    """Only suggest a location. Don't access Downloads when drawing the gallery."""
+    folder = getattr(app, "_preview_folder", None)
+    if isinstance(folder, Path):
+        return folder
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        if (exe.is_absolute() and exe.parts[-4:] ==
+                ("Mipad DP Touch.app", "Contents", "MacOS", "MipadDPTouch")):
+            root = exe.parents[3]
+            if re.fullmatch(r"Mipad-DP-Touch-Preview-[0-9a-f]{7,40}(?: (?:\d+|\(\d+\)))?", root.name):
+                return root / "Plugins"
+    return None
+
+
+def choose(meta, reason=""):
     from AppKit import NSOpenPanel, NSModalResponseOK
     panel = NSOpenPanel.openPanel()
     panel.setTitle_("导入" + meta["name"])
-    panel.setMessage_("请选择与当前预览版配套的 " + meta["asset"])
+    panel.setMessage_(reason + "请选择试用包文件夹、Plugins 文件夹或 " + meta["asset"])
     panel.setPrompt_("检查插件")
-    panel.setCanChooseDirectories_(False)
+    panel.setCanChooseDirectories_(True)
     panel.setCanChooseFiles_(True)
     panel.setAllowsMultipleSelection_(False)
     panel.setAllowedFileTypes_(["zip"])
     if panel.runModal() == NSModalResponseOK and panel.URL() and panel.URL().isFileURL():
         return str(panel.URL().path())
     return None
+
+
+def _from_folder(folder, meta):
+    if folder.is_symlink() or not folder.is_dir():
+        raise PLUG.PluginError("找不到配套插件文件夹。")
+    return folder / meta["asset"]
+
+
+def _source(app, meta):
+    """Only after a click, try the one pinned filename. Fall back to an explicit choice."""
+    folder = companion_dir(app)
+    reason = ""
+    if folder:
+        try:
+            path = _from_folder(folder, meta)
+            return path, PLUG.preview_bytes(meta["id"], path), True
+        except (OSError, PLUG.PluginError):
+            reason = "原位置的配套 ZIP 缺失、无法读取或校验不符。\n"
+    selected = choose(meta, reason) if reason else choose(meta)
+    if not selected:
+        return None
+    path = Path(selected)
+    if path.is_dir():
+        if path.is_symlink():
+            raise PLUG.PluginError("请选择原文件夹。")
+        if not (path / meta["asset"]).is_file():
+            path = path / "Plugins"
+        path = _from_folder(path, meta)
+    return path, PLUG.preview_bytes(meta["id"], path), False
 
 
 def install(app, pid, version):
@@ -31,19 +77,22 @@ def install(app, pid, version):
         before = PLUG.installed(pid)
         if before and before.get("source") != "preview":
             raise PLUG.PluginError("本机已装有同名插件，请先核对已安装的版本。")
-        path = choose(meta)
-        if not path:
+        source = _source(app, meta)
+        if not source:
             return
-        blob = PLUG.preview_bytes(pid, path)
-        message = ("本地预览包  ·  %s  ·  %.1f KB\n%s\n\n%s\n\n"
+        path, blob, paired = source
+        origin = "配套预览包" if paired else "本地预览包"
+        message = ("%s  ·  %s  ·  %.1f KB\n%s\n\n%s\n\n"
                    "已核对本版 SHA-256。插件与 App 共用权限，安装后点「打开」才运行。"
-                   % (meta["version"], len(blob) / 1024, os.path.basename(path), meta["access"]))
+                   % (origin, meta["version"], len(blob) / 1024, path, meta["access"]))
         if app._ask("安装%s（%s）？" % (meta["name"], meta["brand"]),
                     message, ["安装", "取消"]) != 0:
             return
         if before != PLUG.installed(pid):
             raise PLUG.PluginError("已安装的版本发生变化，请重新选择。")
         PLUG.install_from_zip(blob, "preview", version, pid=pid)
+        # This session only. Do not save a file bookmark or search other locations.
+        app._preview_folder = path.parent
         app.win.market_changed()
     except (OSError, PLUG.PluginError, ValueError) as e:
         app._warn("未能导入预览插件", str(e))

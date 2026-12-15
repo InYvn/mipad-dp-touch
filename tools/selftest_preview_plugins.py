@@ -68,6 +68,107 @@ class PreviewTests(unittest.TestCase):
             get.assert_not_called()
             self.assertTrue(P.uninstall(PID))
 
+    def test_frozen_kit_only_suggests_a_sibling_without_reading_it(self):
+        suffix = "Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"
+        with patch.object(sys, "frozen", True, create=True), patch.object(Path, "is_file") as read:
+            for name in ("Mipad-DP-Touch-Preview-abcdef1", "Mipad-DP-Touch-Preview-abcdef1 2",
+                         "Mipad-DP-Touch-Preview-abcdef1 (2)", "Mipad-DP-Touch-Preview-" + "7"*40):
+                with patch.object(sys, "executable", str(self.root / name / suffix)):
+                    self.assertEqual(X.companion_dir(self.app), self.root / name / "Plugins")
+            for folder in ("Applications", "Downloads", "Mipad-DP-Touch-Preview-abcdef",
+                           "Mipad-DP-Touch-Preview-abcdefg", "Mipad-DP-Touch-Preview-abcdef1.old"):
+                with patch.object(sys, "executable", str(self.root / folder / suffix)):
+                    self.assertIsNone(X.companion_dir(self.app))
+            read.assert_not_called()
+        with patch.object(sys, "executable", str(self.root / "Mipad-DP-Touch-Preview-abcdef1" / suffix)):
+            self.assertIsNone(X.companion_dir(self.app))
+
+    def test_confirmation_is_required_for_each_paired_install(self):
+        self.app._preview_folder = self.root
+        with patch.object(X, "choose") as choose, patch.object(P, "_open") as get:
+            for choice in (None, 1):
+                self.app._ask.return_value = choice
+                X.install(self.app, PID, HOST)
+                self.assertFalse(self.rec.exists())
+                self.assertFalse(self.app._plug_busy)
+                details = self.app._ask.call_args.args[1]
+                for field in (str(self.file), "1.0.0", "KB", "test only", "SHA-256"):
+                    self.assertIn(field, details)
+            self.app._ask.side_effect = lambda *a: self.file.write_bytes(b"")
+            X.install(self.app, PID, HOST)
+            self.assertTrue(X.matches(self.item, P.installed(PID)))
+            choose.assert_not_called()
+            get.assert_not_called()
+            self.assertNotIn(PID+"_plugin", sys.modules)
+            self.assertNotIn(str(self.root), self.rec.read_text())
+
+    def test_user_selected_kit_or_plugins_folder_is_session_only(self):
+        folder = self.root / "试用包" / "Plugins"
+        folder.mkdir(parents=True)
+        (folder / self.file.name).write_bytes(self.blob)
+        for selected in (folder.parent, folder, folder / self.file.name):
+            app = Mock(_plug_busy="")
+            with patch.object(X, "choose", return_value=selected) as choose:
+                app._ask.return_value = 1
+                X.install(app, PID, HOST)
+                self.assertIsNone(X.companion_dir(app))
+                app._ask.return_value = 0
+                X.install(app, PID, HOST)
+                self.assertEqual(X.companion_dir(app), folder)
+                self.assertIsNone(X.companion_dir(self.app))
+                self.assertTrue(X.matches(self.item, P.installed(PID)))
+                self.assertTrue(P.uninstall(PID))
+                X.install(app, PID, HOST)
+                self.assertEqual(choose.call_count, 2)
+                self.assertTrue(P.uninstall(PID))
+
+    def test_invalid_companion_offers_explicit_selection_without_installing(self):
+        self.app._preview_folder = self.root / "Plugins"
+        self.app._preview_folder.mkdir()
+        candidate = self.app._preview_folder / self.file.name
+        with patch.object(X, "choose", return_value=None) as choose:
+            X.install(self.app, PID, HOST)
+            candidate.write_bytes(b"X" + self.blob[1:])
+            X.install(self.app, PID, HOST)
+            candidate.unlink()
+            candidate.symlink_to(self.file)
+            X.install(self.app, PID, HOST)
+            with self.assertRaises(P.PluginError):
+                P.preview_bytes(PID, candidate)
+            candidate.unlink()
+            os.mkfifo(candidate)
+            X.install(self.app, PID, HOST)
+            candidate.unlink()
+            self.app._preview_folder.rmdir()
+            self.app._preview_folder.symlink_to(self.root, target_is_directory=True)
+            X.install(self.app, PID, HOST)
+            self.assertEqual(choose.call_count, 5)
+            self.assertIn("校验", choose.call_args.args[1])
+            self.app._ask.assert_not_called()
+            self.assertFalse(self.rec.exists())
+            self.assertFalse(self.app._plug_busy)
+            choose.return_value = self.file
+            self.app._ask.return_value = 0
+            X.install(self.app, PID, HOST)
+            self.assertTrue(X.matches(self.item, P.installed(PID)))
+            self.assertIn("本地预览包", self.app._ask.call_args.args[1])
+            self.assertEqual(X.companion_dir(self.app), self.root)
+
+    def test_paired_install_rechecks_version_and_does_not_nest(self):
+        self.app._preview_folder = self.root
+        def another_install(*args):
+            X.install(self.app, PID, HOST)
+            self.put()
+            return 0
+        self.app._ask.side_effect = another_install
+        with patch.object(P, "install_from_zip", wraps=P.install_from_zip) as install:
+            X.install(self.app, PID, HOST)
+            install.assert_called_once()
+            self.app._ask.assert_called_once()
+            self.app._warn.assert_called_once()
+            self.assertFalse(self.app._plug_busy)
+
+
     def test_wrong_zip_modified_files_and_wrong_host(self):
         for sample in (b"", b"X"+self.blob[1:], self.blob+b"z"):
             self.file.write_bytes(sample)

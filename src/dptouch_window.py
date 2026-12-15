@@ -2581,10 +2581,11 @@ class SettingsWindow(_Pane):
                 open_x = right - 30 - 8 - 64
         if preview and not EXT.matches(preview, rec):
             install_x = right - 110
-            install = _button("导入 ZIP…", self._r(install_x, y + 33, 110, 30), self,
+            title = "安装配套版…" if EXT.companion_dir(self.app) else "导入 ZIP…"
+            install = _button(title, self._r(install_x, y + 33, 110, 30), self,
                               "onMarketInstallPid:", small=True, dark=True)
             install.setRepresentedObject_(pid)
-            install.setToolTip_(preview["asset"])
+            install.setToolTip_("核对 " + preview["asset"] + "，确认后安装")
             self.c["mk_%s_main" % pid] = install
             v.addSubview_(install)
             return install_x

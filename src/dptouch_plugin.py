@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -461,9 +462,17 @@ def preview(pid):
 def preview_bytes(pid, path):
     """Read once. Never hand the extractor a path that can change after confirmation."""
     item = preview(pid)
-    if not item or not os.path.isfile(path):
+    if not item:
         raise PluginError("请选择本版配套的插件 ZIP。")
-    with open(path, "rb") as f:
+    # A companion ZIP is a file next to the bundle, outside its signature.
+    # Don't follow a link or wait for a writer if it changes while opening.
+    def regular(p, flags):
+        return os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise PluginError("请选择本版配套的插件 ZIP 原文件。")
+    with open(path, "rb", opener=regular) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise PluginError("请选择本版配套的插件 ZIP 原文件。")
         blob = f.read(min(item["size"], MAX_ZIP_BYTES) + 1)
     _check_preview(item, blob)
     return blob
