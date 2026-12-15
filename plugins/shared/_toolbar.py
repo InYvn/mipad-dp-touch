@@ -21,12 +21,13 @@ ACTIONS = {
     "select": ("框选","rectangle.dashed"),
     "selAll": ("全选","checkmark.square"), "selNone": ("重选","square"),
     "selCopy": ("复制","doc.on.doc"), "selDelete": ("删除","trash"),
+    "selText": ("取字","text.viewfinder"),
     "selShrink": ("缩小","minus.magnifyingglass"), "selGrow": ("放大","plus.magnifyingglass"),
     "dock": ("上移", "chevron.up"), "close": ("收起", "xmark"),
 }
 MARKS = ("pen", "marker", "shape", "erase", "laser", "spot", "select", "style", "weight",
          "undo", "redo", "clear", "draft")
-EDIT = ("select","selAll","selNone","selCopy","selShrink","selGrow","selDelete","undo","redo")
+EDIT = ("select","selAll","selNone","selCopy","selText","selShrink","selGrow","selDelete","undo","redo")
 ACCENT = 0xCE4736
 
 
@@ -129,6 +130,7 @@ class Toolbar:
         self.buttons["draft"].setToolTip_("保存或打开可继续编辑的笔迹文件")
         self.buttons["select"].setToolTip_("轻点选择一笔，也可拖框选择后移动、缩放或复制")
         self.buttons["selCopy"].setToolTip_("复制选中的透明笔迹，可在这台 Mac 的其他应用里粘贴")
+        self.buttons["selText"].setToolTip_("在本机识别选中的画笔字迹，可校对和复制文字。放映或镜像时停用。")
         self.buttons["selDelete"].setToolTip_("删除所选笔迹，可撤回")
 
     def place(self, frames, dx=0, dy=0):
@@ -179,6 +181,8 @@ class Toolbar:
                 if active:
                     caption,symbol = "完成","checkmark"
                 b.setToolTip_("结束框选" if active else "点选或框选笔迹，可整体移动、缩放和复制")
+            elif key=="selText":
+                enabled = self.editing and any(m.tool=="pen" for m in self.selection.marks)
             elif key in ("selNone","selCopy","selDelete","selShrink","selGrow"):
                 enabled = bool(self.selection.marks)
             elif key=="selAll":

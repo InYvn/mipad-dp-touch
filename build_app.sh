@@ -103,7 +103,10 @@ if ! "$NATIVE_OUT/vedid" validate --edid tools/edid-ab-evidence/ab-1793854557/mi
   exit 1
 fi
 
-# 只有单窗镜像需要 ScreenCaptureKit。旧 SDK 仍可构建其余功能。
+echo "==> 离线笔迹取字组件与数据边界检查"
+bash tools/native/build-ink-text.sh
+
+# 单窗镜像与画布返显需要 ScreenCaptureKit。旧 SDK 仍可构建其余功能。
 FEED_ARG=()
 if xcrun --show-sdk-version | awk -F. '{ exit !($1>15 || ($1==15 && $2>=2)) }' && \
     sw_vers -productVersion | awk -F. '{ exit !($1>15 || ($1==15 && $2>=2)) }'; then
@@ -201,12 +204,14 @@ echo "==> PyInstaller 打包"
   --add-data "$PWD/assets/dpinwindow.jpg:assets" \
   --add-data "$PWD/assets/workbench:assets/workbench" \
   --add-binary "$PWD/$NATIVE_OUT/vedid:." \
+  --add-binary "$PWD/$NATIVE_OUT/ink-text:." \
   ${FEED_ARG[@]+"${FEED_ARG[@]}"} \
   --distpath dist-pyi --workpath build-pyi --specpath build-pyi \
   src/dptouch.py 2>&1 | tail -4
 
 BUILT="dist-pyi/MipadDPTouch.app"
 [ -d "$BUILT" ] || { echo "!! 打包失败: $BUILT 不存在" >&2; exit 1; }
+"$BUILT/Contents/Frameworks/ink-text" selftest
 if [ "${#FEED_ARG[@]}" -gt 0 ] && [ ! -f "$BUILT/Contents/Frameworks/libDPTWindowFeed.dylib" ]; then
   echo "!! 缺少单窗预览组件" >&2
   exit 1

@@ -133,6 +133,12 @@ def page_navigation(controller,action):
     return request(_PLUG.host(),controller,action)
 
 
+def ink_text(controller,action="open"):
+    """打开或收起宿主的笔迹取字窗口。扩展本身拿不到识别结果。"""
+    from dptouch_ink_text_ui import request
+    return request(_PLUG.host(),controller,action)
+
+
 # ---------------------------------------------------------------- 自己的目录
 def data_dir(plugin_id):
     """插件自己的数据目录（会创建）；只允许 ASCII 和数字下划线。"""

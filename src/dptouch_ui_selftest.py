@@ -156,6 +156,15 @@ def verify_preview_files(pid, mod, ctl):
         selection = mod.T.Edit.Selection()
         selection.toggle(board)
         selection.action("selAll",board,size)
+        import dptouch_ink_text as T
+        import dptouch_ink_text_ui as Review
+        sample = T.prepare(selection.marks,size)
+        assert T.binary().is_file() and sample.strokes==1 and sample.request[:4]==b"INK1"
+        assert "selText" in ctl.bar.buttons and Review.source(None,ctl) is None
+        task = T.Worker(sample.request,"zh")
+        task.cancel()
+        task.run()
+        assert task.done.is_set() and task.cancelled and not task.result
         crop = mod.T.Edit.cutout(selection.marks,size)
         # Exercise the frozen PyObjC PNG bridge without using the system clipboard.
         isolated = mod.A.NSPasteboard.pasteboardWithUniqueName()
@@ -164,6 +173,8 @@ def verify_preview_files(pid, mod, ctl):
         try:
             mod.T.Edit.publish(crop,pasteboard=isolated)
             assert bytes(isolated.dataForType_(mod.A.NSPasteboardTypePNG))==crop
+            Review.publish("一行\nLine 2",pasteboard=isolated)
+            assert isolated.stringForType_(mod.A.NSPasteboardTypeString)=="一行\nLine 2"
         finally:
             isolated.releaseGlobally()
         if stage:

@@ -18,7 +18,7 @@ from . import views as V
 from .hands import Hands
 from .worksheet import Worksheet
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 
 class MDPTouchStage(A.NSObject):
@@ -33,6 +33,7 @@ class MDPTouchStage(A.NSObject):
         self.hands = Hands(self)
         self.cues = Steps.Editor()
         self.blank = self.modal = self.observing = self.reverse = False
+        self.transcribing = False
         self.previous_frame = None
         self.job = self.writer = self.timer = None
         self.note = ""
@@ -222,6 +223,8 @@ class MDPTouchStage(A.NSObject):
         C.state(b["hold"],enabled=bool(self.live and not self.blank),active=self.held is not None,
                 caption="回到当前页" if self.held is not None else "定格")
         self.bar.update(d.board)
+        if not d.exportable or self.live or self.layout and self.layout["mirrored"]:
+            C.state(self.bar.buttons["selText"],enabled=False)
         if not d.exportable:
             C.state(self.bar.buttons["selCopy"],enabled=False)
         C.state(self.bar.buttons["draft"],enabled=bool(local and d.exportable),
@@ -393,6 +396,8 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def hide(self):
+        if self.transcribing:
+            SDK.ink_text(self,"close")
         if self.win:
             self.focus.reset()
             self.cues.close()
@@ -496,7 +501,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def navigate(self,kind,event):
-        if self.job or self.modal or not self.focus.active or self.hands.guide:
+        if self.job or self.modal or self.transcribing or not self.focus.active or self.hands.guide:
             return
         if kind=="begin":
             if self.live and (self.live!=SDK.dp_layout() or not self.located()):
@@ -511,7 +516,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def input(self, kind, event):
-        if self.job or self.modal or self.hands.guide:
+        if self.job or self.modal or self.transcribing or self.hands.guide:
             return
         pressure = SDK.pen_pressure(event)
         if self.hands.active and pressure is None:
@@ -628,7 +633,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def key(self, code, repeated):
-        if self.modal:
+        if self.modal or self.transcribing:
             return False
         if self.hands.guide:
             if code==53:
@@ -667,7 +672,7 @@ class MDPTouchStage(A.NSObject):
         return True
 
     def performAction_(self, sender):
-        if self.modal or self.hands.guide or not sender.isEnabled() or sender.isHidden():
+        if self.modal or self.transcribing or self.hands.guide or not sender.isEnabled() or sender.isHidden():
             return
         key = str(sender.identifier())
         if self.job:
@@ -679,6 +684,10 @@ class MDPTouchStage(A.NSObject):
             return
         self.stop_draw()
         self.note = ""
+        if key=="selText":
+            self.deck.board.notice = SDK.ink_text(self)
+            self.refresh()
+            return
         self.modal = True
         try:
             if key=="hands":

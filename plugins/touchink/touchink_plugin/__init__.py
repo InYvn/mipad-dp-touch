@@ -10,7 +10,7 @@ from . import _toolbar as T
 from . import pages as B
 from . import views as V
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 def drawing_screen(layout):
@@ -28,6 +28,7 @@ class MDPTouchInk(A.NSObject):
         self.win = self.overlay = self.timer = None
         self.layout = self.saved_layout = None
         self.browsing = self.dialog = False
+        self.transcribing = False
         self.images = self.writer = None
         self.passing = self.top = self.exporting = self.observing = False
         self.size = (900,600)
@@ -87,6 +88,8 @@ class MDPTouchInk(A.NSObject):
         if self.browsing:
             return
         self.bar.update(self.board, passing=self.passing, top=self.top)
+        if self.passing or (self.layout and self.layout["mirrored"]):
+            C.state(self.bar.buttons["selText"],enabled=False)
         self.pages_button.setHidden_(self.bar.selection.active)
         caption = "换页" if len(self.book)==1 else f"{self.book.index+1}/{len(self.book)}"
         C.state(self.pages_button,caption=caption)
@@ -307,6 +310,8 @@ class MDPTouchInk(A.NSObject):
 
     @objc.python_method
     def hide(self):
+        if self.transcribing:
+            SDK.ink_text(self,"close")
         self.layout = None
         if self.images:
             self.end_images()
@@ -347,7 +352,7 @@ class MDPTouchInk(A.NSObject):
 
     @objc.python_method
     def input(self, kind, event):
-        if not self.layout or self.passing or self.exporting or self.browsing or self.dialog:
+        if self.transcribing or not self.layout or self.passing or self.exporting or self.browsing or self.dialog:
             return
         if kind=="pressure":
             if self.board.stationary(SDK.pen_pressure(event)):
@@ -402,6 +407,8 @@ class MDPTouchInk(A.NSObject):
         self.refresh()
 
     def performAction_(self, sender):
+        if self.transcribing:
+            return
         if self.images and sender==self.bar.buttons["save"]:
             self.end_images()
             return
@@ -413,6 +420,10 @@ class MDPTouchInk(A.NSObject):
             self.hide()
             return
         self.stop_draw()
+        if key=="selText":
+            self.board.notice = SDK.ink_text(self)
+            self.refresh()
+            return
         if key=="pages":
             self.show_pages(self.book.index)
             return
