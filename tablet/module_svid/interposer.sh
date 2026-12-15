@@ -55,7 +55,7 @@ interposer_hal_state() {
  echo "pending:$p"
 }
 
-# Boot only prepares a fresh pair; replacement belongs to explicit activation.
+# Legacy firmware only. Audited split upgrades go through activate().
 interposer_reconcile() {
  local dso hal selected
  selected=$(_i_selected_dso)

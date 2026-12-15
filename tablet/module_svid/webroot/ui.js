@@ -12,12 +12,17 @@ const mod = '/data/adb/modules/mipad_dptouch_fullsplit_local';
 const entry = 'test -r ' + mod + '/activation.sh && /data/adb/ksu/bin/busybox sh -o standalone ' + mod + '/action.sh ';
 const verbs = Object.freeze({ split: 'split', compat: 'compat', status: 'status' });
 let busy = false;
+let request = 0;
+let waiting = false;
 
 function run(mode) {
   if (busy || !Object.hasOwn(verbs, mode)) return;
   busy = true;
+  const id = ++request;
+  const refresh = mode === 'status' && waiting;
+  waiting = false;
   for (const button of Object.values(actions)) button.disabled = true;
-  statusBox.textContent = mode === 'status' ? '正在检查模块状态…' : '正在切换，请先不要接线…';
+  if (!refresh) statusBox.textContent = mode === 'status' ? '正在检查模块状态…' : '正在切换，请先不要接线…';
   // KernelSU 3.3.1 uses libsu fastCmd, which returns only the last line.
   // Encode stdout and the exit status in one line; avoid javascript: callbacks.
   setTimeout(() => {
@@ -28,6 +33,13 @@ function run(mode) {
       if (!match) throw new Error('missing exit status');
       const output = new TextDecoder().decode(Uint8Array.from(atob(match[2]), c => c.charCodeAt(0))).trim();
       statusBox.textContent = output || (match[1] === '0' ? '操作结束，请检查状态。' : '操作未完成；请确认 KernelSU 授权和模块状态。');
+      // Only refresh a pending status. Never repeat an action or an error.
+      if (mode === 'status' && match[1] === '0' && output.includes('正在自动启用')) {
+        waiting = true;
+        setTimeout(() => {
+          if (id === request && !document.hidden) run('status');
+        }, 2000);
+      }
     } catch {
       statusBox.textContent = '未能确认结果。请不要整机重启，先点击「检查状态」。';
     } finally {
@@ -41,5 +53,8 @@ if (!window.ksu || typeof window.ksu.exec !== 'function') {
   statusBox.textContent = '请从 KernelSU 的模块页面打开此界面。';
 } else {
   for (const [mode, button] of Object.entries(actions)) button.addEventListener('click', () => run(mode));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && waiting) run('status');
+  });
   run('status');
 }

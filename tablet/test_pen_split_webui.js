@@ -15,7 +15,7 @@ function reply(code, text) {
   response = `__MIPAD__${code}:${Buffer.from(text, 'utf8').toString('base64')}`;
 }
 const context = {
-  document: { getElementById: id => nodes[id] },
+  document: { getElementById: id => nodes[id], addEventListener(event, fn) { this[event] = fn; } },
   window: { ksu: { exec(cmd) { calls.push(cmd); return response; } } },
   setTimeout: fn => pending.push(fn), atob, TextDecoder,
 };
@@ -44,6 +44,31 @@ response = 'unrecognized response';
 nodes['status-button'].click();
 pending.shift()();
 assert.match(nodes.status.textContent, /未能确认/);
+reply(0, '正在自动启用。请拔掉 USB-C 线。');
+nodes['status-button'].click();
+pending.shift()();
+assert.equal(pending.length, 1);
+context.document.hidden = true;
+pending.shift()();
+assert.equal(pending.length, 0);
+context.document.hidden = false;
+context.document.visibilitychange();
+pending.shift()();
+assert.match(calls.at(-1), /action\.sh status /);
+reply(0, '双接口已准备，请接回 Mac。');
+pending.shift()();
+pending.shift()();
+assert.match(nodes.status.textContent, /双接口已准备/);
+assert.equal(pending.length, 0);
+reply(0, '正在自动启用。');
+nodes['status-button'].click();
+pending.shift()();
+nodes.compat.click();
+reply(0, '兼容模式已准备。');
+pending.shift()();  // old refresh timer cannot supersede a manual action
+pending.shift()();
+assert.match(calls.at(-1), /action\.sh compat /);
+assert.equal(pending.length, 0);
 vm.runInNewContext(source, { ...context, window: {} });
 assert.match(nodes.status.textContent, /从 KernelSU/);
-console.log('PASS: status, explicit activation and fallback, duplicate click, bridge failures');
+console.log('PASS: pending status refresh, explicit mode switch, duplicate click, bridge failures');

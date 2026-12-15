@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Sourced by action.sh. Tests substitute only the device operations below.
+# Sourced by action.sh and service.sh. Tests substitute device operations.
 ACT_NAME=vendor.usb.dp.hal
 ACT_EXE=vendor.xiaomi.usb.dp-service
 ACT_STOCK=af5506dc0d460b71309488c02257c432889151b318b5625cc0ec7c587d2a17fe
@@ -8,7 +8,7 @@ ACT_STOCK_LIB=64fcbe4d6cbc173b171107172b69000c79d7b2a934c5368a8c923d762c5e9c27
 ACT_GADGET=/config/usb_gadget/g1
 ACT_TYPEC=/sys/class/typec
 
-act_msg() { printf 'Mipad DP Touch：%s\n' "$*"; }
+act_msg() { ACT_MESSAGE=$*; printf 'Mipad DP Touch：%s\n' "$ACT_MESSAGE"; }
 act_dso() {
  case "$1" in
   split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so";;
@@ -18,7 +18,7 @@ act_dso() {
 }
 
 # A hot update replaces the installed files, but the previous verified pair
-# can still be mounted until explicit activation. These are NDK r27c builds
+# can still be mounted until activation. These are NDK r27c builds
 # of this project's split DSO. They are never used as installation sources.
 act_previous_split() {
  case "$1" in
@@ -41,28 +41,43 @@ act_upgrade_from() {
  act_previous_split "$(_i_sha "$DSO_TARGET")"
 }
 
+act_auto_running() (
+ [ -x "${MIPAD_PLATFORM_BUSYBOX:-}" ] && [ -r "$MODDIR/service.sh" ] || return 1
+ exec 8< "$MODDIR/service.sh" || return 1
+ ! "$MIPAD_PLATFORM_BUSYBOX" flock -n 8
+)
+
 act_status() {
- local previous
+ local previous reason
  act_preflight || return 1
- if act_loaded split && act_mode_ready split; then
+ if act_auto_running; then
+  act_msg '正在自动启用。请拔掉 USB-C 线，等待双接口或兼容模式准备完成后再接回 Mac。'
+ elif act_loaded split && act_mode_ready split; then
   act_msg '当前版本的双接口模块已加载，请在 Mac 验证接口和功能键。'
  elif act_prepared split; then
   act_msg '双接口已准备，请接回 Mac。'
  elif act_prepared compat; then
   act_msg '兼容模式已准备，请接回 Mac。'
- elif act_loaded compat; then
+ elif act_loaded compat && act_mode_ready compat; then
   act_msg '兼容模块已加载；可以拔线后启用双接口。'
+ elif [ -n "${STATE:-}" ] && [ -f "$STATE/auto-error" ] && [ ! -L "$STATE/auto-error" ] &&
+      IFS= read -r reason < "$STATE/auto-error"; then
+  act_msg "自动启用未完成。$reason"
  elif previous=$(act_upgrade_from); then
-  act_msg "新包已安装，仍挂载旧版 ${previous}。请拔掉 USB‑C 线，点击「启用双接口」，看到「请接回 Mac」后再插线。"
+  act_msg "新包已安装，仍挂载旧版 ${previous}。自动启用未完成时，可拔线后手动启用双接口。"
  else
   act_msg '未确认模块已加载；拔线后可选择模式。'
  fi
 }
 
-act_preflight() {
+act_module_current() {
  [ "$MODDIR" = /data/adb/modules/mipad_dptouch_fullsplit_local ] &&
  [ ! -L "$MODDIR" ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] && [ ! -e "$MODDIR/update" ] &&
- [ ! -d /data/adb/modules_update/mipad_dptouch_fullsplit_local ] || {
+ [ ! -d /data/adb/modules_update/mipad_dptouch_fullsplit_local ]
+}
+
+act_preflight() {
+ act_module_current || {
   act_msg '请确认模块已启用，新包已切进当前模块目录；若仍待更新，先按现有方式热重启。'; return 1;
  }
  [ "$(id -u)" = 0 ] && [ "$(id -Z)" = u:r:ksu:s0 ] &&
@@ -223,6 +238,7 @@ act_stop() {
 
 act_install() {
  local svid hal_source
+ ACT_STEP=复核旧挂载
  act_disconnected && [ "$(act_snapshot)" = stopped ] &&
  act_mount_matches "$HAL" "$ACT_OLD_HAL" &&
  act_mount_matches "$DSO_TARGET" "$ACT_OLD_LIB" || return 1
@@ -232,6 +248,7 @@ act_install() {
  if [ -n "$ACT_OLD_HAL" ]; then
   [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] || return 1
  fi
+ ACT_STEP=检查手指触控
  svid=$(entry) || return 1
  if [ -z "$svid" ]; then
   ACT_TOUCHED_SVID=1
@@ -242,6 +259,7 @@ act_install() {
  act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
  # Remove the patched entry point before changing its companion library.
  # A new factory start in the middle must not see a mismatched patched pair.
+ ACT_STEP=移除旧服务挂载
  hal_source=$ACT_STAGE/hal-patched
  if [ -n "$ACT_OLD_HAL" ]; then
   umount "$HAL" || return 1
@@ -250,17 +268,22 @@ act_install() {
  fi
  [ "$(_i_sha "$HAL")" = "$ACT_STOCK" ] && act_disconnected &&
  [ "$(act_snapshot)" = stopped ] || return 1
+ ACT_STEP=移除旧库挂载
  if [ -n "$ACT_OLD_LIB" ]; then
   umount "$DSO_TARGET" || return 1
   ACT_REMOVED_LIB=1
  fi
+ ACT_STEP=检查原厂库占用
  [ "$(_i_sha "$DSO_TARGET")" = "$ACT_STOCK_LIB" ] && act_disconnected &&
  [ "$(act_snapshot)" = stopped ] && ! _i_maps_original || return 1
+ ACT_STEP=挂载新库
  mount --bind "$ACT_STAGE/dso.so" "$DSO_TARGET" || return 1
  ACT_NEW_LIB=1
  act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
+ ACT_STEP=挂载服务
  mount --bind "$hal_source" "$HAL" || return 1
  ACT_NEW_HAL=$hal_source
+ ACT_STEP=核验新挂载
  act_disconnected && [ "$(act_snapshot)" = stopped ] &&
  [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] && _i_ours "$DSO_TARGET" "$ACT_STAGE/dso.so"
 }
@@ -301,6 +324,7 @@ act_restore() {
 
 act_save_mode() {
  local tmp
+ ACT_STEP=保存模式
  tmp=$(mktemp "$STATE/.pen-mode.XXXXXXXX") || return 1
  if printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$STATE/pen-mode"; then return 0; fi
  rm -f "$tmp"
@@ -337,7 +361,7 @@ act_interrupted() {
 }
 
 activate() {
- local mode="$1" previous
+ local mode="$1" previous ACT_STEP=切换
  case "$mode" in split|compat) ;; *) return 64;; esac
  act_preflight || return 1
  if act_loaded "$mode" && act_mode_ready "$mode"; then
@@ -357,9 +381,9 @@ activate() {
   act_cleanup; act_msg '已准备，请接回 Mac。此时尚未确认已加载。'; return 0
  fi
  if act_restore; then
-  act_msg '切换失败，已恢复本轮改动前的覆盖；可接回 Mac 检查。'
+  act_msg "切换失败（${ACT_STEP}），已恢复本轮改动前的覆盖。可接回 Mac 检查。"
  else
-  act_msg '切换失败，回退未确认。请保持拔线，不要整机重启或重复操作。'
+  act_msg "切换失败（${ACT_STEP}），回退未确认。请保持拔线，不要整机重启或重复操作。"
  fi
  act_cleanup
  return 1

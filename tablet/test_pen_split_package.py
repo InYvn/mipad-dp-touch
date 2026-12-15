@@ -19,16 +19,21 @@ getprop() { printf 'unexpected install-time getprop: %s\n' "$*" >&2; return 1; }
 sha256sum() { printf 'unexpected install-time sha256sum\n' >&2; return 1; }
 . "$MODPATH/customize.sh"
 printf 'hot_install=%s\n' "${MODULE_HOT_INSTALL_REQUEST:-false}"
+printf 'hot_run=%s\n' "${MODULE_HOT_RUN_SCRIPT:-none}"
 '''
     for hot in ('false', 'true'):
         env = dict(os.environ, MODPATH=str(root), KSU_HAS_HOT_INSTALL=hot)
         env.pop('MODULE_HOT_INSTALL_REQUEST', None)
+        env.pop('MODULE_HOT_RUN_SCRIPT', None)
         result = subprocess.run(['/bin/sh', '-c', script], env=env,
                                 capture_output=True, text=True, check=True, timeout=5)
         if result.stderr or '未审计' in result.stdout:
             raise AssertionError('Installer consulted the device profile:\n' + result.stdout + result.stderr)
         if f'hot_install={hot}' not in result.stdout.splitlines():
             raise AssertionError('Installer changed the hot install request:\n' + result.stdout)
+        script_name = 'service.sh' if hot == 'true' else 'none'
+        if f'hot_run={script_name}' not in result.stdout.splitlines():
+            raise AssertionError('Incorrect live install entry point:\n' + result.stdout)
 
 
 def check(package):
@@ -45,13 +50,15 @@ def check(package):
         manifest = (root / 'files.sha256').read_text(encoding='ascii').splitlines()
         listed = [line.split('  ', 1)[1] for line in manifest]
         installed = set(archive.namelist()) - {'files.sha256', 'customize.sh'}
+        if not {'service.sh', 'auto.sh', 'activation.sh'} <= installed:
+            raise AssertionError('Missing automatic activation scripts')
         if len(listed) != len(installed) or set(listed) != installed:
             raise AssertionError('Runtime manifest must cover every retained member exactly once')
         (root / 'lib/fullsplit-pen-split.so').unlink()
         result = subprocess.run([*command, '-c', 'files.sha256'], cwd=root, capture_output=True)
         if not result.returncode:
             raise AssertionError('Manifest accepted a missing runtime DSO')
-    print('PASS: no install-time profile check, hot install request unchanged, '
+    print('PASS: no activation from staging, hot installation runs service.sh, '
           'installer cleanup accepted, missing runtime DSO rejected')
 
 

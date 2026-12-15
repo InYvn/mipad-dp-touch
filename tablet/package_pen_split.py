@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 BASE_SHA = '03aef66fff78f290250ad0cbc7b1d5a7aee5c14353e628a2799b5f7bb44c67be'
 PATCH_SHA = '6ad15e8129fcd9a98809b7bf31821c685be5aa8898ecdc51d65e73fa2dc6a613'
 LEGACY_SHA = '4a7eda77814e38c4fbd82cd414061049f5e84466c7bd614c26c9d163e920fc57'
-SOURCE = ('action.sh', 'activation.sh', 'bin/hal-patch', 'common.sh', 'customize.sh', 'interposer.sh',
+SOURCE = ('action.sh', 'activation.sh', 'auto.sh', 'bin/hal-patch', 'common.sh', 'customize.sh', 'interposer.sh',
           'module.prop', 'profile.sh', 'service.sh', 'skip_mount', 'uninstall.sh',
           'webroot/index.html', 'webroot/ui.js')
 INSTALL_ONLY = {'customize.sh'}  # KernelSU removes it after installation.
