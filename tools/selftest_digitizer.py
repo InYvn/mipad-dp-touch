@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Exercise DP-in pen-only mapping. Never enumerate hardware or post an event."""
+import ctypes
+import math
+import random
+from unittest import TestCase, main
+from unittest.mock import patch
+
+from selftest_pro_pen import E,H,PP,Q,frame
+
+D = E.DIG
+MAIN = dict(id=11,main=True,builtin=True,vendor=1552,model=14,serial=1,rotation=0,
+            name="Mac",bounds=(0,0,1920,1080))
+TABLET = dict(id=22,main=False,builtin=False,vendor=25001,model=4,serial=2,rotation=0,
+              name="MI DISPLAY",bounds=(-1704,-28,1704,1136))
+BOTH = [MAIN,TABLET]
+
+
+class Mapping(TestCase):
+    def test_circle_remains_round_across_regions_orientations_and_scales(self):
+        rng = random.Random(24125)
+        cases = 0
+        for rotation in (0,90,180,270):
+            info = [MAIN,dict(TABLET,rotation=rotation)]
+            for angle in (0,90,180,270):
+                start = D.bind(info,dict(panel_rotation=angle),44,1.)
+                for percent in D.SCALES:
+                    for _ in range(50):
+                        w,h = rng.randrange(420,1830),rng.randrange(420,957)
+                        rect = (70,40,w,h)
+                        plan = D.Plan(start,rect,percent)
+                        mapping = plan.mapping
+                        self.assertEqual(mapping.angle,angle)
+                        self.assertAlmostEqual(max(mapping.viewport[2:]),percent/100.)
+                        self.assertAlmostEqual(plan.guide[0]*2+plan.guide[2],1.)
+                        self.assertAlmostEqual(plan.guide[1]*2+plan.guide[3],1.)
+                        distances = []
+                        for step in range(12):
+                            theta = 2*math.pi*step/12
+                            ux,uy = .5+.03*math.cos(theta)/1.5,.5+.03*math.sin(theta)
+                            x,y = mapping.point(ux,uy)
+                            distances.append(math.hypot((x-.5)*(w-1),(y-.5)*(h-1)))
+                        self.assertLess(max(distances)-min(distances),1e-8)
+                        # The physical outline in system orientation must match
+                        # the mapped hit area even with a manual quarter turn.
+                        x,y,w,h = plan.guide
+                        for u,v in ((x,y),(x+w,y+h),(x,y+h),(x+w,y)):
+                            raw = E.MAP.PanelMap((-rotation)%360).point(u,v)
+                            px,py = mapping.point(*raw)
+                            self.assertAlmostEqual(min(px,1-px),0.)
+                            self.assertAlmostEqual(min(py,1-py),0.)
+                        cases+=1
+        self.assertEqual(cases,2400)
+
+    def test_explicit_target_on_primary_only_and_inward_selection(self):
+        binding = D.bind(BOTH,{},44,1.)
+        self.assertEqual(D.selected((1920.,1080.),(900,420),(320,820)),(320,260,580,400))
+        self.assertEqual(D.selected((1920,1080),(-100,-10),(2500,1400)),binding.full)
+        for pt in ((42,28),(200,95),(float("nan"),460)):
+            with self.assertRaises(ValueError):
+                D.selected((1920,1080),(0,0),pt)
+        for area in ((0,0,0,80),(0,0,1900,96),(-1,5,106,230),(1000,20,940,330),
+                     (20,100,940,981),(True,0,710,1080),[0,0,480,480]):
+            with self.assertRaises(ValueError):
+                D.Plan(binding,area)
+        for pct in (True,0,20,79,110,100.):
+            with self.assertRaises(ValueError):
+                D.Plan(binding,binding.full,pct)
+        plan = D.Plan(binding,(100,300,1200,550))
+        self.assertEqual(plan.position(PP.decode(3,frame(x=0,y=0)),32767),(100,300))
+        self.assertEqual(plan.position(PP.decode(3,frame(x=32767,y=32767)),32767),(1299,849))
+
+    def test_reject_unknown_mirror_duplicates_asleep_and_partial_layouts(self):
+        for info in ([],[TABLET],BOTH+[MAIN],[MAIN,MAIN],[TABLET,dict(TABLET,main=True)],
+                     [dict(MAIN,main=False),TABLET],[dict(MAIN,mirrored=True),TABLET]):
+            self.assertIsNone(D.bind(info,{},44,1.))
+        for delta in (dict(vendor=7),dict(model=888),dict(mirror_unknown=True),dict(rotation=45),
+                      dict(passive=True),dict(mirror_of=11),dict(sleeping=True),dict(id=11),
+                      dict(bounds=(.5,0,900,900)),dict(bounds=(0,0,600,400)),dict(builtin=True)):
+            self.assertIsNone(D.bind([MAIN,dict(TABLET,**delta)],{},44,1.))
+        self.assertIsNone(D.bind(BOTH,dict(target_display="8822"),44,1.))
+        self.assertNotEqual(D.bind(BOTH,{},44,1.),D.bind([MAIN,dict(TABLET,serial=3)],{},44,1.))
+
+
+class PenRouting(TestCase):
+    def setUp(self):
+        self.events = []
+        self.nav = []
+        self.infos = BOTH
+        def displays(infos=None):
+            return self.infos if infos is None else infos
+        for module,key,handler in (
+                (Q,"CGEventPost",lambda tap,event:self.events.append(event)),
+                (H.Bridge,"post",lambda *a,**kw:self.nav.append(a)),
+                (H.cg,"CGEventPost",lambda *a:self.nav.append(a)),
+                (E.DP,"input_displays",displays),
+                (E.DP,"cursor_point",lambda:(32,220)),
+                (E.DP,"displays",lambda:self.infos)):
+            token = patch.object(module,key,side_effect=handler)
+            token.start()
+            self.addCleanup(token.stop)
+        eng = self.eng = E.Engine()
+        eng._device_records[44] = ("pen",0x2717,0x2d05,True)
+        eng._pro_devices.add(44)
+        eng.running = True
+        eng.started_at = 100.
+        eng.update(pro_pen=True,natural="on",target_display="tablet")
+        self.source = eng.digitizer_context()
+        self.pad = D.Plan(self.source,(300,110,990,702),80)
+
+    def feed(self,flags=9,x=.5,y=.5,pressure=4096):
+        raw = frame(flags=flags,x=round(32767*x),y=round(32767*y),pressure=pressure)
+        buf = (ctypes.c_uint8*len(raw)).from_buffer_copy(raw)
+        self.eng._report_cb(True)(None,0,44,0,3,buf,len(raw))
+        self.assertFalse(self.eng.last_error,self.eng.last_error)
+        self.assertFalse(self.nav)
+
+    def kinds(self):
+        return [Q.CGEventGetType(e) for e in self.events]
+
+    def test_only_pro_pen_moves_while_touch_and_alignment_remain_bound_to_tablet(self):
+        e = self.eng
+        settings = dict(e.cfg)
+        bridge = (e.b.ox,e.b.oy,e.b.w,e.b.h,e.b.takeover,e.panel_map)
+        self.assertTrue(e.start_digitizer(self.pad))
+        self.assertFalse(e.start_digitizer(self.pad))
+        self.assertIsNone(e.alignment_context())
+        self.feed()
+        point = Q.CGEventGetLocation(self.events[-1])
+        self.assertAlmostEqual(point.x,794.5,delta=.05)
+        self.assertAlmostEqual(point.y,460.5,delta=.05)
+        self.assertEqual(self.kinds(),[24,1])
+        self.feed(pressure=6400)
+        self.assertEqual(self.kinds(),[24,1,23])
+        self.assertAlmostEqual(Q.CGEventGetDoubleValueField(self.events[-1],Q.kCGTabletEventPointPressure),
+                               6400/8191,delta=.002)
+        self.feed(8)
+        for _ in range(4):
+            e.refresh_displays()
+        self.assertIs(e.active_digitizer(),self.pad)
+        self.assertEqual(bridge,(e.b.ox,e.b.oy,e.b.w,e.b.h,e.b.takeover,e.panel_map))
+        self.assertEqual(settings,e.cfg)
+        e._live_pen.update(x=.04,y=.005)
+        e._live_fingers = [dict(x=.04,y=.005)]
+        snap = e.live_snapshot()
+        self.assertIsNone(snap["pen"]["x"])
+        self.assertEqual(snap["fingers"][0],dict(x=.04,y=.005))
+        e.stop_digitizer()
+        self.assertTrue(e.alignment_context())
+        self.assertEqual(e.live_snapshot()["pen"]["x"],.04)
+        self.feed()
+        self.assertLess(Q.CGEventGetLocation(self.events[-1]).x,0)
+        self.assertEqual(settings,e.cfg)
+
+    def test_outside_down_and_exit_while_dragging_require_lift(self):
+        e = self.eng
+        e.start_digitizer(self.pad)
+        self.feed(y=.01)
+        self.feed()
+        self.assertFalse(self.events)
+        self.feed(8)
+        self.feed()
+        self.feed(x=.61)
+        self.assertEqual(self.kinds()[-2:],[1,6])
+        here = Q.CGEventGetLocation(self.events[-1])
+        self.feed(x=.99)
+        self.assertEqual(self.kinds()[-2:],[2,24])
+        self.assertEqual(Q.CGEventGetLocation(self.events[-2]),here)
+        previous = len(self.events)
+        self.feed()
+        e.stop_digitizer()
+        self.feed()
+        self.assertEqual(len(self.events),previous)
+        self.assertFalse(e.start_digitizer(self.pad))
+        self.feed(8)
+        self.assertTrue(e.start_digitizer(self.pad))
+        self.feed()
+        e.stop_digitizer()
+        self.assertEqual(self.kinds()[-3:],[1,2,24])
+        previous = len(self.events)
+        self.feed()
+        self.assertEqual(len(self.events),previous)
+        self.feed(8)
+        self.feed()
+        self.assertEqual(self.kinds()[-1],1)
+        self.assertLess(Q.CGEventGetLocation(self.events[-1]).x,0)
+
+    def test_refuse_stale_selection_pro_disabled_ambiguous_devices_and_held_tip(self):
+        e = self.eng
+        self.feed()
+        self.assertFalse(e.start_digitizer(self.pad))
+        self.feed(8)
+        self.infos = [dict(MAIN,serial=99),TABLET]
+        self.assertFalse(e.start_digitizer(self.pad))
+        self.infos = BOTH
+        e._pro_devices.add(55)
+        self.assertIsNone(e.digitizer_context())
+        self.assertFalse(e.start_digitizer(self.pad))
+        e._pro_devices.remove(55)
+        e.started_at = 101.
+        self.assertFalse(e.start_digitizer(self.pad))
+        e.started_at = 100.
+        e._device_records[44] = ("unknown",1,2,False)
+        self.assertIsNone(e.digitizer_context())
+        e._device_records[44] = ("pen",0x2717,0x2d05,True)
+        e.update(pro_pen=False)
+        self.assertFalse(e.start_digitizer(self.pad))
+
+    def test_hotplug_stops_and_does_not_resume_on_reconnect(self):
+        for change in ([MAIN], [MAIN,dict(TABLET,serial=3)], [MAIN,dict(TABLET,rotation=180)],
+                       [dict(MAIN,bounds=(0,0,1400,900)),TABLET], [MAIN,dict(TABLET,mirrored=True)]):
+            self.assertTrue(self.eng.start_digitizer(self.pad))
+            self.feed()
+            self.infos = change
+            self.eng.refresh_displays()
+            self.assertIsNone(self.eng.active_digitizer())
+            self.assertEqual(self.kinds()[-2:],[2,24])
+            self.infos = BOTH
+            self.eng.refresh_displays()
+            self.assertIsNone(self.eng.active_digitizer())
+            self.feed(8)
+
+    def test_orientation_tilt_and_basis_change_release_only_pen(self):
+        e = self.eng
+        e.update(panel_rotation=90)
+        context = e.digitizer_context()
+        plan = D.Plan(context,(100,100,650,650))
+        self.assertTrue(e.start_digitizer(plan))
+        self.feed(x=.5,y=.61)
+        evt = self.events[-1]
+        self.assertAlmostEqual(Q.CGEventGetDoubleValueField(evt,Q.kCGTabletEventTiltX),-20/60,delta=.001)
+        self.assertAlmostEqual(Q.CGEventGetDoubleValueField(evt,Q.kCGTabletEventTiltY),-30/60,delta=.001)
+        self.assertLess(Q.CGEventGetLocation(evt).x,425)
+        e.update(pen_steady=4)
+        self.assertIs(e.active_digitizer(),plan)
+        e.update(target_display="11")
+        self.assertIsNone(e.active_digitizer())
+        self.assertEqual(self.kinds()[-2:],[2,24])
+
+    def test_registered_exclusive_device_leaving_releases_pen(self):
+        e = self.eng
+        e.start_digitizer(self.pad)
+        self.feed()
+        e._device_cb(False,True)(None,0,0,44)
+        self.assertEqual(self.kinds()[-2:],[2,24])
+        self.assertFalse(e.active_digitizer())
+        self.assertFalse(e._pro_devices)
+        self.assertIsNone(e.digitizer_context())
+
+
+if __name__=="__main__":
+    main()

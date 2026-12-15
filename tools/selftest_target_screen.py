@@ -89,6 +89,7 @@ class EngineStub(object):
         self._lk = threading.RLock()
         self.pending_target = None
         self._pro_devices = set()
+        self._digitizer = None
         self._nav_contact = EN.MAP.Contact()
         self._touch_contact = EN.MAP.Contact()
 

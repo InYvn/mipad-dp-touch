@@ -29,6 +29,7 @@ import dptouch_viewport as VP
 import dptouch_canvas_touch as CT
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
+import dptouch_digitizer as DIG
 import hid_bridge as H
 
 KCFSTRING_UTF8 = 0x08000100
@@ -430,6 +431,7 @@ class Engine(object):
         self._ready = threading.Event()
         self._err_logged = set()      # 记过日志的异常, 免得每帧刷屏
         self._pro_pen = PP.ProPen()
+        self._digitizer = None
         self._pen_correction = None
         self._stroke_filter = PP.StrokeFilter()
         self._blocked_pen = None
@@ -534,6 +536,8 @@ class Engine(object):
           · 平板 / 指定某块屏: 接管坐标, 绝对映射铺到那块屏上 (笔能把光标带过去)
         """
         td = self.cfg.get("target_display")
+        if self._digitizer is not None and infos is None:
+            infos = DP.input_displays()
         seized = self._pen_seized()
         if (seized or self._pro_devices) and str(td or "auto") == "auto":
             # 笔接口被独占后系统不再驱动光标（原生数位板映射被切断），
@@ -559,6 +563,9 @@ class Engine(object):
         adjusted = ALIGN.lookup(self.cfg.get("pen_alignment"), surface)
         correction = None if adjusted == ALIGN.IDENTITY else adjusted
         target_changed = self.target_changed(r)
+        if self._digitizer is not None and (target_changed or
+                self._digitizer.source != self._digitizer_context_locked(infos)):
+            self._stop_digitizer_locked()
         if target_changed or correction != getattr(self, "_pen_correction", None):
             if self._pro_devices and self._pro_pen.last and self._pro_pen.last.down:
                 self._blocked_pen = self._pro_pen.device
@@ -598,10 +605,55 @@ class Engine(object):
                                     r.get('kind') in ('tablet', 'display') and rect)
         return r
 
+    def _digitizer_context_locked(self,infos):
+        if (not self.running or self._stop_flag or self.cfg.get("pro_pen") is not True
+                or len(self._pro_devices)!=1):
+            return None
+        device = next(iter(self._pro_devices))
+        record = self._device_records.get(device)
+        if not record or not record[3]:
+            return None
+        return DIG.bind(infos,self.cfg,device,self.started_at)
+
+    def digitizer_context(self):
+        infos = DP.input_displays()
+        with self._lk:
+            return self._digitizer_context_locked(infos)
+
+    def start_digitizer(self,plan):
+        """Explicit opt-in only. Recheck the whole snapshot after selection."""
+        if not isinstance(plan,DIG.Plan):
+            return False
+        infos = DP.input_displays()
+        with self._lk:
+            if (self._digitizer is not None or self._blocked_pen is not None or
+                    (self._pro_pen.last and self._pro_pen.last.down) or
+                    self._digitizer_context_locked(infos)!=plan.source):
+                return False
+            self._end_pro_pen()
+            self._digitizer = plan
+            return True
+
+    def _stop_digitizer_locked(self):
+        if self._digitizer is None:
+            return
+        self._digitizer = None
+        if self._pro_pen.last and self._pro_pen.last.down:
+            self._blocked_pen = self._pro_pen.device
+        self._end_pro_pen()
+
+    def stop_digitizer(self):
+        with self._lk:
+            self._stop_digitizer_locked()
+
+    def active_digitizer(self):
+        with self._lk:
+            return self._digitizer
+
     def alignment_context(self, *, mirror=False):
         """Bind a guide to the current exclusive device and display session."""
         with self._lk:
-            if (not self.running or self.cfg.get("pro_pen") is not True or self._stop_flag
+            if (self._digitizer is not None or not self.running or self.cfg.get("pro_pen") is not True or self._stop_flag
                     or len(self._pro_devices) != 1):
                 return None
             if mirror:
@@ -743,6 +795,7 @@ class Engine(object):
         self.cfg.update(kw)
         pro_changed = before_pro != (self.cfg.get("pro_pen") is True)
         if pro_changed:
+            self._stop_digitizer_locked()
             self._end_pro_pen()
             self._blocked_pen = None
             self.pres_cur = 0
@@ -957,6 +1010,7 @@ class Engine(object):
             finally:
                 with self._lk:
                     self._cancel_gesture()
+                    self._stop_digitizer_locked()
                     self._end_pro_pen()
                     self._blocked_pen = None
                     self._pro_devices.clear()
@@ -982,6 +1036,7 @@ class Engine(object):
                 self._th = None
         with self._lk:
             self._cancel_gesture()
+            self._stop_digitizer_locked()
             self._end_pro_pen()
             self._blocked_pen = None
             self.devices = []
@@ -1034,6 +1089,8 @@ class Engine(object):
                         eng._device_records[int(device)] = (name, vid, pid, known)
                         if known and exclusive:
                             eng._pro_devices.add(int(device))
+                            if len(eng._pro_devices)!=1:
+                                eng._stop_digitizer_locked()
                             if not eng.b.down:
                                 eng.b.follow_cursor = False
                         eng.devices = list(dict.fromkeys(eng._device_records.values()))
@@ -1071,6 +1128,8 @@ class Engine(object):
                         if eng._pointer_device == dev or (eng._pointer_device is None and
                                                           (owns_touch or not eng._device_records)):
                             eng._cancel_gesture()
+                        if eng._digitizer is not None and eng._digitizer.source.device==dev:
+                            eng._stop_digitizer_locked()
                         eng._end_pro_pen(dev)
                         if eng._blocked_pen == dev:
                             eng._blocked_pen = None
@@ -1129,21 +1188,25 @@ class Engine(object):
                     # Check the physical contact before smoothing can move it
                     # back into the picture. A bar ends a stroke at its last
                     # good position and inhibits re-entry until pen-up.
-                    panel = self.panel_map
+                    pad = self._digitizer
+                    panel = pad.mapping if pad else self.panel_map
                     if (panel.bars and sample.in_range and
                             panel.point(sample.x / PP.XY_MAX, sample.y / PP.XY_MAX) is None):
                         self._end_pro_pen(dev)
                         self._blocked_pen = dev if sample.down else None
                         return
                     sample = PP.map_sample(self._stroke_filter.apply(sample, time.monotonic()),
-                                           panel, self._pen_correction)
+                                           panel, None if pad else self._pen_correction)
                     if sample is None:
                         self._end_pro_pen(dev)
                         return
                     b = self.b
                     # Do not overwrite the shared navigation/finger coordinates.
-                    px = b.ox + sample.x / PP.XY_MAX * max(0., b.w - 1)
-                    py = b.oy + sample.y / PP.XY_MAX * max(0., b.h - 1)
+                    if pad:
+                        px,py = pad.position(sample,PP.XY_MAX)
+                    else:
+                        px = b.ox + sample.x / PP.XY_MAX * max(0., b.w - 1)
+                        py = b.oy + sample.y / PP.XY_MAX * max(0., b.h - 1)
                     self._pro_pen.feed(int(sender), sample, (px, py))
                     self.seen["ev"] += 1
                     if self._pro_pen.device in (None, int(sender)):
@@ -1618,11 +1681,12 @@ class Engine(object):
     def live_snapshot(self):
         with self._live_lk:
             panel = self.panel_map
+            pad = self._digitizer
             correction = self._pen_correction if self._pro_devices else None
-            def projected(source, adjust=None):
+            def projected(source, adjust=None, mapping=panel):
                 data = dict(source)
-                if (adjust or not panel.identity) and data["x"] is not None and data["y"] is not None:
-                    p = panel.point(data["x"], data["y"])
+                if (adjust or not mapping.identity) and data["x"] is not None and data["y"] is not None:
+                    p = mapping.point(data["x"], data["y"])
                     if p is not None and adjust:
                         p = adjust.point(*p)
                     data["x"], data["y"] = p or (None, None)
@@ -1630,7 +1694,8 @@ class Engine(object):
             return {
                 "now": time.time(),
                 "fingers": [projected(f) for f in self._live_fingers],
-                "pen": projected(self._live_pen, correction),
+                "pen": (projected(self._live_pen, mapping=pad.mapping) if pad else
+                        projected(self._live_pen, correction)),
                 "touch_iface": bool(self.touch_iface),
                 "native": bool(self._mode.get("native_touch")),
                 "running": bool(self.running),
