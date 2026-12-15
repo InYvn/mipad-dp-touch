@@ -5,6 +5,7 @@
 源图放在 assets/plugin-previews/：
     touchkeys.png  键盘的实际渲染图
     touchbar.png   工具条的实际渲染图
+    touchport.png / touchink.png / touchstage.png  由 preview_extensions_ui.py 离屏渲染
 
 键盘用「完整放进画布」(fit)；工具条太扁，用「填满后裁中间」(cover)，
 否则缩到卡片宽度只剩一条线。输出 192×128（卡片里按 96×64 显示）。
@@ -35,6 +36,12 @@ SPECS = {
     # 手写画布：用户自己的笔记窗口截图，直接当卡片预览
     "touchcanvas": {"file": "touchcanvas.png", "mode": "fit", "pad": 6,
                     "bg": (0.97, 0.97, 0.98, 1.0)},
+    "touchport": {"file": "touchport.png", "mode": "fit", "pad": 6, "native": True,
+                  "bg": (0.94, 0.95, 0.97, 1.0)},
+    "touchink": {"file": "touchink.png", "mode": "fit", "pad": 6, "large": 4,
+                 "bg": (0.94, 0.93, 0.89, 1.0)},
+    "touchstage": {"file": "touchstage.png", "mode": "fit", "pad": 6, "large": 4,
+                   "bg": (0.94, 0.95, 0.97, 1.0)},
 }
 
 
@@ -91,7 +98,14 @@ def render(spec, scale=1):
 
 def main():
     icons = {k: render(v, 1) for k, v in SPECS.items()}
-    large = {k: render(v, SCALE) for k, v in SPECS.items()}
+    large = {}
+    for key,spec in SPECS.items():
+        if spec.get("native"):
+            # The window picker already fits at native scale. Keep small text sharp.
+            with open(os.path.join(SRC,spec["file"]),"rb") as image:
+                large[key] = base64.b64encode(image.read()).decode("ascii")
+        else:
+            large[key] = render(spec,spec.get("large",SCALE))
     with open(OUT, "w", encoding="utf-8") as f:
         f.write('#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n')
         f.write('"""插件市场预览图（192×128 PNG, base64）。由 tools/make_plugin_icons.py 生成，勿手改。"""\n\n')

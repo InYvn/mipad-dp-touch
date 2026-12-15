@@ -174,6 +174,16 @@ def _verify_local_market(app, fire):
                 pid = item["id"]
                 button = win.c["mk_%s_main" % pid]
                 menu = app._preview_menu[pid]
+                if step == "new":
+                    tile = win._plugin_tile(pid,item)
+                    assert tile.target()==win and str(tile.action())=="onPluginPreview:"
+                    with patch.object(UI,"NSWindow") as panel:
+                        preview = panel.alloc.return_value.initWithContentRect_styleMask_backing_defer_.return_value
+                        fire(tile)
+                        preview.makeKeyAndOrderFront_.assert_called_once()
+                        art = preview.setContentView_.call_args.args[0].image()
+                        assert art.isValid() and 360 <= art.size().width <= 800
+                        win._preview_win = None
                 if step == "installed":
                     assert button.title() == "打开" and not menu.isHidden()
                     ctl = Mock(is_visible=True)
@@ -204,7 +214,7 @@ def verify_native_controls(app, report):
         import sys
         module = sys.modules[app.__class__.__module__]
         _verify_local_market(app, fire)
-        report('本地预览插件 AppKit 导入、取消、新旧版本提示、菜单栏及打开与收起派发通过')
+        report('本地预览插件 AppKit 图片、导入、取消、版本提示、菜单栏及打开与收起派发通过')
         defaults = module.DEFAULTS
         assert defaults['edid_correct'] is True, 'verified geometry must default to automatic'
         import tempfile, json

@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from preview_test_support import plugin, LAYOUT
 import AppKit as A
+import Quartz as Q
 import dptouch_sdk as SDK
 
 
@@ -118,6 +119,55 @@ def port(base, out, suffix):
     print("PASS", "TouchPort", suffix)
 
 
+def ink_example(ctl,mod,out,suffix):
+    """Render our practice page and the two real plugin layers without grabbing a desktop."""
+    pdf = Path(__file__).resolve().parents[1]/"plugins/touchstage/touchstage_plugin/practice.pdf"
+    doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(pdf.read_bytes()))
+    w,h = 960,540
+    assert ctl.size==(w,h)
+    board = mod.I.Board()
+    ctl.board = board
+    pen = ctl.bar.pen
+    pen.select("pen")
+    board.begin(pen,(w,h),(153,247),.55,0.)
+    for x,y in [(193,211),(252,181),(319,173),(400,182),(459,201),(547,233),
+                (622,254),(705,267)]:
+        board.move((x,y),.68,0.)
+    board.end()
+    pen.select("ellipse")
+    ctl.bar.shape = "ellipse"
+    board.begin(pen,(w,h),(674,296),None,0.)
+    board.move((819,234),None,0.)
+    board.end()
+    ctl.refresh()
+    layer = render(ctl.layer,None,"ink")
+    tools = render(ctl.strip,None,"tools")
+    rep = A.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+        None,w,h,8,4,True,False,A.NSDeviceRGBColorSpace,0,0)
+    context = A.NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+    A.NSGraphicsContext.saveGraphicsState()
+    try:
+        A.NSGraphicsContext.setCurrentContext_(context)
+        ctx = context.CGContext()
+        Q.CGContextSaveGState(ctx)
+        Q.CGContextScaleCTM(ctx,.75,.75)
+        Q.CGContextDrawPDFPage(ctx,Q.CGPDFDocumentGetPage(doc,2))
+        Q.CGContextRestoreGState(ctx)
+        Q.CGContextDrawImage(ctx,Q.CGRectMake(0,0,w,h),layer.CGImage())
+        tw,th = ctl.strip.bounds().size
+        Q.CGContextDrawImage(ctx,Q.CGRectMake(round((w-tw)/2),14,tw,th),tools.CGImage())
+    finally:
+        A.NSGraphicsContext.restoreGraphicsState()
+    assert rep.colorAtX_y_(40,60).alphaComponent() > .99
+    if out:
+        (out/("touchinkExample"+suffix+".png")).write_bytes(bytes(
+            rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{})))
+    ctl.board = mod.I.Board()
+    pen.select("pen")
+    ctl.bar.shape = "arrow"
+    ctl.refresh()
+
+
 def ink(base, out, suffix):
     mod = plugin("touchink", base)
     ctl = mod.create()
@@ -133,6 +183,7 @@ def ink(base, out, suffix):
                 ctl.place(dict(visible=(0,0,width,540)), resize=True)
                 validate_buttons(controls, ctl.strip)
             render(ctl.strip,out,"touchink"+suffix)
+            ink_example(ctl,mod,out,suffix)
             assert not controls["save"].isEnabled()
             def event(x,y):
                 e = Mock()
