@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "plugins"
 CATALOG = ROOT / "src" / "dptouch_preview_catalog.py"
 FIELDS = ("id", "name", "brand", "version", "min_host", "blurb", "symbol", "entry", "access")
-ORDER = ("touchport", "touchink", "touchstage", "touchtrace", "touchview")
+ORDER = ("touchport", "touchink", "touchstage", "touchtrace", "touchview", "touchproof")
 
 
 def package(pid):
@@ -32,6 +32,10 @@ def package(pid):
         raise ValueError("missing entry " + pid)
     if pid == "touchstage":
         files[entry + "/practice.pdf"] = (folder / entry / "practice.pdf").read_bytes()
+    if pid == "touchproof":
+        # Package the same checked ImageIO decoder without a runtime dependency
+        # or changing the existing TouchTrace archive or its import paths.
+        files[entry + "/_raster.py"] = (SOURCE/"touchtrace"/"touchtrace_plugin"/"reference.py").read_bytes()
     for name in data.get("shared", ()):
         if not re.fullmatch(r"_[a-z]+\.py", name) or entry + "/" + name in files:
             raise ValueError("invalid shared module")

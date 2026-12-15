@@ -136,5 +136,33 @@ PREVIEWS = [
         "source": "preview",
         "symbol": "macwindow.on.rectangle",
         "version": "0.3.0"
+    },
+    {
+        "access": "只读打开你选择的 PDF、PNG 或 JPEG。手动确认后在主屏和平板显示。只在内存中进行图像对照，不截图，不写入原稿或保存文件记录。",
+        "asset": "touchproof-plugin-0.1.0.zip",
+        "blurb": "主屏放原稿，平板看改稿。两屏同步翻页和放大，滑动分界线或逐处核对差异。",
+        "brand": "TouchProof",
+        "entry": "touchproof_plugin",
+        "files": {
+            "plugin.json": "633f35d79e8195c45a901acb8ec805dbfc683cdbddf859e1b74cbd8f81e63ac9",
+            "touchproof_plugin/__init__.py": "354999f0a1841ca0d48a0edd3875ef83b4bbc74300f0717d921c81d08c8a1740",
+            "touchproof_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
+            "touchproof_plugin/_raster.py": "fb73fe452ae8d28254f6e180ef4e8039212e62cc62b29ee0877f6d69afe4b1bc",
+            "touchproof_plugin/art.py": "b01669e0e5bab7f17bb7b1ded0555baa39a7f73777660cf03603b1fe80349d62",
+            "touchproof_plugin/choose.py": "fadb03f44dd7e5196ecea8f66d169f627ca39e018e154124c910eff2a5429995",
+            "touchproof_plugin/compare.py": "a442fb6a1cf1abfebcfccf4190f9ae4dc11e6e9b4295270fa07b5408ffd2a537",
+            "touchproof_plugin/pair.py": "1c1a33b629d4f831fc754b3f58772c4d07df24845495a13efd162b0c7af2da6f",
+            "touchproof_plugin/practice.py": "7aec60d294040fb73ab374191c66ec92254d97dab16d119697a276cae588695e",
+            "touchproof_plugin/sheets.py": "3111e30ab460a4afcdff6ea4bd3c234fae10beffae8417c9b19781b8267931ab",
+            "touchproof_plugin/views.py": "f0114f6d15ef32a949edf014f7de0c660eae84be716bfb14efe84d50d6eeb6ee"
+        },
+        "id": "touchproof",
+        "min_host": "2.4.1",
+        "name": "双屏校对",
+        "sha256": "2ad5915f21f1a5f0e51375fbd124f52e1d3610e9afc4e1f53c1f4a7d3d78c778",
+        "size": 67231,
+        "source": "preview",
+        "symbol": "square.split.2x1",
+        "version": "0.1.0"
     }
 ]

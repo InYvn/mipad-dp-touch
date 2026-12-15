@@ -150,7 +150,7 @@ def toggle(app, pid, ctl):
             return
         if ((key == "touchstage" and active.job) or (key == "touchport" and active.task)
                 or (key == "touchink" and active.exporting)
-                or (key in ("touchtrace","touchview") and active.choosing)):
+                or (key in ("touchtrace","touchview","touchproof") and active.choosing)):
             app._warn("插件正在处理", "请等当前操作结束，再切换屏幕插件。")
             return
     ctl.toggle()

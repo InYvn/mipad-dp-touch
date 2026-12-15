@@ -2330,6 +2330,7 @@ class SettingsWindow(_Pane):
         "touchstage": ((0.37, 0.32, 0.78), "rectangle.on.rectangle"),
         "touchtrace": ((0.03, 0.49, 0.47), "square.on.square"),
         "touchview": ((0.1, 0.4, 0.77), "macwindow.on.rectangle"),
+        "touchproof": ((0.61, 0.29, 0.68), "square.split.2x1"),
         "touchcanvas": ((0.93, 0.42, 0.35), "note.text"),
         "touchkeys": ((0.30, 0.45, 0.80), "keyboard"),
         "touchbar": ((0.45, 0.35, 0.70), "slider.horizontal.3"),

@@ -12,6 +12,26 @@ def verify_preview_files(pid, mod, ctl):
     """Exercise the frozen interpreter, PyObjC bridges and one disposable export."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
+    if pid == "touchproof":
+        assert not ctl.is_visible and not ctl.live
+        assert not any(w.isVisible() for w,v in ctl.surfaces)
+        v = ctl.view
+        assert not v.controls["start"].isEnabled()
+        ctl.performAction_(v.controls["diff"])
+        assert ctl.session.found.total==3
+        ctl.performAction_(v.controls["after"])
+        assert ctl.session.selected==0 and ctl.session.camera.zoom>1
+        rep = v.bitmapImageRepForCachingDisplayInRect_(v.bounds())
+        v.cacheDisplayInRect_toBitmapImageRep_(v.bounds(),rep)
+        assert rep and rep.pixelsWide()>=mod.V.W
+        for count in (2,0):
+            ctl.performAction_(v.controls["next"])
+            assert ctl.session.found.total==count
+        ctl.performAction_(v.controls["wipe"])
+        assert ctl.session.mode==mod.P.WIPE and not ctl.live
+        ctl.performAction_(v.controls["clear"])
+        assert not any(ctl.session.docs) and not ctl.session.found
+        return "3 / 2 / 0 visual changes, synchronized zoom, wipe and clear"
     if pid == "touchview":
         assert not ctl.is_visible and not ctl.output.isVisible()
         assert not ctl.buttons["select"].isEnabled() and not ctl.feed and not mod.Feed._handle
