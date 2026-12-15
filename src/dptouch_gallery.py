@@ -81,12 +81,45 @@ def _fit(owner, value, width, size, bold=False):
     return value[:lo]+"…"
 
 
+def _wrapped_description(text, frame, size=12):
+    """Keep the full sentence accessible even with verbose plug-in metadata."""
+    from dptouch_window import _label
+    label = _label(text, frame, size=size, dim=True)
+    label.setUsesSingleLineMode_(False)
+    label.setLineBreakMode_(A.NSLineBreakByWordWrapping)
+    label.setMaximumNumberOfLines_(3)
+    label.setToolTip_(text)
+    limit = A.NSMakeSize(max(1, frame.size.width-6), 10000)
+
+    def fits():
+        bounds = label.attributedStringValue().boundingRectWithSize_options_(limit, 1)
+        return bounds.size.height <= frame.size.height
+
+    if not fits():
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo+hi+1)//2
+            label.setStringValue_(text[:mid].rstrip()+"…")
+            if fits():
+                lo = mid
+            else:
+                hi = mid-1
+        label.setStringValue_(text[:lo].rstrip()+"…")
+        label.setAccessibilityLabel_(text)
+    return label
+
+
 def _plugin(owner, v, x, y, w, meta, rec):
     from dptouch_window import _label
     import dptouch_plugin as PLUG
     pid = meta["id"]
     ctl = (getattr(owner.app, "_plug_ctls", {}) or {}).get(pid)
-    shown = (owner.page == "plugin:"+pid if PLUG.page_meta(pid) else
+    try:
+        page = rec and PLUG.page_meta(pid)
+    except (KeyError, ValueError, TypeError, OSError, AttributeError):
+        # A malformed optional page declaration shouldn't hide the whole gallery.
+        page = None
+    shown = (owner.page == "plugin:"+pid if page else
              ctl is not None and bool(getattr(ctl, "is_visible", False)))
     owner._card(v, y, 151, x=x, w=w)
     _thumbnail(owner, v, x, y, meta)
@@ -95,6 +128,7 @@ def _plugin(owner, v, x, y, w, meta, rec):
     title_w = min(width, owner._text_width(title, 15, True)+8)
     name = _label(title, owner._r(tx, y+17, title_w, 22), size=15, bold=True)
     name.setToolTip_(meta["name"])
+    name.setAccessibilityLabel_(meta["name"])
     v.addSubview_(name)
     brand = meta.get("brand") or ""
     if brand and width-title_w > 43:
@@ -102,14 +136,7 @@ def _plugin(owner, v, x, y, w, meta, rec):
         v.addSubview_(_label(brand, owner._r(tx+title_w+4, y+21, width-title_w-4, 17),
                              size=11.5, dim=True))
     description = meta.get("blurb") or ""
-    # One accessible field preserves the sentence, punctuation and embedded
-    # names. Let Core Text choose line breaks instead of slicing Chinese text.
-    label = _label(description, owner._r(tx, y+44, width, 55), size=12, dim=True)
-    label.setUsesSingleLineMode_(False)
-    label.setLineBreakMode_(A.NSLineBreakByWordWrapping)
-    label.setMaximumNumberOfLines_(3)
-    label.setToolTip_(description)
-    v.addSubview_(label)
+    v.addSubview_(_wrapped_description(description, owner._r(tx, y+44, width, 55)))
     left = owner._extension_row_actions(v, x+15, w-30, y+72, pid, rec, shown, meta.get("source") == "local")
     status, tint = owner._plugin_status(meta, rec)
     limit = left-x-42
@@ -174,3 +201,53 @@ def render(owner, v, x, w, y):
         for meta in tools:
             y = owner._market_tool(v, x, w, y, meta)
     return y+10
+
+
+class PreviewPanel(A.NSPanel):
+    def cancelOperation_(self, sender):
+        self.orderOut_(sender)
+
+
+def preview_panel(owner, pid):
+    """Build a nonmodal preview, constrained to the same display as the library."""
+    from dptouch_window import _button
+    import dptouch_plugin as plugins
+    image = _preview(pid)
+    if image is None:
+        return None
+    meta = plugins.get(pid)
+    screen = owner.win.screen() or A.NSScreen.mainScreen()
+    limit = screen.visibleFrame().size
+    iw, ih = image.size()
+    scale = min(1.0, (limit.width-88)/iw, (limit.height-172)/ih)
+    width = min(limit.width-48, max(540, round(iw*scale)+40))
+    height = round(ih*scale)+106
+    panel = PreviewPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        A.NSMakeRect(0, 0, width, height), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
+        A.NSBackingStoreBuffered, False)
+    panel.setReleasedWhenClosed_(False)
+    panel.setHidesOnDeactivate_(False)
+    title = " · ".join(filter(None, (meta["name"], meta.get("brand"))))
+    panel.setTitle_(title)
+    panel.setBackgroundColor_(art.surface())
+    v = panel.contentView()
+    shot = A.NSImageView.alloc().initWithFrame_(A.NSMakeRect(20, 88, width-40, height-106))
+    shot.setImage_(image)
+    shot.setImageScaling_(A.NSImageScaleProportionallyUpOrDown)
+    shot.setAccessibilityLabel_(meta["name"]+"界面预览")
+    shot.setWantsLayer_(True)
+    shot.layer().setCornerRadius_(10)
+    shot.layer().setMasksToBounds_(True)
+    v.addSubview_(shot)
+    note = _wrapped_description(meta.get("blurb") or title,
+                                A.NSMakeRect(21, 9, width-148, 55), size=12.5)
+    measured = note.attributedStringValue().boundingRectWithSize_options_(
+        A.NSMakeSize(width-154, 10000), 1)
+    lines_height = min(55, round(measured.size.height)+4)
+    note.setFrame_(A.NSMakeRect(21, round(41-lines_height/2), width-148, lines_height))
+    v.addSubview_(note)
+    done = _button("完成", A.NSMakeRect(width-104, 25, 84, 31), panel, "cancelOperation:", dark=True)
+    done.setKeyEquivalent_("\r")
+    v.addSubview_(done)
+    art.position_window(panel, owner.win)
+    return panel

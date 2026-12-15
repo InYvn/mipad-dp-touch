@@ -166,6 +166,37 @@ def tile(parent, rect, symbol, key, size=16, plain=False):
         parent.addSubview_(holder)
 
 
+def auxiliary_origin(parent, child, visible, beside=False):
+    """Choose a point on the host screen, including displays with negative origins."""
+    px, py, pw, ph = parent
+    w, h = child
+    sx, sy, sw, sh = visible
+    xmin, xmax = sx+10, sx+sw-w-10
+    ymin, ymax = sy+10, sy+sh-h-10
+    x, y = px+(pw-w)/2, py+(ph-h)/2
+    if beside:
+        right, left = px+pw+12, px-w-12
+        if right <= xmax or left >= xmin:
+            x, y = (right if right <= xmax else left), py+ph-h
+        else:
+            # Narrow displays cannot fit both windows side by side.
+            x = px+pw-w-24
+            y = py+ph-h-54
+    return (round(max(xmin, min(xmax, x))) if xmin <= xmax else sx,
+            round(max(ymin, min(ymax, y))) if ymin <= ymax else sy+sh-h)
+
+
+def position_window(window, parent, beside=False):
+    screen = parent.screen()
+    if screen is None:
+        window.center()
+        return
+    f, visible = parent.frame(), screen.visibleFrame()
+    point = auxiliary_origin((*f.origin, *f.size), tuple(window.frame().size),
+                             (*visible.origin, *visible.size), beside)
+    window.setFrameOrigin_(point)
+
+
 def check(x, y, selected, ink):
     if selected:
         dot(ink, x, y, 8)

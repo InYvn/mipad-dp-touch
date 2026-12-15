@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """启动引导：四步向导（欢迎 / 权限 / 连接 / 完成），**铺满整个应用窗口**。
 
-设计参考成熟的 macOS 首次运行流程：一页只讲一件事、底部圆点是进度、
-右下角一个主操作、左下角一个文字返回。配色沿用本 App 自己的 token。
+设计参考成熟的 macOS 首次运行流程：一页只讲一件事、顶部显示步骤、
+右下角一个主操作、左下角一个文字返回。配色和设备图与工作台保持一致。
 
 它是主窗口里的一层覆盖视图，不是独立窗口：进入引导时整个窗口
 （侧栏 + 内容区）都被引导页占满，退出后原样回到设置界面。
@@ -17,6 +17,7 @@
 所以从「运行与诊断」重看时，看到的就是当前真实状态。
 """
 import os
+import time
 
 import objc
 
@@ -27,6 +28,9 @@ import dptouch_art as ART
 import dptouch_edid as ED
 import dptouch_motion as M
 import dptouch_window as UI
+import dptouch_preferences as PR
+import dptouch_settings_art as studio
+import dptouch_workbench as WB
 
 STEPS = 4
 APPEARANCES = (("system", "跟随系统"), ("light", "浅色"), ("dark", "深色"))
@@ -37,7 +41,6 @@ CHECKS = (
 # 所以不放进「基础连接」, 免得没笔的人以为自己卡在这一步。
 PEN_ROW = ("pen", "触控笔", "定位、点击与书写")
 TOUCH_ROW = ("touch", "手指多点触控", "需平板 Root 并启用增强模块")
-ICONS = {"display": "display", "pen": "pen", "touch": "touch"}
 ROW_H = 56.0
 CONTENT_MAX = 760.0        # 内容最大宽度（窗口更宽时居中留白）
 
@@ -53,111 +56,90 @@ def _reduce_motion():
 
 
 def _card_line():
-    """卡片描边：比系统的 14% 线色再深一点，浅色下才看得见边界。"""
-    import AppKit as _A
-    dark = UI._is_dark()
-    return _A.NSColor.colorWithCalibratedWhite_alpha_(1.0 if dark else 0.0, 0.30)
+    return studio.border()
 
 
 def _sep(rect):
-    """行分隔线：用 14% 的线色画，浅色下也看得见（系统 separator 太淡）。"""
+    """Subtle inset separators between connection rows."""
     v = A.NSView.alloc().initWithFrame_(rect)
     v.setWantsLayer_(True)
     v.layer().setBackgroundColor_(A.NSColor.colorWithCalibratedWhite_alpha_(
-        1.0 if UI._is_dark() else 0.0, 0.18).CGColor())
+        1.0 if UI._is_dark() else 0.0, 0.1).CGColor())
     v.setIdentifier_("line")                 # 布局自检跳过装饰件
     return v
 
 
 # ---------------------------------------------------------------- 自绘小件
 
-class _MiniAppearance(A.NSView):
-    """外观卡片里的迷你界面示意；每种都自带底色+描边，浅色也不会糊进卡片。"""
-
-    def initWithMode_(self, mode):
-        self = objc.super(_MiniAppearance, self).initWithFrame_(NSMakeRect(0, 0, 10, 10))
-        if self is None:
-            return None
-        self.mode = mode
-        return self
-
-    def drawRect_(self, dirty):
-        b = self.bounds()
-        w, h = b.size.width, b.size.height
-        half = w / 2.0
-        if self.mode == "system":
-            A.NSColor.colorWithCalibratedWhite_alpha_(0.17, 1.0).setFill()
-            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                NSMakeRect(0, 0, half + 1, h), 4, 4).fill()
-            A.NSColor.colorWithCalibratedWhite_alpha_(0.97, 1.0).setFill()
-            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                NSMakeRect(half - 1, 0, half + 1, h), 4, 4).fill()
-            bar = A.NSColor.colorWithCalibratedWhite_alpha_(0.34, 1.0)
-            rows = A.NSColor.colorWithCalibratedWhite_alpha_(0.66, 1.0)
-        else:
-            dark = self.mode == "dark"
-            bg = (A.NSColor.colorWithCalibratedWhite_alpha_(0.17, 1.0) if dark
-                  else A.NSColor.colorWithCalibratedWhite_alpha_(0.90, 1.0))
-            bg.setFill()
-            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                NSMakeRect(0, 0, w, h), 4, 4).fill()
-            bar = A.NSColor.colorWithCalibratedWhite_alpha_(0.32 if dark else 0.74, 1.0)
-            rows = A.NSColor.colorWithCalibratedWhite_alpha_(0.60 if dark else 0.80, 1.0)
-        bar.setFill()
-        A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            NSMakeRect(4, h * 0.18, w * 0.24, h * 0.64), 2, 2).fill()
-        rows.setFill()
-        for i in range(3):
-            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                NSMakeRect(w * 0.34, h * (0.20 + i * 0.22), w * 0.54, h * 0.10), 2, 2).fill()
-        _card_line().setStroke()
-        A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-            NSMakeRect(0.5, 0.5, w - 1, h - 1), 4, 4).stroke()
-
-    @objc.python_method
-    def content_box(self):
-        return (0.0, 0.0, self.bounds().size.width, self.bounds().size.height)
-
-
 class _Dots(A.NSView):
-    """底部进度点：当前页是胶囊，其余是圆点。"""
+    """The progress rail keeps all four step names visible."""
+    titles = ("欢迎", "系统权限", "连接平板", "完成")
 
     def initWithCount_index_(self, count, index):
-        self = objc.super(_Dots, self).initWithFrame_(NSMakeRect(0, 0, 10, 10))
-        if self is None:
-            return None
-        self.count, self.index = int(count), int(index)
+        self = objc.super(_Dots, self).initWithFrame_(A.NSZeroRect)
+        if self is not None:
+            self.count, self.index = count, index
         return self
 
-    def drawRect_(self, dirty):
-        b = self.bounds()
-        h = b.size.height
-        gap, dot, pill = 14.0, 7.0, 20.0
-        total = pill + (self.count - 1) * (dot + gap)
-        x = (b.size.width - total) / 2.0
-        for i in range(self.count):
-            if i == self.index:
-                UI.brand_color(1.0).setFill()
-                A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                    NSMakeRect(x, (h - dot) / 2.0, pill, dot), dot / 2.0, dot / 2.0).fill()
-                x += pill + gap
-            else:
-                # 浅色下 tertiary 太淡：用 45% 的次级色
-                UI._color("secondaryLabelColor").colorWithAlphaComponent_(0.55).setFill()
-                A.NSBezierPath.bezierPathWithOvalInRect_(
-                    NSMakeRect(x, (h - dot) / 2.0, dot, dot)).fill()
-                x += dot + gap
+    def isFlipped(self):
+        return True
 
-    @objc.python_method
+    def drawRect_(self, dirty):
+        origin = (self.bounds().size.width-478)/2
+        for i, title in enumerate(self.titles):
+            x = origin+138*i
+            if i < self.index:
+                studio.check(x+10, 15, True, studio.rgb(0xE46247))
+            else:
+                current = i == self.index
+                studio.dot(studio.rgb(0xE46247) if current else studio.border(), x+10, 15, 10)
+                studio.text(str(i+1), x, 7.5, 20, 11,
+                            studio.rgb(0xFFFFFF) if current else A.NSColor.secondaryLabelColor(),
+                            True, True)
+            studio.text(title, x+28, 6.5, 66, 12.5,
+                        A.NSColor.labelColor() if i == self.index else A.NSColor.secondaryLabelColor(),
+                        i == self.index)
+            if i < self.count-1:
+                studio.line(studio.border(), 1, (x+38+len(title)*12.5, 15), (x+126, 15))
+
+
+class _ConnectedDevices(ART.LinkStage):
+    """Retain the existing hot-plug animation lifecycle and reading of live inputs."""
     def content_box(self):
-        return (0.0, 0.0, self.bounds().size.width, self.bounds().size.height)
+        w, h = self.bounds().size
+        return (0.0, 0.0, w, h)
+
+    def isFlipped(self):
+        return True
+
+    def drawRect_(self, dirty):
+        w, h = self.bounds().size
+        panel = studio.box(.5, .5, w-1, h-1, 18)
+        night = studio.dark()
+        studio.gradient(panel, studio.rgb(0x242329 if night else 0xFCFBF9),
+                        studio.rgb(0x362B2B if night else 0xF2E6DD), 70)
+        studio.stroke(studio.border(), panel)
+        width = min(w, h*3.2)
+        frame = ((w-width)/2, (h-width/3.2)/2, width, width/3.2)
+        family = WB.HOST.family()
+        layers = WB._layers(family, self.display, self.touch, self.pen)
+        art = [(name, WB._plate(name)) for name in layers]
+        if any(image is None for _, image in art):
+            studio.picture(WB._diagram(self.display, self.touch, self.pen, family), *frame)
+            return
+        fade = 1
+        if self.fx:
+            fade = M.ease_out_cubic(min(1, max(0, (time.monotonic()-self.fx[1])/.58)))
+        for name, image in art:
+            amount = .48+.52*fade if name.startswith("pad-") else fade if name.startswith("lead-") else 1
+            studio.picture(image, *frame, amount)
 
 
 def _card(rect):
     """设置组卡片: 圆角 + 描边 + 内容底 (整组行共用一张卡, 不再一行一条横线)。"""
     v = A.NSView.alloc().initWithFrame_(rect)
     v.setWantsLayer_(True)
-    v.layer().setCornerRadius_(10.0)
+    v.layer().setCornerRadius_(15.0)
     v.layer().setBackgroundColor_(UI._card_bg().CGColor())
     v.layer().setBorderWidth_(1.0)
     v.layer().setBorderColor_(_card_line().CGColor())
@@ -174,44 +156,29 @@ def _symbol(name, rect, color=None):
     return g
 
 
-class _AppearanceCard(A.NSButton):
-    """外观选择卡：上方迷你界面，下方名称，选中描品牌色边。"""
-
+class _AppearanceCard(PR._PreferenceChoice):
+    """Share the keyboard-accessible radio cards with Settings → Appearance."""
     def initWithFrame_mode_title_(self, rect, mode, title):
         self = objc.super(_AppearanceCard, self).initWithFrame_(rect)
         if self is None:
             return None
-        self.mode = mode
-        self._selected = False
+        self.art = mode
+        self.setButtonType_(A.NSButtonTypeRadio)
         self.setBordered_(False)
-        self.setTitle_("")
-        self.setWantsLayer_(True)
-        self.layer().setCornerRadius_(10.0)
-        self.layer().setBackgroundColor_(UI._card_bg().CGColor())
-        self.layer().setBorderWidth_(1.0)
-        self.layer().setBorderColor_(_card_line().CGColor())
-        mini = _MiniAppearance.alloc().initWithMode_(mode)
-        mini.setFrame_(NSMakeRect(14, rect.size.height - 16 - 44,
-                                  rect.size.width - 28, 44))
-        self.addSubview_(mini)
-        self.addSubview_(_centered(UI._label(title, NSMakeRect(0, 10, rect.size.width, 16),
-                                             size=11)))
+        self.setTitle_(title)
+        self.setAccessibilityLabel_(title)
+        self.setFocusRingType_(A.NSFocusRingTypeExterior)
         return self
 
     @objc.python_method
     def selected_(self):
-        return self._selected
+        return bool(self.state())
 
     @objc.python_method
     def setSelected_(self, on):
-        self._selected = bool(on)
-        self.layer().setBorderWidth_(2.0 if on else 1.0)
-        self.layer().setBorderColor_(
-            (UI.brand_color(1.0) if on else _card_line()).CGColor())
+        self.setState_(int(bool(on)))
         self.setNeedsDisplay_(True)
 
-
-# ---------------------------------------------------------------- 向导（覆盖层）
 
 class OnboardingOverlay(A.NSObject):
     """铺满主窗口内容区的四步向导。"""
@@ -252,8 +219,7 @@ class OnboardingOverlay(A.NSObject):
         self._host, self._w, self._h = host, float(w), float(h)
         self._cw = min(CONTENT_MAX, self._w - 48.0)
         self._ox = (self._w - self._cw) / 2.0
-        # 窗口比内容高时把整块往下压一点，免得全挤在上半屏
-        self._top = max(0.0, (self._h - 560.0) * 0.55)
+        self._top = max(0.0, (self._h-700)*.5)
         self.c = {}
         self._connection_rows = {}
         if self._link_art is not None:
@@ -263,6 +229,7 @@ class OnboardingOverlay(A.NSObject):
         body.setIdentifier_("onboarding-body")
         host.addSubview_(body)
         self._body = body
+        body.addSubview_(UI._fill_view(body.bounds(), UI._page_bg(), ident="line"))
         getattr(self, "_step_%d" % (self.index + 1))(body)
         self._footer(body)
         if self.index >= 2:
@@ -317,7 +284,12 @@ class OnboardingOverlay(A.NSObject):
     def _footer(self, v):
         cw = self._cw
         dots = _Dots.alloc().initWithCount_index_(STEPS, self.index)
-        dots.setFrame_(NSMakeRect(self._ox, 72, cw, 12))
+        dots.setFrame_(self._r(0, 21, cw, 30))
+        dots.setAccessibilityElement_(True)
+        dots.setAccessibilityRole_("AXStaticText")
+        dots.setAccessibilityLabel_("第 %d 步，共 %d 步，%s" % (
+            self.index+1, STEPS, _Dots.titles[self.index]))
+        v.addSubview_(UI._hline_view(self._rb(0, 78, cw, 1)))
         v.addSubview_(dots)
         self.c["dots"] = dots
         back = UI._button("上一步", self._rb(0, 24, 96, 32), self, "onBack:")
@@ -333,81 +305,39 @@ class OnboardingOverlay(A.NSObject):
             v.addSubview_(hint)
             self.c["connection_footer"] = hint
         primary = UI._button(title, self._rb(cw - 132, 24, 132, 32), self, "onNext:",
-                             primary=True)
+                             dark=True)
         primary.setKeyEquivalent_("\r")
         v.addSubview_(primary)
         self.c["primary"] = primary
 
     @objc.python_method
-    def _head(self, v, title, subtitle, top, art=None, second=None, third=None):
-        if art is not None:
-            size = art.frame().size
-            art.setFrame_(NSMakeRect(self._ox + (self._cw - size.width) / 2.0,
-                                     self._h - top - size.height, size.width, size.height))
-            v.addSubview_(art)
-            top += size.height + 6
-        heading = _centered(UI._label(title, self._r(0, top, self._cw, 34), size=26, bold=True))
-        v.addSubview_(heading)
-        self.c["heading"] = heading
-        top += 38
-        if second:
-            v.addSubview_(_centered(UI._label(second, self._r(0, top, self._cw, 24),
-                                              size=17, bold=True)))
-            top += 28
-        if third:
-            v.addSubview_(_centered(UI._label(third, self._r(0, top, self._cw, 18),
-                                              size=12, dim=True)))
-            top += 24
-        if subtitle is not None:
-            detail = _centered(UI._label(subtitle, self._r(0, top, self._cw, 18), size=12, dim=True))
-            v.addSubview_(detail)
-            self.c["subtitle"] = detail
-            top += 24
-        return top + 20
-
-    @objc.python_method
-    def _row(self, v, y, title, why, status, ok, color=None, check=False,
-             check_animate=True):
-        """一行状态，返回下一行 y。"""
-        cw = self._cw
-        t = UI._label(title, self._r(26, y + 4, 320, 18), size=13, bold=True)
-        v.addSubview_(t)
-        w = UI._label(why, self._r(26, y + 24, cw - 268 - 26 - 12, 16), size=11, dim=True)
-        v.addSubview_(w)
-        if check:
-            cm = ART.CheckMark.alloc().initWithFrame_(self._r(cw - 40, y + 11, 20, 20))
-            cm.setOn_animate_(True, check_animate)
-            v.addSubview_(cm)
-
-            sx = cw - 40 - 8 - 90
-        else:
-            sx = cw - 268
-        st = UI._label(status, self._r(sx, y + 14, 90 if check else 168, 18), size=11,
-                       right=True,
-                       color=(color or (UI._color("systemGreenColor") if ok
-                                        else UI._color("secondaryLabelColor"))))
-        v.addSubview_(st)
-        sep = _sep(self._r(0, y + 46, cw, 1))
-        v.addSubview_(sep)
-        return y + 52
+    def _connection_head(self, v, title, height):
+        self.c["heading"] = _centered(UI._label(title, self._r(0, 73, self._cw, 36),
+                                                  size=27, bold=True))
+        self.c["subtitle"] = _centered(UI._label("", self._r(0, 114, self._cw, 20), size=13, dim=True))
+        v.addSubview_(self.c["heading"])
+        v.addSubview_(self.c["subtitle"])
+        self._link_art = _ConnectedDevices.alloc().initWithFrame_(self._r(0, 151, self._cw, height))
+        self._link_art.setAccessibilityElement_(False)
+        v.addSubview_(self._link_art)
+        return 151+height+16
 
     @objc.python_method
     def _card_row(self, card, i, n, key, title, why, on_text, off_text):
         """卡片里的一行: 图标 + 标题/说明 + 右侧状态 (卡内坐标, 从下往上)。"""
         cw = card.frame().size.width
         y0 = card.frame().size.height - 8 - (i + 1) * ROW_H
-        if key in ICONS:
-            iv = _symbol(ICONS[key], NSMakeRect(16, y0 + 19, 18, 18), UI._color("labelColor"))
-            if iv is not None:
-                card.addSubview_(iv)
-        card.addSubview_(UI._label(title, NSMakeRect(46, y0 + 29, cw - 260, 18),
+        symbol, color = {"pen": ("pencil.tip", "gestures"), "display": ("display", "display"),
+                         "touch": ("hand.tap", "touch")}[key]
+        studio.tile(card, NSMakeRect(16, y0+13, 32, 32), symbol, color, 18)
+        card.addSubview_(UI._label(title, NSMakeRect(60, y0 + 29, cw - 260, 19),
                                    size=13, bold=True))
-        card.addSubview_(UI._label(why, NSMakeRect(46, y0 + 9, cw - 260, 16),
+        card.addSubview_(UI._label(why, NSMakeRect(60, y0 + 9, cw - 260, 17),
                                    size=11, dim=True))
         right = cw - 18
-        status = UI._label("", NSMakeRect(right - 84, y0 + 19, 84, 18), size=11, right=True)
+        status = UI._label("", NSMakeRect(right - 84, y0 + 19, 84, 18), size=12, bold=True, right=True)
         card.addSubview_(status)
-        glyph = _symbol("wait", NSMakeRect(right - 84 - 6 - 14, y0 + 20, 14, 14))
+        glyph = _symbol("wait", NSMakeRect(right - 99, y0 + 20, 14, 14))
         if glyph is not None:
             card.addSubview_(glyph)
         self._connection_rows[key] = (status, glyph, on_text, off_text)
@@ -433,36 +363,30 @@ class OnboardingOverlay(A.NSObject):
             stage.start()
         else:
             stage.setFixedTime_(M.DUR["brand"] * 1000.0)
-        top = 26.0
-        stage.setFrame_(self._r((self._cw - ART.BrandStage.W) / 2.0, top,
+        top = 58.0
+        stage.setFrame_(self._r((self._cw-ART.BrandStage.W)/2, top,
                                 ART.BrandStage.W, ART.BrandStage.H))
         v.addSubview_(stage)
         self._stage = stage
-
-        y = top + ART.BrandStage.H + 2
-        kicker = _centered(UI._label("欢迎使用", self._r(0, y, self._cw, 20),
-                                     size=13, dim=True))
-        v.addSubview_(kicker)
+        y = top+ART.BrandStage.H+1
+        v.addSubview_(_centered(UI._label("欢迎使用", self._r(0, y, self._cw, 19),
+                                          size=12.5, bold=True, color=studio.tint("brand"))))
         y += 22
-        name = _centered(UI._label("Mipad DP Touch", self._r(0, y, self._cw, 36),
-                                   size=26, bold=True))
-        v.addSubview_(name)
-        y += 38
-        tag = _centered(UI._label("让你的平板，成为 Mac 的触控延伸。",
-                                  self._r(0, y, self._cw, 18), size=12, dim=True))
-        v.addSubview_(tag)
-        y += 30
-
-        cw, gap = 150.0, 16.0
-        x0 = max(0.0, (self._cw - (cw * 3 + gap * 2)) / 2.0)
-        sec = UI._label("选择外观", self._r(x0, y, 200, 16), size=11, bold=True,
-                        color=UI._color("secondaryLabelColor"))
-        v.addSubview_(sec)
-        y += 22
+        v.addSubview_(_centered(UI._label("Mipad DP Touch", self._r(0, y, self._cw, 39),
+                                          size=30, bold=True)))
+        v.addSubview_(_centered(UI._label("让你的平板，成为 Mac 的触控延伸。",
+                                          self._r(0, y+45, self._cw, 21), size=14, dim=True)))
+        cw, gap = 216.0, 14.0
+        x0 = (self._cw-cw*3-gap*2)/2
+        y += 95
+        v.addSubview_(UI._label("选择应用外观", self._r(x0, y, 210, 19), size=12, bold=True, dim=True))
+        v.addSubview_(UI._label("稍后可在「设置」中更改", self._r(self._cw-x0-260, y, 260, 19),
+                                size=12, right=True, dim=True))
+        y += 27
         current = str(self.app.cfg.get("appearance") or "system")
         for i, (mode, title) in enumerate(APPEARANCES):
             card = _AppearanceCard.alloc().initWithFrame_mode_title_(
-                self._r(x0 + i * (cw + gap), y, cw, 88), mode, title)
+                self._r(x0 + i * (cw + gap), y, cw, 138), mode, title)
             card.setSelected_(mode == current)
             card.setTarget_(self)
             card.setAction_("onAppearance:")
@@ -477,25 +401,47 @@ class OnboardingOverlay(A.NSObject):
         """权限页整页入场一次，状态刷新只为新授权画勾。"""
         previous = self._perm_snapshot if self._rendered_index == 1 else None
         self._perm_snapshot = ax, input_ok = self._perm_state()
-        y = self._head(v, "授予系统权限", "仅申请实现触控输入所需的系统权限。", top=88)
         steps = UI.perm_steps(ax, input_ok)
+        ready = all(s["ok"] for s in steps)
+        width = self._cw
+        v.addSubview_(_centered(UI._label("授予系统权限", self._r(0, 88, width, 36), size=27, bold=True)))
+        v.addSubview_(_centered(UI._label("允许应用读取平板输入，在 Mac 上执行点击和拖移。",
+                                          self._r(0, 132, width, 20), size=13, dim=True)))
+        plate = studio.StatusPlate.alloc().initWithFrame_(self._r(0, 178, width, 132))
+        plate.setIdentifier_("bg")
+        plate.update("ready" if ready else "attention")
+        v.addSubview_(plate)
+        v.addSubview_(UI._label("权限已就绪" if ready else "在系统设置中开启权限",
+                                self._r(25, 215, width-200, 29), size=20, bold=True))
+        detail = ("已确认两项授权。下一步连接平板。" if ready else
+                  "点按「打开设置」，在列表中找到 Mipad DP Touch 并打开开关。")
+        v.addSubview_(UI._label(detail, self._r(25, 251, width-200, 21), size=13, dim=True))
         for i, step in enumerate(steps):
-            color = (UI._color("systemGreenColor") if step["ok"]
-                     else (UI._color("secondaryLabelColor") if not step["known"]
-                           else UI._color("systemOrangeColor")))
-            animate = step["ok"] and previous is not None and not previous[i]
-            y = self._row(v, y, step["title"], step["why"], step["label"],
-                          ok=step["ok"], color=color, check=step["ok"],
-                          check_animate=animate)
-            if not step["ok"]:
-                btn = UI._button("打开设置", self._r(self._cw - 92, y - 52 + 9, 92, 28),
-                                 self, "onOpenPerm:", small=True)
+            y = 332+i*99
+            card = _card(self._r(0, y, width, 86))
+            card.setIdentifier_("bg")
+            v.addSubview_(card)
+            studio.tile(v, self._r(20, y+24, 38, 38), "hand.tap" if i else "accessibility",
+                        "touch" if i else "display", 21)
+            v.addSubview_(UI._label(step["title"], self._r(74, y+20, width-336, 21), size=15, bold=True))
+            v.addSubview_(UI._label(step["why"], self._r(74, y+46, width-336, 20), size=12.5, dim=True))
+            color = studio.tint("permissions" if step["ok"] else "appearance" if step["known"] else "general")
+            sx = width-148 if step["ok"] else width-230
+            v.addSubview_(UI._label(step["label"], self._r(sx, y+33, 91, 21),
+                                    size=13, bold=True, right=True, color=color))
+            if step["ok"]:
+                mark = ART.CheckMark.alloc().initWithFrame_(self._r(width-44, y+32, 22, 22))
+                mark.setOn_animate_(True, bool(previous is not None and not previous[i]))
+                v.addSubview_(mark)
+            else:
+                btn = UI._button("打开设置", self._r(width-117, y+27, 98, 32), self, "onOpenPerm:")
+                btn.setAccessibilityLabel_("打开"+step["title"]+"设置")
                 btn.setRepresentedObject_(step["key"])
                 v.addSubview_(btn)
-                self.c["perm_" + step["key"]] = btn
-        hint = _centered(UI._label("可在日后的设置中补充授权。",
-                                   self._r(0, y + 14, self._cw, 16), size=11, dim=True))
-        v.addSubview_(hint)
+                self.c["perm_"+step["key"]] = btn
+        hint = ("如 macOS 提示重新启动应用，请按系统提示操作。" if ready else
+                "也可以稍后在「设置」的「权限」页继续授权。")
+        v.addSubview_(_centered(UI._label(hint, self._r(0, 544, width, 20), size=12, dim=True)))
 
     @objc.python_method
     def _perm_state(self):
@@ -528,10 +474,7 @@ class OnboardingOverlay(A.NSObject):
 
     @objc.python_method
     def _step_3(self, v):
-        self._link_art = ART.LinkStage.alloc().initWithFrame_(
-            NSMakeRect(0, 0, ART.LinkStage.W, ART.LinkStage.H))
-        y = self._head(v, "", "", top=42, art=self._link_art)
-        y += 2
+        y = self._connection_head(v, "", 172)
         v.addSubview_(UI._label("基础连接", self._r(0, y, 260, 16), size=11, bold=True,
                                 color=UI._color("secondaryLabelColor")))
         y += 21
@@ -574,7 +517,8 @@ class OnboardingOverlay(A.NSObject):
             st = self.app.engine.status()
         except Exception:
             st = {}
-        out["pen"] = bool(st.get("devices"))
+        # Current engines report the pen interface separately from touch HID.
+        out["pen"] = bool(st.get("pro_pen_ready", st.get("devices")))
         out["touch"] = bool(st.get("touch_iface"))
         return out
 
@@ -583,10 +527,7 @@ class OnboardingOverlay(A.NSObject):
     @objc.python_method
     def _step_4(self, v):
         """完成页：延续设备插画 + 真实能力摘要；没插平板也允许正常完成。"""
-        self._link_art = ART.LinkStage.alloc().initWithFrame_(
-            NSMakeRect(0, 0, ART.LinkStage.W, ART.LinkStage.H))
-        y = self._head(v, "引导已完成", "", top=44, art=self._link_art)
-        y += 4
+        y = self._connection_head(v, "引导已完成", 202)
         rows = (*CHECKS, PEN_ROW, TOUCH_ROW)
         card = _card(self._r(0, y, self._cw, 8 + ROW_H * len(rows)))
         v.addSubview_(card)
@@ -609,7 +550,7 @@ class OnboardingOverlay(A.NSObject):
             on = states[key]
             if previous.get(key) == on:
                 continue
-            color = UI._color("systemGreenColor" if on else "secondaryLabelColor")
+            color = studio.tint("permissions") if on else UI._color("secondaryLabelColor")
             label.setStringValue_(on_text if on else off_text)
             label.setTextColor_(color)
             if glyph is not None:
@@ -626,13 +567,14 @@ class OnboardingOverlay(A.NSObject):
                 self.c["connection_footer"].setStringValue_("基础设备已就绪" if ready else "也可稍后连接")
             if previous.get("touch") != states["touch"]:
                 self.c["connection_hint"].setStringValue_(
-                    "" if states["touch"] else "不影响基础笔功能，可在日后按需启用。")
+                    "已识别触控接口。使用原生触控时，请在 macOS 中开启手指手势。" if states["touch"] else
+                    "需要手指触控时，再启用平板端模块。")
         elif previous.get("display") != ready:
-            self.c["subtitle"].setStringValue_("一切就绪，可以开始使用了。" if ready else
-                                         "还没连接平板也没关系，随时可以在设备概览里连接。")
+            self.c["subtitle"].setStringValue_("平板画面已连接，可在设备工作台查看各项输入状态。" if ready else
+                                         "稍后连接平板，设备工作台会自动更新。")
             self.c["connection_hint"].setStringValue_(
-                "笔和手指触控都是可选能力，缺一项不影响基础书写。" if ready else
-                "接上平板后，显示器与触控笔会自动变绿；手指触控还需要平板端模块。")
+                "可以在「设置」中调整触控方式、笔的手势和屏幕分辨率。" if ready else
+                "请连接支持视频和数据传输的 USB-C 线，在平板上开启 DP-in。")
 
     # ---------------- 动作 ----------------
 
@@ -670,7 +612,6 @@ class OnboardingOverlay(A.NSObject):
         if stage is not None and self.intro_busy():
             for key, _ in APPEARANCES:
                 card = self.c["appearance_" + key]
-                card.layer().setBackgroundColor_(UI._card_bg().CGColor())
                 card.setSelected_(key == self.app.cfg.get("appearance"))
             stage.setNeedsDisplay_(True)
             return

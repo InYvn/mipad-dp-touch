@@ -1,6 +1,6 @@
 """Isolated real AppKit dispatch tests. Caller guards Quartz and config."""
 from unittest.mock import patch
-from AppKit import NSApplication, NSSegmentedControl, NSSlider, NSMakePoint
+from AppKit import NSApplication, NSImageView, NSSegmentedControl, NSSlider, NSMakePoint
 import hid_bridge as HB
 import dptouch_display as DP
 import dptouch_engine as E
@@ -249,14 +249,21 @@ def _verify_local_market(app, fire):
                 button = win.c["mk_%s_main" % pid]
                 menu = app._preview_menu[pid]
                 if step == "new":
-                    tile = win._plugin_tile(pid,item)
-                    assert tile.target()==win and str(tile.action())=="onPluginPreview:"
-                    with patch.object(UI,"NSWindow") as panel:
-                        preview = panel.alloc.return_value.initWithContentRect_styleMask_backing_defer_.return_value
+                    import dptouch_gallery as gallery
+                    tile = win.c["mk_%s_preview" % pid]
+                    assert tile.target() == win and str(tile.action()) == "onPluginPreview:"
+                    # Check the real gallery panel offscreen. Intercept only its
+                    # presentation when dispatching the actual thumbnail action.
+                    panel = gallery.preview_panel(win, pid)
+                    assert not panel.isVisible() and item["name"] in panel.title()
+                    assert not UI.check_layout(panel.contentView())
+                    art = next(v.image() for v in panel.contentView().subviews()
+                               if isinstance(v, NSImageView))
+                    assert art.isValid() and 360 <= art.size().width <= 800
+                    with patch.object(gallery, "preview_panel") as build:
                         fire(tile)
-                        preview.makeKeyAndOrderFront_.assert_called_once()
-                        art = preview.setContentView_.call_args.args[0].image()
-                        assert art.isValid() and 360 <= art.size().width <= 800
+                        build.assert_called_once_with(win, pid)
+                        build.return_value.makeKeyAndOrderFront_.assert_called_once_with(None)
                         win._preview_win = None
                 if step == "installed":
                     assert button.title() == "打开" and not menu.isHidden()

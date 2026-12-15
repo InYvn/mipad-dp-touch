@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Exercise the native settings and extension browser without HID or user settings."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sandbox = tempfile.TemporaryDirectory(prefix="dptouch-settings-")
+os.environ.update(DPTOUCH_TEST_DIR=sandbox.name, DPTOUCH_PLUGINS_DIR=sandbox.name + "/plugins",
+                  DPTOUCH_SELFTEST_WINDOW="exit", DPTOUCH_HOST_FAMILY="Mac mini")
+
+import AppKit as A
+import dptouch as D
+import dptouch_display as DP
+import dptouch_gallery as gallery
+import dptouch_gesture_guide as guide
+import dptouch_settings_art as art
+import dptouch_plugin as plugins
+import dptouch_window as W
+
+
+class Host:
+    """Only the settings surface. Do not start the real input service or updater."""
+    def __init__(self):
+        self.cfg = dict(D.DEFAULTS, pro_pen=False, natural="on", smooth_scroll=False)
+        self.enabled = self._boot_ax = self._boot_input = True
+        self.st = dict(ax=True, running=True, rc=0, selected_mode="native", touch_iface=True,
+                       pro_pen_ready=True, devices=[("小米平板", 1, 1, True)])
+        self.screens = [dict(id=1, name="内建显示器", builtin=True, bounds=(0, 0, 1680, 1050)),
+                        dict(id=2, name="MI DISPLAY", builtin=False, bounds=(-1704, -9, 1704, 1136))]
+        self._disp_tgt = dict(id=2, name="MI DISPLAY", w=1704, h=1136, verified=True)
+        self._disp_modes = self._disp_opts = [dict(w=1704, h=1136, hz=hz, hidpi=True, pw=3408, ph=2272)
+                                              for hz in (60, 120)]
+        self._tgt_opts = self.target_choices()
+        self._plug_ctls, self._plug_records = {}, {}
+        self.engine = SimpleNamespace(status=lambda: self.st, target=dict(id=2, label="MI DISPLAY"),
+                                      alignment_context=lambda: None, touch_iface=True)
+        self.edid = SimpleNamespace(status=lambda: dict(state="applied", readback_after=(280, 190)))
+        self.log_errors, self.targets = [], []
+        if hasattr(W, "PANEL"):
+            import dptouch_mirror
+            from dptouch_brightness import BrightnessProbe
+            self.mirror_preview = dptouch_mirror.Preview()
+            self.brightness_probe = BrightnessProbe()
+
+    def target_choices(self):
+        return [("auto", "自动 · 跟随光标"), ("tablet", "平板所在屏"), ("1", "内建显示器"), ("2", "MI DISPLAY")]
+
+    def set_target(self, value):
+        self.targets.append(value)
+
+    def _disp_pick(self, *args):
+        return self._disp_tgt
+
+    def autostart_status(self):
+        return dict(enabled=False, needs_approval=False, mechanism="test")
+
+    def edid_status(self):
+        return self.edid.status()
+
+    def set_appearance_mode(self, mode):
+        self.cfg["appearance"] = mode
+
+    def set_smooth_scroll(self, active):
+        self.cfg["smooth_scroll"] = active
+
+    def log(self, msg):
+        if "失败" in msg or "异常" in msg:
+            self.log_errors.append(msg)
+
+
+def draw(view):
+    rect = view.bounds()
+    bitmap = view.bitmapImageRepForCachingDisplayInRect_(rect)
+    view.cacheDisplayInRect_toBitmapImageRep_(rect, bitmap)
+    return bytes(bitmap.representationUsingType_properties_(A.NSBitmapImageFileTypePNG, {}))
+
+
+class SettingsStudio(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        A.NSApplication.sharedApplication()
+        A.NSApp.setActivationPolicy_(A.NSApplicationActivationPolicyProhibited)
+
+    def setUp(self):
+        self.app = Host()
+        for fixture in (patch.object(DP, "displays", lambda: self.app.screens),
+                        patch.object(DP, "current", lambda did: self.app._disp_modes[1])):
+            fixture.start()
+            self.addCleanup(fixture.stop)
+        self.w = W.SettingsWindow.alloc().initWithApp_appName_version_(self.app, "Mipad DP Touch", "2.4.1")
+        self.w._last_st = self.app.st
+        self.w._disp_wh = (1704, 1136)
+        self.addCleanup(self.w.win.orderOut_, None)
+
+    def tearDown(self):
+        self.assertFalse(self.app.log_errors)
+
+    def goto(self, page):
+        self.w.page = page
+        self.w._relayout(animate=False)
+        self.w._refresh(self.app.st, True)
+        self.assertLayout()
+        return self.w.c
+
+    def assertLayout(self):
+        c = self.w.c
+        views = [self.w.win.contentView()]
+        for key in ("settings_scroll", "market_scroll"):
+            if key in c:
+                views.append(c[key].documentView())
+        views += [v for k, v in c.items() if k.startswith("display_section_")]
+        for view in views:
+            self.assertEqual(W.check_layout(view), [])
+
+    def dispatch(self, control):
+        self.assertTrue(A.NSApp.sendAction_to_from_(control.action(), control.target(), control))
+
+    def test_appearance_native_selection(self):
+        c = self.goto("appearance")
+        for key in ("dark", "light", "system"):
+            c["prefs_appearance_" + key].performClick_(None)
+            self.assertEqual(self.app.cfg["appearance"], key)
+            for mode in ("light", "dark", "system"):
+                self.assertEqual(c["prefs_appearance_" + mode].state(), int(mode == key))
+
+    def test_permissions_only_one_action_and_no_premature_success(self):
+        c = self.goto("permissions")
+        for boot, ax, rc, running, text, action in [
+            (True, None, 0, False, "等待检测权限", "recheck"),
+            (False, False, -1, True, "请开启辅助功能", "recheck"),
+            (True, True, -1, True, "请开启输入监控", "recheck"),
+            (False, True, 0, True, "请重新启动应用", "relaunch"),
+            (True, True, 0, True, "权限已就绪", "recheck"),
+        ]:
+            self.app._boot_ax = self.app._boot_input = boot
+            self.w._refresh(dict(self.app.st, ax=ax, rc=rc, running=running), True)
+            self.assertEqual(c["prefs_perm_title"].stringValue(), text)
+            button = c["prefs_perm_" + action]
+            self.assertEqual(list(c["prefs_perm_actions"].subviews()), [button])
+            self.assertFalse(button.isHidden())
+            self.assertLayout()
+
+    def test_touch_and_diagnostics_show_engine_state(self):
+        c = self.goto("touch")
+        for mode in ("native", "legacy"):
+            self.w._refresh(dict(self.app.st, selected_mode=mode), True)
+            self.assertEqual(c["route_preview"].data, (mode, True))
+        c = self.goto("runtime")
+        self.w._refresh(dict(self.app.st, click=53, drag=8, scroll=24, events=3046), True)
+        self.assertEqual([c["diag_count_" + k].stringValue() for k in ("events", "click", "drag", "scroll")],
+                         ["3046", "53", "8", "24"])
+        self.w._refresh(dict(self.app.st, devices=[]), True)
+        self.assertEqual(c["diag_state"].stringValue(), "等待连接平板")
+        self.app.enabled = False
+        self.w._refresh(self.app.st, True)
+        self.assertEqual(c["diag_state"].stringValue(), "输入桥接已暂停")
+
+    def test_displays_hide_inactive_controls_and_ignore_stale_target(self):
+        c = self.goto("display")
+        if "display_sections" in c:
+            for index in (1, 2, 0):
+                c["display_sections"].setSelectedSegment_(index)
+                self.dispatch(c["display_sections"])
+                self.assertEqual([i for i in range(3) if not c["display_section_%d" % i].isHidden()], [index])
+        screen_map = c["monitor_preview"]
+        buttons = {b.tag(): b for b in screen_map.subviews()}
+        self.assertEqual({k for k, b in buttons.items() if b.resolved}, {2})
+        self.dispatch(buttons[1])
+        self.app.screens.pop()
+        self.dispatch(buttons[2])
+        self.assertEqual(self.app.targets, ["1"])
+        self.assertEqual([b.tag() for b in screen_map.subviews()], [1])
+        self.assertLayout()
+
+    def test_guide_clicks_and_switch(self):
+        c = self.goto("keyboard")
+        pad = c["guide_pad"]
+        for active in (True, False):
+            c["smooth"].performClick_(None)
+            self.assertEqual(self.app.cfg["smooth_scroll"], active)
+            self.assertEqual(bool(c["smooth"].state()), active)
+        images = set()
+        with patch.object(W, "reduce_motion", return_value=True):
+            for idx, (_, title, detail, _, _) in enumerate(guide.GESTURES):
+                self.dispatch(c["guide_row_%d" % idx])
+                self.assertEqual(c["guide_title"].stringValue(), title)
+                self.assertEqual(c["guide_detail"].stringValue(), detail)
+                self.assertEqual(pad.index, idx)
+                self.assertIsNone(pad.timer)
+                self.assertTrue(c["guide_replay"].isHidden())
+                self.assertEqual([i for i in range(len(guide.GESTURES)) if c["guide_row_%d" % i].state()], [idx])
+                images.add(draw(pad))
+                self.assertLayout()
+        self.assertGreaterEqual(len(images), 7)
+        with patch.object(W, "reduce_motion", return_value=False):
+            self.dispatch(c["guide_replay"])
+            self.assertIsNone(pad.timer)  # Hidden windows don't run animation timers.
+            self.assertFalse(c["guide_replay"].isHidden())
+            for progress in (0, .4, .8):
+                pad.progress = progress
+                images.add(draw(pad))
+            self.assertGreaterEqual(len(images), 9)
+        self.assertEqual(self.goto("keyboard")["guide_pad"].index, len(guide.GESTURES)-1)
+
+    def test_filter_search_clear_and_scroll(self):
+        c = self.goto("plugins")
+        search = c["extension_search"]
+        scroll = c["market_scroll"]
+        self.assertIn("mk_touchcanvas_main", c)
+        for idx in (2, 1, 0):
+            c["extension_filter_%d" % idx].performClick_(None)
+            self.assertEqual([i for i in range(3) if c["extension_filter_%d" % i].state()], [idx])
+            self.assertEqual("mk_touchcanvas_main" in c, idx == 0)
+            self.assertEqual("mk_empty" in c, idx == 1)
+            self.assertLayout()
+        for text in (" ToUcHCanVas ", "手写 画布", "no-results-xyz"):
+            search.setStringValue_(text)
+            self.dispatch(search)
+            self.assertIs(search, c["extension_search"])
+            self.assertIs(scroll, c["market_scroll"])
+            self.assertNotIn("mk_touchkeys_main", c)
+            self.assertEqual("mk_touchcanvas_main" in c, text != "no-results-xyz")
+            self.assertLayout()
+        self.dispatch(c["mk_empty"])
+        self.assertFalse(search.stringValue())
+        self.assertIn("mk_touchcanvas_main", c)
+        self.assertIn("mk_touchkeys_main", c)
+        scroll.contentView().scrollToPoint_((0, 22))
+        scroll.reflectScrolledClipView_(scroll.contentView())
+        self.assertEqual(self.goto("plugins")["market_scroll"].documentVisibleRect().origin.y, 22)
+
+    def test_gallery_long_local_metadata_and_preview(self):
+        meta = dict(plugins.get("touchcanvas"), name="手写画布 " * 18,
+                    brand="Canvas " * 10, blurb="压感书写、手写笔记、导出 PDF。\n" * 10)
+        with patch.object(plugins, "registry", lambda: [meta]):
+            c = self.goto("plugins")
+            doc = c["market_scroll"].documentView()
+            item = next(v for v in doc.subviews() if v.toolTip() == meta["blurb"])
+            self.assertTrue(item.stringValue().endswith("…"))
+            self.assertEqual(item.accessibilityLabel(), meta["blurb"])
+        panel = gallery.preview_panel(self.w, "touchcanvas")
+        self.addCleanup(panel.orderOut_, None)
+        self.assertIn("手写画布", panel.title())
+        self.assertEqual(W.check_layout(panel.contentView()), [])
+        self.assertGreater(len(draw(panel.contentView())), 10000)
+        self.assertFalse(panel.isVisible())
+
+    def test_auxiliary_window_follows_host_screen(self):
+        child = (520, 340)
+        for screen, parent in [((0, 23, 1440, 827), (230, 50, 980, 728)),
+                               ((-1920, 0, 1920, 1056), (-1180, 120, 980, 728)),
+                               ((0, -1080, 1920, 1056), (70, -1070, 980, 728))]:
+            sx, sy, sw, sh = screen
+            for beside in (True, False):
+                x, y = art.auxiliary_origin(parent, child, screen, beside)
+                self.assertTrue(sx <= x <= sx+sw-child[0])
+                self.assertTrue(sy <= y <= sy+sh-child[1])
+        c = self.goto("display")
+        self.w._sync_display()
+        self.assertEqual(self.w._mode_current_index, 1)
+        self.assertEqual(c["disp"].indexOfSelectedItem(), 1)
+        self.assertFalse(any(col.isEditable() for col in c["disp"].tableColumns()))
+        art.position_window(self.w.mode_panel, self.w.win)
+        self.assertFalse(self.w.mode_panel.isVisible())
+
+    def test_library_keeps_only_installed_items(self):
+        def record(pid, *args):
+            return {"version": "1.0"} if pid in ("touchcanvas", "aiworkshop") else None
+        with patch.object(plugins, "installed", record):
+            c = self.goto("plugins")
+            self.dispatch(c["extension_filter_1"])
+            self.assertEqual(c["extension_total"].stringValue(), "2")
+            self.assertIn("mk_aiworkshop_main", c)
+            self.assertIn("mk_touchcanvas_main", c)
+            self.assertNotIn("mk_touchkeys_main", c)
+            self.assertLayout()
+
+    @unittest.skipUnless(hasattr(guide, "FunctionKeys"), "Function key check unavailable")
+    def test_function_key_progress_and_scroll(self):
+        c = self.goto("keyboard")
+        self.w.onShowFunctionKeys_(None)
+        self.assertEqual(c["settings_scroll"].documentVisibleRect().origin.y, 0)
+        c = self.goto("keyboard")
+        self.assertEqual(c["settings_scroll"].documentVisibleRect().origin.y, 0)
+        self.app.icon_check_ready = lambda: True
+        state = [1, 0, False]
+        self.app.icon_check = SimpleNamespace(snapshot=lambda: tuple(state))
+        for mask, fallback, hint in [(1, False, "1 / 6"), (3, True, "Fn"), (63, False, "全部六个")]:
+            state[1:] = [mask, fallback]
+            self.w._refresh_icon_check()
+            self.assertIn(hint, c["icon_check_detail"].stringValue())
+            self.assertEqual(c["fn_diagram"].state, (True, mask))
+        state[0] = None
+        self.w._refresh_icon_check()
+        self.assertEqual(c["fn_diagram"].state, (False, 0))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

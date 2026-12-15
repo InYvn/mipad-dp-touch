@@ -24,6 +24,7 @@ GUI 是"我改我看不见"的东西, 所以布局给了离线质检: ``check_la
 
 import os
 
+import Quartz  # Register CGColorRef and CALayer metadata before AppKit builds any views.
 import dptouch_preferences as PR
 import dptouch_settings_art as ART
 import dptouch_display_ui as DISPLAY_UI
@@ -190,6 +191,15 @@ from AppKit import NSTableView, NSTableColumn, NSIndexSet, NSScrollView, NSPanel
 
 
 class _ModeList(NSTableView):
+    def frameOfCellAtColumn_row_(self, column, row):
+        # Cell-based tables position editable fields at the top of a tall
+        # row. Keep the native full-height hit area and center its text.
+        frame = objc.super(_ModeList, self).frameOfCellAtColumn_row_(column, row)
+        inset = max(0.0, (frame.size.height - 18) / 2)
+        frame.origin.y += inset
+        frame.size.height -= 2*inset
+        return frame
+
     @objc.python_method
     def removeAllItems(self):
         self.titles = []
@@ -231,6 +241,7 @@ def mode_list(rect):
                                  ("scale", "像素比例", 201), ("rate", "刷新率", 102)):
         column = NSTableColumn.alloc().initWithIdentifier_(ident)
         column.setWidth_(width)
+        column.setEditable_(False)
         column.headerCell().setStringValue_(header)
         column.dataCell().setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(12.5, .1))
         table.addTableColumn_(column)
@@ -584,10 +595,9 @@ class _GestureActionButton(NSButton):
         path.setLineWidth_(1.0)
         path.stroke()
         fg = _color("labelColor") if self.isEnabled() else _color("tertiaryLabelColor")
-        attrs = {NSFontAttributeName: NSFont.systemFontOfSize_(13.0),
-                 NSForegroundColorAttributeName: fg}
-        NSAttributedString.alloc().initWithString_attributes_(self.title(), attrs).drawAtPoint_(
-            NSMakePoint(12, (b.size.height - 16) / 2))
+        # Screen names can be long. Leave the disclosure arrow unobstructed
+        # while retaining the full native title and accessibility value.
+        ART.text(self.title(), 12, (b.size.height-24)/2, b.size.width-40, 13, fg)
         cx, cy = b.size.width - 17, b.size.height / 2
         chev = NSBezierPath.bezierPath()
         chev.setLineWidth_(1.6)
@@ -2748,27 +2758,15 @@ class SettingsWindow(_Pane):
     # ---------------- 交互: 切页 / 外观 / 详情 / 提示条 ----------------
     # ---------------- 插件与工具 ----------------
     def onPluginPreview_(self, sender):
-        import base64
-        import plugin_icons
-        pid = sender.representedObject()
-        raw = plugin_icons.LARGE.get(pid)
-        if not raw:
-            return
-        img = NSImage.alloc().initWithData_(base64.b64decode(raw))
-        if img is None:
-            return
-        w, h = img.size().width, img.size().height
-        win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            NSMakeRect(0, 0, w, h),
-            NSWindowStyleMaskTitled | NSWindowStyleMaskClosable,
-            NSBackingStoreBuffered, False)
-        win.setTitle_("插件预览")
-        iv = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
-        iv.setImage_(img)
-        win.setContentView_(iv)
-        win.center()
-        win.makeKeyAndOrderFront_(None)
-        self._preview_win = win
+        from dptouch_gallery import preview_panel
+        panel = preview_panel(self, sender.representedObject())
+        if panel is not None:
+            previous = getattr(self, "_preview_win", None)
+            if previous is not None:
+                previous.orderOut_(None)
+            self._preview_win = panel
+            panel.makeKeyAndOrderFront_(None)
+
 
     def onMarketInstallPid_(self, sender):
         self.app.actPluginInstall_(sender.representedObject())
@@ -3388,14 +3386,13 @@ class SettingsWindow(_Pane):
         # --- 权限(每拍都刷: 用户正在系统设置里改, 得马上看到进度) ---
         ax_ok = bool(get("ax"))
         in_ok = bool(get("running")) and int(get("rc", 0)) == 0
-        # 权限完成态变了 -> 权限区要在「分步引导」和「一行」之间切换, 得整页重排。
-        # (_relayout 会重新进来刷一遍, 这里先 return 免得碰已经不在的控件。)
+        # 设置页有固定的状态与操作区域。权限变化时只刷新这些控件，保留搜索和键盘焦点。
         if self.page == "gestures" and ("pen_pad" in self.c) != (a.cfg.get("pro_pen") is True):
             self._relayout(animate=False)
             return
         if "pen_pad" in self.c:
             PEN.refresh(self)
-        if all(s["ok"] for s in perm_steps(ax_ok, in_ok)) != self._laid_perm_done:
+        if self.page == "overview" and all(s["ok"] for s in perm_steps(ax_ok, in_ok)) != self._laid_perm_done:
             self._relayout()
             return
         steps = perm_steps(ax_ok, in_ok)
@@ -3710,7 +3707,7 @@ class SettingsWindow(_Pane):
             return
         self.app._sync_display(force=True)
         self._sync_display()
-        self.mode_panel.center()
+        ART.position_window(self.mode_panel, self.win)
         self.mode_panel.makeKeyAndOrderFront_(None)
         self.mode_panel.makeFirstResponder_(self.c["disp"])
         self.onModeSelection_(self.c["disp"])
@@ -4283,17 +4280,12 @@ class AdvancedWindow(_Pane):
             self.owner._activate()          # 菜单栏 App 的窗口要自己抢一次焦点, 否则下拉是灰的
         except Exception:
             pass
+        if self.owner.win.isVisible():
+            ART.position_window(self.win, self.owner.win, beside=True)
+        else:
+            self.win.center()
         self.win.makeKeyAndOrderFront_(None)
         self.win.orderFrontRegardless()
-        try:                                # 贴在主窗口右边; 主窗口不在屏幕上就居中
-            mf = self.owner.win.frame()
-            if mf.size.width > 1 and mf.size.height > 1:
-                self.win.setFrameOrigin_((mf.origin.x + mf.size.width + 12,
-                                          mf.origin.y + mf.size.height - AH))
-            else:
-                self.win.center()
-        except Exception:
-            self.win.center()
         self.app.log("高级选项: 已打开")
         return True
 
