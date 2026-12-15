@@ -1,4 +1,5 @@
 """Official local-only previews. Install to a disposable directory, never run live apps."""
+import base64
 import hashlib
 import io
 import json
@@ -345,6 +346,16 @@ class PreviewTests(unittest.TestCase):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_gallery_entries_fit_offscreen_preview(self):
+        import plugin_icons
+        for meta in P.PREVIEWS:
+            key = meta["id"]
+            for index,lo,hi in ((plugin_icons.ICONS,192,192),(plugin_icons.LARGE,360,800)):
+                raw = base64.b64decode(index[key],validate=True)
+                self.assertEqual(raw[:8],b"\x89PNG\r\n\x1a\n",key)
+                width = int.from_bytes(raw[16:20],"big")
+                self.assertTrue(lo<=width<=hi,(key,width))
+
     def test_deterministic_zip_and_bundled_pins(self):
         items = B.builds()
         self.assertEqual([m for m, _ in items], P.PREVIEWS)

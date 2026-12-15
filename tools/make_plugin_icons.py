@@ -52,7 +52,7 @@ SPECS = {
                   "bg": (0.94, 0.95, 0.97, 1.0)},
     "touchproof": {"file": "touchproof.png", "mode": "fit", "pad": 6, "large": 4,
                    "bg": (0.94, 0.94, 0.96, 1.0)},
-    "touchmeasure": {"file": "touchmeasure.png", "mode": "fit", "pad": 6, "native": True,
+    "touchmeasure": {"file": "touchmeasure.png", "mode": "fit", "pad": 6, "large": 4,
                      "bg": (0.92, 0.95, 0.93, 1.0)},
 }
 
