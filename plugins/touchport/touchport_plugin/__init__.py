@@ -9,10 +9,11 @@ from . import layout as L
 from . import window as W
 from . import workspace as Space
 from . import workspace_view as WV
+from . import studio_view as Studio
 from .library import Library
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 WIDTH, HEIGHT = 430, 306
 ACCENT = 0x2768DE
 LABELS = ("原尺寸", "铺满", "左半屏", "右半屏", "上半屏", "下半屏")
@@ -106,6 +107,7 @@ class MDPTouchPort(A.NSObject):
         self.paired = self.picking_second = False
         self.workspace = False
         self.desk = WV.Desk()
+        self.editor = None
         self.second = None
         self.target = "tablet"
         self.snapshot = None
@@ -120,7 +122,7 @@ class MDPTouchPort(A.NSObject):
 
     @property
     def unsaved(self):
-        return self.desk.dirty
+        return bool(self.desk.dirty or self.editor and self.editor.model.dirty)
 
     @objc.python_method
     def build(self):
@@ -260,6 +262,9 @@ class MDPTouchPort(A.NSObject):
         if self.task:
             return
         layout = SDK.dp_layout()
+        if self.editor:
+            self.editor.update(layout)
+            return
         if self.workspace:
             if self.snapshot != layout:
                 self.history.clear()
@@ -292,7 +297,10 @@ class MDPTouchPort(A.NSObject):
             self.history.clear()
             self.desk.gather = False
         self.message = ""
-        self.refresh(layout, W.front())
+        if self.editor:
+            self.editor.update(layout)
+        else:
+            self.refresh(layout, None if self.workspace else W.front())
         if not getattr(self, "_placed", False):
             self.win.center()
             self._placed = True
@@ -301,6 +309,8 @@ class MDPTouchPort(A.NSObject):
     @objc.python_method
     def hide(self):
         self.stop_timer()
+        if self.editor:
+            self.editor.model.cancel()
         if self.win:
             self.win.orderOut_(None)
         if self.on_hide:
@@ -313,6 +323,8 @@ class MDPTouchPort(A.NSObject):
     @objc.python_method
     def close(self):
         self.stop_timer()
+        if self.editor:
+            self.editor.detach()
         self.history.clear()
         self.selected = self.displayed = self.second = None
         self.offerings = []
@@ -376,10 +388,24 @@ class MDPTouchPort(A.NSObject):
     def chooseWorkspace_(self,sender):
         self.desk.choice = sender.tag()
 
+    def design_(self,sender):
+        if self.editor and not self.task:
+            self.editor.action(sender)
+
     def performAction_(self, sender):
-        if self.task or sender.isHidden() or not sender.isEnabled():
+        if self.task or self.editor or sender.isHidden() or not sender.isEnabled():
             return
         key = str(sender.identifier())
+        if key=="design" and self.workspace and sender==self.controls["design"]:
+            try:
+                self.editor = Studio.Editor(self,MDPTouchPortButton,SDK.dp_layout())
+                self.editor.show()
+            except Exception as exc:
+                if self.editor:
+                    self.editor.detach()
+                self.message = str(exc) if isinstance(exc,L.Refused) else "无法打开分屏设计。"
+                self.refresh(self.snapshot,None)
+            return
         if key in ("pick","pick2"):
             self.pick(sender)
             return

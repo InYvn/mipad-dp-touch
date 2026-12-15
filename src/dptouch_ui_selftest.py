@@ -127,7 +127,16 @@ def verify_preview_files(pid, mod, ctl):
             assert mod.Library(tmp).plans=={"练习":plan}
             book.delete("练习")
             assert not mod.Library(tmp).plans
-        return "two-window geometry + saved workspace round trip"
+        studio = mod.Studio.D.Studio(mod.Space.Plan(),None)
+        line, = mod.Studio.D.dividers(studio.tiles)
+        before = studio.tiles
+        studio.begin("divider",line.center,line)
+        studio.cycle()
+        studio.commit()
+        assert studio.tiles!=before
+        studio.history(True)
+        assert studio.tiles==before and not studio.complete
+        return "two-window geometry + saved workspace round trip + offline divider"
     if pid not in ("touchink","touchstage"):
         return ""
     pen = mod.I.Pen()

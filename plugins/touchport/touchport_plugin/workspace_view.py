@@ -5,6 +5,7 @@ import dptouch_sdk as SDK
 from . import _chrome as C
 from . import layout as L
 from . import workspace as S
+from . import designer as D
 from . import window as W
 from .library import Library
 
@@ -83,6 +84,8 @@ class Desk:
         self.keys = set()
         self.choice = None
         self.options = ()
+        self.portrait = False
+        self.sample = None
         self.reset()
 
     def reset(self,name=None):
@@ -108,8 +111,10 @@ class Desk:
 
     def build(self,add,controls):
         before = set(controls)
-        add("plans","新工作区",(17,461,275,38),"picker")
-        add("new","新建",(297,461,70,38))
+        add("plans","新工作区",(17,461,182,38),"picker")
+        add("new","新建",(204,461,57,38))
+        add("design","分屏设计…",(266,461,102,38))
+        controls["design"].setToolTip_("自由拖动分区、调整分隔线。未接平板也可编辑。")
         add("more","管理工作区",(373,461,40,38))
         controls["more"].symbol = "ellipsis"
         for i in range(S.LIMIT):
@@ -129,6 +134,7 @@ class Desk:
     def refresh(self,layout,controls,busy):
         self.drag = self.hover = None
         self.preview,self.areas = (),{}
+        self.sample = None
         count = len(self.plan.members)
         ready = False
         try:
@@ -143,11 +149,16 @@ class Desk:
                 info = "有窗口重叠，可用「自动平铺」分开。"
         except L.Refused as e:
             info = str(e)
+            if not ready and count:
+                sample = D.Studio(self.plan,None,self.portrait)
+                if not sample.warning:
+                    self.sample = sample
         writable = not busy and not self.gather
         name = (self.name or "新工作区") + ("  ·  未保存" if self.dirty else "")
         C.state(controls["plans"],caption=name,enabled=bool(writable and self.book and self.book.plans))
         controls["plans"].setToolTip_("选择已保存的工作区" if not self.name else self.name)
         C.state(controls["new"],enabled=bool(writable and (self.name or count)))
+        C.state(controls["design"],enabled=writable)
         C.state(controls["more"],enabled=bool(writable and self.name))
         for i in range(S.LIMIT):
             row,remove = controls[f"entry{i}"],controls[f"remove{i}"]
@@ -193,8 +204,13 @@ class Desk:
                 C.box(C.R(x+39,370,116,28),8,color)
                 C.text(f"松开放置 {self.drag+1} 号",C.R(x+39,370,116,28),12,bold=True,
                        color=C.rgb(0xFFFFFF),align="center")
+        elif self.sample:
+            # Example rectangles stay out of the Apply / Gather path.
+            preview = tuple((t.side,t.rect) for t in self.sample.tiles)
+            _miniature(18,"示例 Mac","mac",self.sample.areas["mac"],preview)
+            _miniature(216,"示例平板","tablet",self.sample.areas["tablet"],preview)
         else:
-            C.text("请接入平板并切换到扩展桌面",C.R(20,325,390,112),13,color=dim,align="center")
+            C.text("未连接时可先点「分屏设计…」",C.R(20,325,390,112),13,color=dim,align="center")
         if not self.plan.members:
             C.symbol("rectangle.stack.badge.plus",C.R(180,235,70,43),27,dim)
             C.text("记录常用的双屏布局",C.R(19,204,392,26),14,bold=True,align="center")

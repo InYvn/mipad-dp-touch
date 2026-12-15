@@ -47,7 +47,7 @@ TOOLS = {
     "desk":Tool("平板摆放","rectangle.2.swap","选择平板的位置、字号与刷新率，先试用 15 秒。",
                 "左右 上下 显示器 档位 分辨率 位置 排列 缩放 屏幕组合 边缘 方向"),
     "touchport":Tool("窗口投送","macwindow","将窗口投到平板，保存多应用布局，拔线前收回。",
-                     "分屏 平铺 移动 工作区 摆放 找回 并排 多窗口"),
+                     "分屏设计 平铺 移动 工作区 摆放 找回 并排 多窗口 分隔线"),
     "audio":Tool("亮度与声音","speaker.wave.2","单独调暗平板，或让播放设备随连接切换。",
                  "背光 音频 输出 耳机 屏幕 发声 DDC HDMI","display",2),
     "pressure":Tool("笔感向导","scribble","用三笔调整轻重，试写对比后再保存。",
@@ -90,7 +90,7 @@ SECTIONS = {
     "check":("link","test","permissions"),
 }
 PLUGINS = frozenset(("touchport","touchtrace","touchstage","touchink","touchproof","touchview"))
-PRACTICE = frozenset(("touchstage","touchview","touchproof","touchtrace","pressure","desk","pad"))
+PRACTICE = frozenset(("touchstage","touchview","touchproof","touchtrace","touchport","pressure","desk","pad"))
 
 
 def group_for(key):
@@ -182,6 +182,8 @@ def resolve(key,state,*,plugin="",paired=False):
         if state.pad and key!="touchtrace":
             return Action("","数位板使用中","请先结束数位板模式。",False)
         if state.screen!="extended" or not state.running:
+            if key=="touchport":
+                return Action("open","在 Mac 试用","可在「工作区 → 分屏设计」离线排版。")
             if key in PRACTICE:
                 return Action("open","在 Mac 试用","可先用内置练习。连接后再试平板上的操作。")
             return Action("open","打开插件","在独立的平板扩展屏上使用，打开后检查设备。")
