@@ -202,6 +202,27 @@ class PreviewTests(unittest.TestCase):
             X.toggle(self.app,"touchstage",stage)
             stage.toggle.assert_called_once()
 
+    def test_digitizer_allows_only_the_passive_light_table(self):
+        with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchtrace","touchink")]):
+            trace = Mock(is_visible=False,choosing=False)
+            ink = Mock(is_visible=False)
+            self.app._digitizer_ui = Mock(routing=True)
+            self.app._plug_ctls = dict(touchtrace=trace,touchink=ink)
+            X.toggle(self.app,"touchtrace",trace)
+            trace.toggle.assert_called_once()
+            self.app._warn.assert_not_called()
+            trace.is_visible = True
+            X.toggle(self.app,"touchink",ink)
+            self.app._digitizer_ui = None
+            trace.choosing = True
+            X.toggle(self.app,"touchink",ink)
+            ink.toggle.assert_not_called()
+            trace.hide.assert_not_called()
+            trace.choosing = False
+            ink.toggle.side_effect = lambda:setattr(ink,"is_visible",True)
+            X.toggle(self.app,"touchink",ink)
+            trace.hide.assert_called_once()
+
 
 class CatalogTests(unittest.TestCase):
     def test_deterministic_zip_and_bundled_pins(self):

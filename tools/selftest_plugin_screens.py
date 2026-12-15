@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import dptouch_plugin_screens as S
 import dptouch_sdk as SDK
 import dptouch_pro_pen as PP
+import dptouch_digitizer as D
+import dptouch_arrangement as ARR
 import Quartz as Q
 
 
@@ -80,6 +82,31 @@ class ReadOnlyTests(unittest.TestCase):
         event.subtype.side_effect = AssertionError("stationary tablet events do not require a mouse subtype")
         event.pressure.side_effect = [.41]
         self.assertAlmostEqual(SDK.pen_pressure(event),.41)
+
+    def test_pen_geometry_bound_to_current_host_guide_only(self):
+        layout = S.resolve([MAC,PAD],SCREENS,10)
+        self.assertIs(S._pen_surface(layout,None,None),layout)
+        pair = ARR.Layout(10,20,(1512,982),(1704,1136),(-1704,-154),(0,0))
+        source = D.Binding(pair,90,103,97.,(),())
+        plan = D.Plan(source,(334,50,1000,830),60)
+        panel = SimpleNamespace(routing=True,plan=plan)
+        engine = Mock()
+        engine.active_digitizer.return_value = plan
+        got = S._pen_surface(layout,panel,engine)
+        self.assertEqual(got["pen_area"],dict(view=plan.guide,size=(1000,830),turn=270))
+        self.assertNotIn("pen_area",layout)
+        for missing in (None,dict(layout,tablet=30),dict(layout,mirrored=True),
+                        dict(layout,screens=[SCREENS[1],SCREENS[0]],mirrored=True)):
+            self.assertIsNone(S._pen_surface(missing,panel,engine))
+        for change in (dict(frame=(0,0,1704,1136)),dict(rotation=90)):
+            changed = copy.deepcopy(layout)
+            changed["screens"][1].update(change)
+            self.assertIsNone(S._pen_surface(changed,panel,engine))
+        panel.picker = object()
+        self.assertIsNone(S._pen_surface(layout,panel,engine))
+        panel.picker = None
+        engine.active_digitizer.return_value = D.Plan(source,plan.region,plan.percent)
+        self.assertIsNone(S._pen_surface(layout,panel,engine))
 
 
 if __name__ == "__main__":

@@ -90,7 +90,7 @@ def toggle(app, pid, ctl):
     if not PLUG.preview(pid) or ctl.is_visible:
         ctl.toggle()
         return
-    if getattr(getattr(app,"_digitizer_ui",None),"routing",False) is True:
+    if pid != "touchtrace" and getattr(getattr(app,"_digitizer_ui",None),"routing",False) is True:
         app._warn("数位板模式正在使用", "请先用平板下方的按钮或菜单栏结束数位板模式。")
         return
     visible = [(key,active) for key,active in app._plug_ctls.items()
@@ -100,7 +100,8 @@ def toggle(app, pid, ctl):
             app._warn("放映正在进行", "请先在双屏演示里结束放映，再打开其他屏幕插件。")
             return
         if ((key == "touchstage" and active.job) or (key == "touchport" and active.task)
-                or (key == "touchink" and active.exporting)):
+                or (key == "touchink" and active.exporting)
+                or (key == "touchtrace" and active.choosing)):
             app._warn("插件正在处理", "请等当前操作结束，再切换屏幕插件。")
             return
     ctl.toggle()

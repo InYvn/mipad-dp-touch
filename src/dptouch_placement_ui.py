@@ -117,6 +117,9 @@ def _blocker(app):
         return "请先结束双屏放映，再调整平板位置。"
     if getattr(port,"task",None):
         return "请等窗口投送完成。"
+    trace = plugins.get("touchtrace")
+    if getattr(trace,"live",False) or getattr(trace,"choosing",False):
+        return "请先收起透写底图，再调整平板位置。"
     if (getattr(stage,"job",None) or getattr(stage,"modal",False) or
             getattr(plugins.get("touchink"),"exporting",False)):
         return "请等批注或讲稿完成读写后再试用。"

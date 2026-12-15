@@ -104,7 +104,8 @@ def dp_layout():
 
     tablet 是物理屏 ID，drawing 是可绘制屏 ID。镜像时两者不同。
     screens 中的 frame / visible 使用 AppKit 坐标，work 使用辅助功能坐标。
-    每次返回独立快照，不提供宿主、窗口或 HID 对象。
+    数位板模式下另含 pen_area。view 为平板左上角归一化书写区，size 为目标宽高，
+    turn 是从目标画布到平板画面需顺时针转过的度数。每次返回独立快照。
     """
     from dptouch_plugin_screens import current
     return current(_PLUG.host())
