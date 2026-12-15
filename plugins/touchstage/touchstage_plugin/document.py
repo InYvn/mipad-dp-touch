@@ -74,6 +74,8 @@ def _allow_export(doc):
 
 
 class Deck:
+    whiteboard = False
+
     def __init__(self, path=DEMO):
         self.path = Path(path).resolve()
         self.title = "沿海慢行 · 练习稿" if self.path == DEMO.resolve() else self.path.stem
@@ -112,6 +114,13 @@ class Deck:
     def dirty(self):
         return self.snapshot() != self.saved
 
+    def exported(self,marks):
+        self.saved = marks
+
+    def frozen_paper(self):
+        # The source PDF is immutable for the lifetime of this deck.
+        return self.paper
+
     def goto(self, index):
         if 0 <= index < len(self) and index != self.index:
             self.board.cancel()
@@ -126,9 +135,8 @@ class Deck:
             return
         # Include undo, redo and the last export, so repeating write/clear
         # across hundreds of pages can't accumulate an unbounded history.
-        used = set()
-        for b, saved in zip(self.boards, self.saved):
-            used.update(saved)
+        used = {s for page in self.saved for s in page}
+        for b in self.boards:
             used.update(b.strokes)
             for group in (*b.past, *b.future):
                 used.update(group)
@@ -167,7 +175,8 @@ class HeldPage:
     def __init__(self, deck):
         self.index = deck.index
         self.sizes = deck.sizes
-        self.paper = deck.paper
+        self.paper = deck.frozen_paper()
+        self.whiteboard = deck.whiteboard
         board = I.Board()
         board.strokes = deck.board.strokes
         self.boards = {self.index:board}
@@ -191,7 +200,7 @@ class PageCache:
             return
         factor = min(max(1,scale), 4096/max(w,h), math.sqrt(4_000_000/(w*h)))
         iw, ih = max(1,round(w*factor)), max(1,round(h*factor))
-        key = deck, index, iw, ih
+        key = deck, getattr(deck,"revision",0), index, iw, ih
         if self.key != key:
             self.reset()
             raster = Q.CGBitmapContextCreate(None,iw,ih,8,iw*4,
@@ -219,7 +228,7 @@ def _target(path, deck, suffix=".pdf"):
         return None
     identity = info.st_dev, info.st_ino
     if (not stat.S_ISREG(info.st_mode) or identity == deck.identity or
-            (deck.path.exists() and deck.path.samefile(path))):
+            (deck.path is not None and deck.path.exists() and deck.path.samefile(path))):
         raise ValueError("不能覆盖原稿，请使用新文件名。")
     return identity, info.st_mtime_ns, info.st_size
 
@@ -274,6 +283,7 @@ class Export:
         self.path = Path(path).absolute()
         self.target = _target(self.path, deck)
         self.marks = deck.snapshot()
+        self.revision = getattr(deck,"revision",0)
         self.index = 0
         self.ctx = None
         fd, name = tempfile.mkstemp(prefix=".mipad-stage-", suffix=".pdf", dir=self.path.parent)
@@ -304,6 +314,8 @@ class Export:
         if self.ctx is None:
             raise ValueError("导出已经结束。")
         try:
+            if self.revision != getattr(self.deck,"revision",0):
+                raise ValueError("页面布局已更新，请重新导出。")
             area = (0,0,*self.deck.sizes[self.index])
             Q.CGContextBeginPage(self.ctx,Q.CGRectMake(*area))
             try:
@@ -325,7 +337,7 @@ class Export:
             if _target(self.path,self.deck) != self.target:
                 raise ValueError("目标文件发生变化，已停止导出。")
             os.replace(self.temp, self.path)
-            self.deck.saved = self.marks
+            self.deck.exported(self.marks)
             return True
         except Exception:
             self.cancel()

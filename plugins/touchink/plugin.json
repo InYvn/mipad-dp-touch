@@ -3,7 +3,7 @@
   "name": "屏幕批注",
   "brand": "TouchInk",
   "entry": "touchink_plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": 1,
   "min_host": "2.4.1",
   "symbol": "pencil.tip",

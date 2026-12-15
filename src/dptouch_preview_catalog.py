@@ -27,44 +27,45 @@ PREVIEWS = [
     },
     {
         "access": "仅在你打开后覆盖平板的可用画面。无需截屏，可手动导出透明 PNG 或保存、打开不含底图的笔迹文件。",
-        "asset": "touchink-plugin-0.1.0.zip",
+        "asset": "touchink-plugin-0.2.0.zip",
         "blurb": "在平板画面上标记重点，切换穿透继续操作，可导出透明笔迹。",
         "brand": "TouchInk",
         "entry": "touchink_plugin",
         "files": {
-            "plugin.json": "6a413aba8630ca7747993661ac2a3e9bb3dd4edda488de41983244e04ce7132a",
-            "touchink_plugin/__init__.py": "1364f6a4940463de5f84435c719d4cd5c632213dc084c12877c371602383999a",
+            "plugin.json": "929824e8c33fbceb89fce341c761022402a32be1e5aab702564838472fb43e82",
+            "touchink_plugin/__init__.py": "cf6535c6b40d46dca897f36f72a3eb66ec7f6cacc0a71356401f40b7230f8fb4",
             "touchink_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
-            "touchink_plugin/_draft.py": "4aa122ab8f5b47147d7bcb539f741dfe5357d23ef0dbe95621bb914ee667b311",
+            "touchink_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchink_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
-            "touchink_plugin/_paint.py": "433d813bb30db2562e5ffc982724d96cfb6be597f7d52855501a0be64d10a9fd",
+            "touchink_plugin/_paint.py": "0c14f22a4676891298600e8d0af0d1b12baaa5a52d958f993b414d1a11e10dec",
             "touchink_plugin/_toolbar.py": "056b88f9db3267674092555c36145bc9c8bf495bb390c6a6111e7b08cefffff5",
             "touchink_plugin/views.py": "1e49cad8223f732771762b537bc909df04d9d02e5199e972061efde654daab5e"
         },
         "id": "touchink",
         "min_host": "2.4.1",
         "name": "屏幕批注",
-        "sha256": "77a1b79ac2681ce27d7f2075349ede59ba15f354fdbe76610c340f925e8bc221",
-        "size": 55383,
+        "sha256": "75c7fe97083e630c86bfa263f4ba541ba4995a4cac1f02e2a74b633be060132e",
+        "size": 56100,
         "source": "preview",
         "symbol": "pencil.tip",
-        "version": "0.1.0"
+        "version": "0.2.0"
     },
     {
         "access": "读取你选择的 PDF、笔迹文件和内置练习稿。确认后再放映。可手动保存独立笔迹或带批注的 PDF 副本。",
-        "asset": "touchstage-plugin-0.1.0.zip",
+        "asset": "touchstage-plugin-0.2.0.zip",
         "blurb": "用平板或 Mac 控场，观众屏显示当前页和批注。支持单屏预演。",
         "brand": "TouchStage",
         "entry": "touchstage_plugin",
         "files": {
-            "plugin.json": "4aa4de7b8664cd19d05ea5fc8a03db1a2d2b96cdabe9860ca01749cf3b2d7487",
-            "touchstage_plugin/__init__.py": "14145332640e2f8ceb5e8e56fa89846ac3879f85ab554f6ca82de3db65bc750a",
+            "plugin.json": "145a50b6c24427b70c495ea8fbbbd023b2e26bd83d9e519fed3b102066710b90",
+            "touchstage_plugin/__init__.py": "e26a38d21586b8e11644bb9910fd7052980d25fc9fb2301d3290dcfeb0dfd98a",
             "touchstage_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
-            "touchstage_plugin/_draft.py": "4aa122ab8f5b47147d7bcb539f741dfe5357d23ef0dbe95621bb914ee667b311",
+            "touchstage_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchstage_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
-            "touchstage_plugin/_paint.py": "433d813bb30db2562e5ffc982724d96cfb6be597f7d52855501a0be64d10a9fd",
+            "touchstage_plugin/_paint.py": "0c14f22a4676891298600e8d0af0d1b12baaa5a52d958f993b414d1a11e10dec",
             "touchstage_plugin/_toolbar.py": "056b88f9db3267674092555c36145bc9c8bf495bb390c6a6111e7b08cefffff5",
-            "touchstage_plugin/document.py": "b484830916f61251a0e386fb0bac5cfdc82be0127d5748e75e637ea359bd9dd0",
+            "touchstage_plugin/document.py": "49acae2389ecabe865d84758b660a34e3a5b9a0644508094a5026e9d5be0617d",
+            "touchstage_plugin/notebook.py": "433179dbc0d7cc2d11c814f5156246da673c06f9841c1c88749dfa8e5b6b9083",
             "touchstage_plugin/practice.pdf": "0287205899ce589a9ce2291f0b25b71f4f4237960d9429341e8953b7b7bf5a8c",
             "touchstage_plugin/session.py": "e97d9ee66d3b5183f6a51684f9e7908d7c9d3165e4478306e82555048d4abddb",
             "touchstage_plugin/views.py": "592e4f031523e418ef0a05373667583831627d543dbd7745b1bd1f06b8e55433"
@@ -72,10 +73,10 @@ PREVIEWS = [
         "id": "touchstage",
         "min_host": "2.4.1",
         "name": "双屏演示",
-        "sha256": "e73baca872175ad1cd8cd2c20b18a55a26e31ca756ced6528cc9454abb90dbc7",
-        "size": 123618,
+        "sha256": "29cfa4809d98f91f6f3ccb65998dfb0f4dce4e4eca2ee497a03f5b5fef64fbda",
+        "size": 133606,
         "source": "preview",
         "symbol": "play.rectangle",
-        "version": "0.1.0"
+        "version": "0.2.0"
     }
 ]

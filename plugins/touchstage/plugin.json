@@ -3,7 +3,7 @@
   "name": "双屏演示",
   "brand": "TouchStage",
   "entry": "touchstage_plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": 1,
   "min_host": "2.4.1",
   "symbol": "play.rectangle",

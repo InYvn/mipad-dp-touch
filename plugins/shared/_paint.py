@@ -257,7 +257,7 @@ def save_location(default, kind, message):
     return None
 
 
-def write_file(path, data):
+def write_file(path, data, *, verify=None):
     """Commit only a complete, nonempty export to the selected path."""
     if not data:
         raise ValueError("无法写入空文件")
@@ -267,6 +267,8 @@ def write_file(path, data):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        if verify:
+            verify()
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):

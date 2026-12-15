@@ -250,6 +250,166 @@ class Document(unittest.TestCase):
             self.assertTrue(d.board.strokes)
 
 
+class NotebookTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.board = mod.N.Notebook()
+        self.file = self.root/"课中推演.mdpboard"
+        self.pdf = self.root/"发给学生.pdf"
+
+    def test_explicit_whiteboard_save_is_independent_of_pdf_export(self):
+        d = self.board
+        self.assertFalse(d.dirty)
+        for i,style in enumerate(mod.N.PAPERS):
+            if i:
+                d.insert()
+            d.style(paper=style,shape=tuple(mod.N.FORMATS)[i%3])
+            draw(d,(94,110),(470,110),"line")
+        self.assertTrue(d.dirty)
+        job = D.Export(d,self.pdf)
+        for i in range(len(d)):
+            self.assertEqual(job.step(),i==len(d)-1)
+        self.assertTrue(d.dirty)
+        copy = D.Deck(self.pdf)
+        self.assertEqual(copy.sizes,d.sizes)
+        for i in range(len(d)):
+            frame = raster(copy,i)
+            self.assertGreater(frame(300,110)[1],155)
+            self.assertLess(frame(300,110)[0],60)
+        self.assertLess(max(raster(copy,4)(12,12)),60)
+        d.save(self.file)
+        self.assertFalse(d.dirty)
+        self.assertNotIn(b"PDF-",self.file.read_bytes())
+        self.assertNotIn(str(self.root).encode(),self.file.read_bytes())
+        incoming = mod.N.Notebook.load(self.file)
+        self.assertFalse(incoming.dirty)
+        self.assertEqual(incoming.sheets,d.sheets)
+        self.assertEqual(mod.T.Draft.encode(incoming.surface,incoming.boards),self.file.read_bytes())
+        incoming.board.edit("clear")
+        self.assertTrue(incoming.dirty)
+        incoming.board.edit("undo")
+        self.assertFalse(incoming.dirty)
+
+    def test_empty_pages_round_trip_but_overlay_still_requires_ink(self):
+        d = self.board
+        d.style(paper="b")
+        d.insert()
+        d.style(paper="d",shape="p")
+        d.save(self.file)
+        self.assertEqual(mod.N.Notebook.load(self.file).sheets,d.sheets)
+        with self.assertRaises(ValueError):
+            mod.T.Draft.encode(mod.T.Draft.overlay((1200,800)),[I.Board()])
+        alias = self.root/"ink.mdpink"
+        alias.write_bytes(self.file.read_bytes())
+        with self.assertRaises(ValueError):
+            mod.T.Draft.load(alias,mod.T.Draft.overlay((1200,800)))
+
+    def test_held_page_survives_move_delete_restyle_and_drawing(self):
+        d = self.board
+        cache = D.PageCache()
+        d.insert()
+        d.style(paper="b")
+        draw(d,(120,65),(460,65),"line")
+        h = D.HeldPage(d)
+        dark = raster(d,1,cache)(20,20)
+        self.assertLess(max(dark),60)
+        d.style(paper="n")
+        self.assertEqual(raster(d,1,cache)(20,20),(255,255,255))
+        d.board.edit("clear")
+        self.assertTrue(d.reorder(-1))
+        d.remove()
+        self.assertTrue(h.whiteboard)
+        self.assertEqual(h.index,1)
+        frozen = raster(h,1,cache)
+        self.assertEqual(frozen(20,20),dark)
+        self.assertGreater(frozen(300,65)[1],155)
+        self.assertEqual(len(d),1)
+        self.assertFalse(d.dirty)
+
+    def test_copy_history_order_and_no_stretching(self):
+        d = self.board
+        draw(d,(0,90),(520,110))
+        original = d.board
+        with self.assertRaises(ValueError):
+            d.style(shape="p")
+        d.insert(duplicate=True)
+        self.assertIsNot(original,d.board)
+        self.assertIsNot(original.strokes[0],d.board.strokes[0])
+        d.board.edit("clear")
+        self.assertTrue(original.strokes)
+        with self.assertRaises(ValueError):
+            d.style(shape="p")
+        d.insert()
+        d.style(shape="p")
+        self.assertEqual(d.sizes[-1],(768,1024))
+        self.assertTrue(d.reorder(-1))
+        self.assertEqual(d.sizes[1],(768,1024))
+        d.remove()
+        d.remove()
+        self.assertIs(d.board,original)
+        with self.assertRaises(ValueError):
+            d.remove()
+        self.assertFalse(d.reorder(-1))
+        self.assertFalse(d.reorder(1))
+
+    def test_hostile_or_incomplete_input_never_replaces_session(self):
+        d = self.board
+        draw(d,(0,0),(120,150))
+        d.save(self.file)
+        good = self.file.read_bytes()
+        for bad in (b"",b"[]\n",good[:-1],good+b"\n",good.replace(b"gw",b"bw"),
+                    good.replace(b"gw",b"zz"),good.replace(b'"board",1',b'"board",true'),
+                    good.replace(b'"board",1',b'"board",101'),good.replace(b'"board"',b'"pdf"'),
+                    good.replace(b"gw",b"gw"*2000)):
+            self.file.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                mod.N.Notebook.load(self.file)
+            self.assertTrue(d.board.strokes)
+        with self.assertRaisesRegex(ValueError,"更改"):
+            d.save(self.file)
+        self.assertNotEqual(good,self.file.read_bytes())
+
+    def test_interrupted_write_and_mid_export_edits(self):
+        d = self.board
+        d.save(self.file)
+        d.insert()
+        raw = self.file.read_bytes()
+        with patch.object(mod.N.os,"replace",side_effect=OSError("write failed")):
+            with self.assertRaises(OSError):
+                d.save(self.file)
+        self.assertEqual(raw,self.file.read_bytes())
+        self.assertTrue(d.dirty)
+        job = D.Export(d,self.pdf)
+        self.assertFalse(job.step())
+        d.style(paper="r")
+        with self.assertRaises(ValueError):
+            job.step()
+        self.assertEqual(list(self.root.iterdir()),[self.file])
+        alias = self.root/"alias.mdpboard"
+        alias.symlink_to(self.file)
+        for action in (d.save,mod.N.Notebook.load):
+            with self.assertRaises(ValueError):
+                action(alias)
+        self.assertEqual(self.file.read_bytes(),raw)
+
+    def test_limits_and_independent_totals_for_duplicate_pages(self):
+        d = self.board
+        draw(d,(120,80),(600,81))
+        with patch.object(mod.N.Draft,"MAX_POINTS",3):
+            with self.assertRaises(ValueError):
+                d.insert(duplicate=True)
+        for _ in range(99):
+            d.insert()
+        with self.assertRaises(ValueError):
+            d.insert()
+        self.assertEqual(len(d),100)
+        d.save(self.file)
+        self.assertEqual(len(mod.N.Notebook.load(self.file)),100)
+        with patch.object(D,"MAX_POINTS",3):
+            d.begin(I.Pen(),(1280,720),(70,90),None,0)
+            self.assertFalse(d.board.draft)
+
+
 class Policy(unittest.TestCase):
     def test_guard(self):
         a,b = S.pair(LAYOUT)

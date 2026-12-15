@@ -8,10 +8,11 @@ from . import _ink as I
 from . import _paint as Paint
 from . import _toolbar as T
 from . import document as D
+from . import notebook as N
 from . import session as S
 from . import views as V
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 class MDPTouchStage(A.NSObject):

@@ -9,7 +9,7 @@ from . import _paint as Paint
 from . import _toolbar as T
 from . import views as V
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def drawing_screen(layout):

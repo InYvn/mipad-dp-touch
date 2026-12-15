@@ -1,4 +1,4 @@
-"""Portable .mdpink ink only. No screenshot, PDF body, file path or device ID.
+"""Portable .mdpink ink and .mdpboard pages. No screenshot, PDF body or path.
 
 One UTF-8 JSON array per line. A tiny header binds a draft to the PDF bytes
 or to an overlay's aspect ratio. Read incrementally, validate into new boards
@@ -52,7 +52,7 @@ def encode(surface,boards):
             if len(row)>MAX_LINE:
                 raise ValueError("有一笔过长，无法保存。")
             out.extend(row)
-    if not n:
+    if not n and surface[0]!="board":
         raise ValueError("请先写下需要保存的批注。")
     # A truncated file must not look like a valid shorter set of marks.
     out.extend(_line(["end",n,hashlib.sha256(out).hexdigest()]))
@@ -79,10 +79,13 @@ def _check(row,expected):
         raise ValueError(INVALID)
     kind,count,identity = row[2:]
     if kind!=expected[0]:
-        raise ValueError("屏幕笔迹和 PDF 笔迹不能混用，请在原插件中打开。")
+        raise ValueError("文件类型不符，请在原工具中打开。")
     if kind=="pdf":
         if count!=expected[1] or identity!=expected[2]:
             raise ValueError("这份笔迹属于另一份 PDF，请先打开保存时使用的原稿。")
+    elif kind=="board":
+        if type(identity) is not str or (count,identity)!=expected[1:]:
+            raise ValueError("白板纸张信息有误。")
     elif (kind!="overlay" or count!=1 or type(identity) is not int or
           abs(identity-expected[2]) > max(1,expected[2]//200)):
         raise ValueError("平板画面比例不同，请恢复保存时的方向和显示档位。")
@@ -103,7 +106,7 @@ def _decode(stream,surface):
             raise ValueError(INVALID)
         row = _array(raw)
         if row and row[0]=="end":
-            if (not n or len(row)!=3 or type(row[1]) is not int or row[1]!=n
+            if ((not n and surface[0]!="board") or len(row)!=3 or type(row[1]) is not int or row[1]!=n
                     or row[2]!=digest.hexdigest() or stream.read(1)):
                 raise ValueError(INVALID)
             break
@@ -134,6 +137,17 @@ def _decode(stream,surface):
     for board,marks in zip(boards,per_page):
         board.strokes = tuple(marks)
     return boards
+
+
+def board_pages(stream,parse_paper):
+    """Read paper types before allocating pages. Validate all ink and the digest."""
+    row = _array(stream.readline(1024))
+    if (len(row)!=5 or row[2]!="board" or type(row[3]) is not int
+            or not 1<=row[3]<=MAX_PAGES or type(row[4]) is not str):
+        raise ValueError("请选择可编辑的双屏白板文件。")
+    paper = parse_paper(row[3],row[4])
+    stream.seek(0)
+    return paper,_decode(stream,tuple(row[2:]))
 
 
 def load(path,surface):
