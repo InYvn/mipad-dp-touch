@@ -9,6 +9,7 @@ from . import _toolbar as T
 from . import document as D
 from . import focus as F
 from . import notes as Notes
+from . import outline as O
 from . import step_views as SV
 
 ACCENT = 0x6654CF
@@ -161,8 +162,9 @@ class MDPStageWorkspace(A.NSView):
         C.text(ctl.status(),C.R(edge_x,h-54,title_end-edge_x,20),11.5,
                color=accent if ctl.live and not night else quiet)
         text = g["text"]
-        upcoming = ctl.deck.index+1 < len(ctl.deck)
-        caption = (f"下一页  {ctl.deck.index+2:02d}" if upcoming else
+        following = O.neighbor(ctl.deck,1)
+        upcoming = following is not None
+        caption = (f"下一页  {following+1:02d}" if upcoming else
                    "加一页" if ctl.can_append() else "已到最后一页")
         linked = bool(ctl.deck.personal and ctl.live and not ctl.focus.active)
         if linked:
@@ -188,8 +190,9 @@ class MDPStageWorkspace(A.NSView):
             C.text(tip,C.R(*text["hint"]),11,color=quiet,align="center")
         if "marked" in g["controls"]:
             x,y,w,_ = g["controls"]["marked"]
+            pos,count = O.position(ctl.deck)
             C.box(C.R(x+3,y-13,w-6,4),2,C.rgb(0x8D8FA8,.18))
-            C.box(C.R(x+3,y-13,max(4,(w-6)*(ctl.deck.index+1)/len(ctl.deck)),4),2,
+            C.box(C.R(x+3,y-13,max(4,(w-6)*(pos+1)/count),4),2,
                   C.rgb(0x9A91FF if night else ACCENT))
 
 
@@ -204,7 +207,10 @@ class MDPStagePage(A.NSView):
 
     @objc.python_method
     def page_index(self,deck):
-        return deck.index+int(self.role=="thumb" and not self.owner.focus.active and not self.owner.cues.active)
+        if self.role=="thumb" and not self.owner.focus.active and not self.owner.cues.active:
+            target = O.neighbor(deck,1)
+            return target if target is not None else len(deck)
+        return deck.index
 
     @objc.python_method
     def content(self):

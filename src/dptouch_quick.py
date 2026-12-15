@@ -57,7 +57,7 @@ TOOLS = {
     "touchtrace":Tool("透写台","square.on.square","叠放参考图，在下方的绘图应用里临摹。",
                       "描图 透明 洋葱皮 模板 灯塔 底图 旋转 网格"),
     "touchstage":Tool("双屏演示","rectangle.on.rectangle.angled","边放映边写个人笔记，逐步揭晓答案或切换白板。",
-                      "分步 讲课 教学 白板 PDF 讲稿 批注 黑屏 计时 笔记 定格 观众 作业 双指控页 翻页 取字 手写识别 OCR"),
+                      "分步 讲课 教学 白板 PDF 讲稿 批注 黑屏 计时 笔记 定格 观众 作业 双指控页 翻页 取字 手写识别 OCR 总览 缩略图 清单 编排"),
     "touchink":Tool("屏幕批注","pencil.tip.crop.circle","直接在平板画面上圈画，按页整理和导出笔迹。",
                     "聚光灯 书写 画箭头 标记 草稿 复制 手写 PNG 摘录 取字 手写识别 OCR"),
     "mirror":Tool("方向与镜像","rectangle.on.rectangle","对齐横竖屏，试用主屏镜像或测量画面黑边。",

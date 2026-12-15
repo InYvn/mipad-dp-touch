@@ -4,6 +4,7 @@ import dptouch_sdk as SDK
 from . import _chrome as C
 from . import focus as F
 from . import hand_guide as G
+from . import outline as O
 
 
 class Hands:
@@ -118,8 +119,8 @@ class Hands:
                 ctl.refresh()
                 return
             deck,focus = ctl.deck,ctl.focus
-            text = {"next":"抬手到下一页" if deck.index+1<len(deck) else "已到最后一页",
-                    "prev":"抬手到上一页" if deck.index else "已到第一页",
+            text = {"next":"抬手到下一页" if O.neighbor(deck,1) is not None else "已到最后一页",
+                    "prev":"抬手到上一页" if O.neighbor(deck,-1) is not None else "已到第一页",
                     "in":f"抬手放大到 {focus.level+1} 倍",
                     "out":"抬手回到整页" if focus.level==2 else f"抬手缩小到 {focus.level-1} 倍",
                     "pan":"抬手移动讲者视野"}.get(reply.get("preview"),"")
@@ -142,8 +143,8 @@ class Hands:
         focus = ctl.focus
         if kind in ("prev","next"):
             if not focus.active:
-                index = ctl.deck.index+(1 if kind=="next" else -1)
-                if 0<=index<len(ctl.deck):
+                index = O.neighbor(ctl.deck,1 if kind=="next" else -1)
+                if index is not None:
                     ctl.go(index)
             return
         if (kind not in ("pan","in","out") or not focus.active and kind!="in"

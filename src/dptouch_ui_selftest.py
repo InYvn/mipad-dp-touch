@@ -249,7 +249,18 @@ def verify_preview_files(pid, mod, ctl):
                 assert guide.key=="zoom"
                 ctl.guideHands_(guide.buttons["exit"])
                 assert not ctl.hands.guide and not ctl.hands.active
-            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet + hand guide"
+            ctl.performAction_(ctl.controls["pages"])
+            atlas = ctl.atlas
+            for _ in range(3):
+                ctl.atlasTick_(atlas.timer)
+            assert len(atlas.cache)==3 and all(atlas.cache.values()) and not atlas.timer
+            ctl.atlasAction_(atlas.buttons["edit"])
+            atlas.sequence.setStringValue_("3, 2")
+            ctl.atlasAction_(atlas.buttons["read"])
+            ctl.atlasAction_(atlas.buttons["run"])
+            assert not ctl.atlas and source.order==(2,1) and source.index==2
+            assert ctl.thumb.page_index(source)==1
+            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet + hand guide + order"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

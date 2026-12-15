@@ -18,6 +18,7 @@ from . import _draft as Draft
 from . import _paint as Paint
 from . import focus as F
 from . import steps as Steps
+from . import outline as O
 
 MAX_BYTES = 96 * 1024 * 1024
 MAX_OUTPUT = 384 * 1024 * 1024
@@ -78,6 +79,7 @@ def _allow_export(doc):
 class Deck:
     whiteboard = False
     personal = False
+    order = ()
 
     def __init__(self, path=DEMO):
         self.path = Path(path).resolve()
@@ -139,7 +141,7 @@ class Deck:
                     b.future.clear()
 
     def goto(self, index):
-        if 0 <= index < len(self) and index != self.index:
+        if 0 <= index < len(self) and index != self.index and index in O.sequence(self):
             self.board.cancel()
             self.index = index
             return True
@@ -312,12 +314,14 @@ def _normalize_copy(path, count):
 
 
 class Export:
-    def __init__(self, deck, path):
+    def __init__(self, deck, path, *, order=None):
         if getattr(deck,"personal",False):
             raise ValueError("请使用单独的对照导出。")
         if not deck.exportable:
             raise ValueError("含表单、签名或受限制的 PDF 不支持导出。")
         self.deck = deck
+        self.order = tuple(range(len(deck))) if order is None else O.checked(order,len(deck))
+        self.sizes = tuple(deck.sizes[i] for i in self.order)
         self.path = Path(path).absolute()
         self.target = _target(self.path, deck)
         self.marks = deck.snapshot()
@@ -330,7 +334,7 @@ class Export:
         try:
             consumer = Q.CGDataConsumerCreateWithURL(A.NSURL.fileURLWithPath_(str(self.temp)))
             if consumer:
-                self.ctx = Q.CGPDFContextCreate(consumer,Q.CGRectMake(0,0,*deck.sizes[0]),None)
+                self.ctx = Q.CGPDFContextCreate(consumer,Q.CGRectMake(0,0,*self.sizes[0]),None)
             if not self.ctx:
                 raise OSError("无法创建 PDF。")
         except Exception:
@@ -354,28 +358,31 @@ class Export:
         try:
             if self.revision != getattr(self.deck,"revision",0):
                 raise ValueError("页面布局已更新，请重新导出。")
-            area = (0,0,*self.deck.sizes[self.index])
+            page = self.order[self.index]
+            area = (0,0,*self.sizes[self.index])
             Q.CGContextBeginPage(self.ctx,Q.CGRectMake(*area))
             try:
-                self.deck.paper(self.ctx,self.index,area)
+                self.deck.paper(self.ctx,page,area)
                 board = I.Board()
-                board.strokes = self.marks[self.index]
+                board.strokes = self.marks[page]
                 Paint.Renderer().draw(self.ctx,board,area,live=False)
             finally:
                 Q.CGContextEndPage(self.ctx)
             self.index += 1
             if self.temp.stat().st_size > MAX_OUTPUT:
                 raise ValueError("导出文件过大，请分段演示。")
-            if self.index < len(self.deck):
+            if self.index < len(self.order):
                 return False
             self._finish()
             if 0<self.temp.stat().st_size<=MAX_OUTPUT:
-                _normalize_copy(self.temp,len(self.deck))
+                _normalize_copy(self.temp,len(self.order))
             self._check()
             if _target(self.path,self.deck) != self.target:
                 raise ValueError("目标文件发生变化，已停止导出。")
             os.replace(self.temp, self.path)
-            self.deck.exported(self.marks)
+            # A partial copy cannot stand in for the original document's marks.
+            if len(self.order)==len(self.deck):
+                self.deck.exported(self.marks)
             return True
         except Exception:
             self.cancel()
@@ -386,9 +393,9 @@ class Export:
             raise ValueError("导出大小异常。")
         url = A.NSURL.fileURLWithPath_(str(self.temp))
         copy = Q.CGPDFDocumentCreateWithURL(url)
-        if not copy or Q.CGPDFDocumentGetNumberOfPages(copy) != len(self.deck):
+        if not copy or Q.CGPDFDocumentGetNumberOfPages(copy) != len(self.order):
             raise ValueError("导出的页数不完整。")
-        for i, size in enumerate(self.deck.sizes):
+        for i, size in enumerate(self.sizes):
             actual = dimensions(Q.CGPDFDocumentGetPage(copy,i+1))
             if any(abs(x-y) > .01 for x,y in zip(size,actual)):
                 raise ValueError("导出页面的尺寸异常。")

@@ -169,6 +169,8 @@ class Notebook(D.Deck):
         self._change(self.index,sheets,self.boards)
 
     def insert(self,*,duplicate=False):
+        if self.order:
+            raise ValueError("请先退出清单，再增加白板页。")
         if len(self)>=LIMIT:
             raise ValueError("一本白板最多 100 页，请先保存。")
         other = I.Board()
@@ -186,6 +188,8 @@ class Notebook(D.Deck):
         self._change(index,sheets,boards)
 
     def remove(self):
+        if self.order:
+            raise ValueError("请先退出清单，再移除白板页。")
         if len(self)<=1:
             raise ValueError("请至少保留一页白板。")
         sheets,boards = list(self.sheets),list(self.boards)
@@ -194,6 +198,8 @@ class Notebook(D.Deck):
         self._change(min(self.index,len(sheets)-1),sheets,boards)
 
     def reorder(self,delta):
+        if self.order:
+            raise ValueError("请先退出清单，再移动白板页。")
         i = self.index
         j = i+delta
         if delta not in (-1,1) or not 0<=j<len(self):
