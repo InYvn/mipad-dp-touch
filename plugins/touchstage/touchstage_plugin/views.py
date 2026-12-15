@@ -32,7 +32,7 @@ def layout(w,h):
         r[key] = cursor,h-51,width,36
         cursor -= 5 if compact else 8
     text = {}
-    if h > w*1.12 or w < 784:
+    if h > w*1.12 or w < 830:
         sh = 142 if h > 600 else 114
         card = 16,16,w-32,sh
         shelf = 16,26+sh,w-32,73
@@ -184,6 +184,8 @@ class MDPStagePage(A.NSView):
         index = deck.index + int(self.role == "thumb")
         ctx = A.NSGraphicsContext.currentContext().CGContext()
         self.cache.draw(ctx,deck,index,area,scale,live=self.role != "thumb" and deck is ctl.deck)
+        if self.role=="stage":
+            ctl.bar.selection.draw(ctx,self.cache.renderer,area)
         if self.role == "stage" and ctl.deck.board.notice:
             w,h = self.bounds().size
             width = min(w-10,330)

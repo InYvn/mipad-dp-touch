@@ -73,6 +73,8 @@ class MDPTouchInk(A.NSObject):
     @objc.python_method
     def refresh(self):
         self.bar.update(self.board, passing=self.passing, top=self.top)
+        self.bar.buttons["save"].setToolTip_("只导出选中的透明笔迹" if self.bar.selection.active
+                                            else "仅导出透明 PNG 笔迹")
         self.layer.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -146,6 +148,8 @@ class MDPTouchInk(A.NSObject):
     @objc.python_method
     def stop_draw(self):
         self.board.cancel()
+        if self.win:
+            self.bar.selection.abort()
         if self.timer:
             self.timer.invalidate()
             self.timer = None
@@ -153,6 +157,8 @@ class MDPTouchInk(A.NSObject):
     @objc.python_method
     def hide(self):
         self.layout = None
+        if self.win:
+            self.bar.selection.close()
         if self.overlay:
             self.overlay.setIgnoresMouseEvents_(True)
             self.overlay.orderOut_(None)
@@ -201,6 +207,17 @@ class MDPTouchInk(A.NSObject):
                 self.hide()
                 return
             self.stop_draw()
+        if self.bar.selection.active:
+            if kind=="end" and self.layout!=SDK.dp_layout():
+                self.hide()
+                return
+            self.bar.selection.pointer(kind,point,self.size)
+            if kind=="end":
+                self.refresh()
+            else:
+                self.layer.setNeedsDisplay_(True)
+            return
+        if kind=="begin":
             self.board.begin(self.bar.pen, self.size, point, SDK.pen_pressure(event), now)
         elif kind == "move":
             self.board.move(point, SDK.pen_pressure(event), now)
@@ -230,7 +247,7 @@ class MDPTouchInk(A.NSObject):
         self.refresh()
 
     def performAction_(self, sender):
-        if not self.layout or self.exporting:
+        if not self.layout or self.exporting or sender.isHidden() or not sender.isEnabled():
             return
         key = str(sender.identifier())
         if key == "close" or self.layout != SDK.dp_layout():
@@ -239,14 +256,15 @@ class MDPTouchInk(A.NSObject):
         self.stop_draw()
         if key == "pass":
             self.passing = not self.passing
+            self.bar.selection.close()
         elif key in ("save","draft"):
             self.export(draft=key=="draft")
             return
         elif key == "dock":
             self.top = not self.top
             self.place(drawing_screen(self.layout))
-        elif self.bar.perform(sender, self.board):
-            if key in I.TOOLS:
+        elif self.bar.perform(sender, self.board,self.size):
+            if key in I.TOOLS or key=="select":
                 self.passing = False
         if self.layout:
             self.overlay.setIgnoresMouseEvents_(self.passing)
@@ -258,6 +276,7 @@ class MDPTouchInk(A.NSObject):
             return
         self.exporting = True
         layout = self.layout
+        excerpt = self.bar.selection.marks if self.bar.selection.active else ()
         self.overlay.setIgnoresMouseEvents_(True)
         self.overlay.orderOut_(None)
         self.win.orderOut_(None)
@@ -269,6 +288,10 @@ class MDPTouchInk(A.NSObject):
                     self.saved_strokes = self.board.strokes
                     self.renderer = Paint.Renderer()
                     self.refresh()
+            elif excerpt:
+                path = Paint.save_location("手写摘录.png","png","只导出选中笔迹，背景透明，不含桌面。")
+                if path:
+                    Paint.write_file(path,T.Edit.cutout(excerpt,self.size))
             else:
                 path = Paint.save_location("屏幕批注.png", "png", "仅保存透明笔迹，不包含桌面画面。")
                 if path:

@@ -4,7 +4,7 @@ from pathlib import Path
 import random
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from preview_test_support import plugin
 
 
@@ -228,6 +228,144 @@ class InkTest(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()),[path])
             P.write_file(path,b"new")
             self.assertEqual(path.read_bytes(),b"new")
+
+
+class SelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.b = I.Board()
+        stroke(self.b,"pen",(80,80),(280,200))
+        stroke(self.b,"box",(400,270),(610,490))
+        stroke(self.b,"marker",(480,55),(680,55))
+        self.original = self.b.strokes
+        self.sel = mod.T.Edit.Selection()
+        self.act("select")
+
+    def act(self,key):
+        self.sel.action(key,self.b,SIZE)
+
+    def drag(self,start,end):
+        self.sel.pointer("begin",start,SIZE)
+        self.sel.pointer("move",end,SIZE)
+        self.sel.pointer("end",end,SIZE)
+
+    def test_containment_both_directions_tap_empty_and_topmost(self):
+        self.drag((722,240),(60,43))
+        self.assertEqual(self.sel.marks,(self.original[0],self.original[2]))
+        self.act("selNone")
+        self.drag((60,55),(261,250))
+        self.assertFalse(self.sel.marks)
+        self.drag((400,330),(402,330))
+        self.assertEqual(self.sel.marks,(self.original[1],))
+        self.act("selNone")
+        self.drag((556,358),(556,358))
+        self.assertFalse(self.sel.marks)
+        stroke(self.b,"line",(400,250),(400,420))
+        self.sel.sync(self.b)
+        self.drag((400,330),(401,329))
+        self.assertEqual(self.sel.marks,(self.b.strokes[-1],))
+
+    def test_only_release_commits_one_undo_and_preserves_pressure(self):
+        self.drag((65,62),(301,214))
+        self.sel.pointer("begin",(116,120),SIZE)
+        self.sel.pointer("move",(216,220),SIZE)
+        self.assertIs(self.b.strokes,self.original)
+        self.sel.abort()
+        self.sel.pointer("end",(216,220),SIZE)
+        self.assertIs(self.b.strokes,self.original)
+        self.drag((116,120),(216,220))
+        shifted = self.b.strokes
+        self.assertEqual(shifted[1:],self.original[1:])
+        for (x,y,p),(u,v,q) in zip(shifted[0].points,self.original[0].points):
+            self.assertAlmostEqual(x-u,100/800)
+            self.assertAlmostEqual(y-v,100/600)
+            self.assertEqual(p,q)
+        self.b.edit("undo")
+        self.sel.sync(self.b)
+        self.assertIs(self.b.strokes,self.original)
+        self.assertFalse(self.sel.marks)
+        self.b.edit("redo")
+        self.assertIs(self.b.strokes,shifted)
+
+    def test_transforms_are_bounded_and_serializable(self):
+        self.act("selAll")
+        for pt in ((-800,-900),(1952,1101),(0,980)):
+            minx,miny,maxx,maxy = mod.T.Edit.bounds(self.sel.marks,SIZE)
+            self.drag(((minx+maxx)/2,(miny+maxy)/2),pt)
+            for key in ("selShrink","selGrow","selGrow"):
+                self.act(key)
+                self.assertTrue(all(0<=x<=1 and 0<=y<=1 for s in self.b.strokes for x,y,_ in s.points))
+        for _ in range(75):
+            self.act("selShrink")
+        self.assertIn("最小",self.sel.hint)
+        for _ in range(75):
+            self.act("selGrow")
+        self.assertIn("最大",self.sel.hint)
+        surface = mod.T.Draft.overlay(SIZE)
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp)/"moved.mdpink"
+            file.write_bytes(mod.T.Draft.encode(surface,[self.b]))
+            incoming = mod.T.Draft.load(file,surface)[0]
+            self.assertEqual(len(incoming.strokes),3)
+        self.act("selDelete")
+        self.assertFalse(self.b.strokes or self.sel.marks)
+        self.b.edit("undo")
+        self.assertEqual(len(self.b.strokes),3)
+
+    def test_stale_selection_resize_or_page_switch_cannot_move_marks(self):
+        self.act("selAll")
+        self.sel.pointer("begin",(120,90),SIZE)
+        self.sel.pointer("end",(210,240),(790,600))
+        self.assertIs(self.b.strokes,self.original)
+        self.sel.pointer("begin",(120,90),SIZE)
+        self.sel.pointer("move",(math.nan,0),SIZE)
+        self.assertIsNone(self.sel.origin)
+        self.b.edit("undo")
+        self.act("selDelete")
+        self.assertEqual(len(self.b.strokes),2)
+        self.sel.sync(I.Board())
+        self.assertFalse(self.sel.active)
+
+    def test_clipped_png_has_no_other_ink_effects_or_background(self):
+        self.drag((67,76),(300,240))
+        self.b.begin(I.Pen(),SIZE,(350,108),None,0)
+        data = mod.T.Edit.cutout(self.sel.marks,SIZE)
+        rep = P.A.NSBitmapImageRep.imageRepWithData_(data)
+        self.assertGreater(rep.pixelsWide(),600)
+        self.assertLess(rep.pixelsWide(),920)
+        self.assertLess(rep.pixelsHigh(),600)
+        for x in (0,rep.pixelsWide()-1):
+            for y in (0,rep.pixelsHigh()-1):
+                self.assertEqual(rep.colorAtX_y_(x,y).alphaComponent(),0.)
+        mid = rep.colorAtX_y_(rep.pixelsWide()//2,rep.pixelsHigh()//2)
+        self.assertGreater(mid.alphaComponent(),.8)
+        self.assertGreater(mid.redComponent(),.8)
+        with self.assertRaises(ValueError):
+            mod.T.Edit.cutout((),SIZE)
+
+    def test_copy_only_explicit_and_uses_local_png_without_readback(self):
+        self.act("selAll")
+        with patch.object(mod.T.Edit,"publish") as send:
+            self.act("selGrow")
+            self.act("selShrink")
+            send.assert_not_called()
+            self.act("selCopy")
+            send.assert_called_once()
+            data = send.call_args.args[0]
+            send.side_effect = OSError("mock")
+            self.act("selCopy")
+            self.assertIn("无法",self.sel.hint)
+        board = Mock()
+        mod.T.Edit.publish(data,pasteboard=board)
+        self.assertEqual([call[0] for call in board.mock_calls],
+                         ["prepareForNewContentsWithOptions_","writeObjects_"])
+        board.prepareForNewContentsWithOptions_.assert_called_once_with(P.A.NSPasteboardContentsCurrentHostOnly)
+        item = board.writeObjects_.call_args.args[0][0]
+        self.assertEqual(list(item.types()),[P.A.NSPasteboardTypePNG])
+        self.assertEqual(bytes(item.dataForType_(P.A.NSPasteboardTypePNG)),data)
+        board.reset_mock()
+        with self.assertRaises(ValueError):
+            mod.T.Edit.publish(b"",pasteboard=board)
+        self.assertFalse(board.mock_calls)
 
 
 if __name__ == "__main__":

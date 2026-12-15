@@ -46,7 +46,9 @@ class MDPTouchInkLayer(A.NSView):
         ctx_color = C.rgb(0x141B29, 0 if self.owner.passing else .012)
         ctx_color.setFill()
         A.NSRectFillUsingOperation(self.bounds(), A.NSCompositingOperationCopy)
-        self.owner.renderer.draw(ctx, self.owner.board, (0,0,*self.bounds().size))
+        area = (0,0,*self.bounds().size)
+        self.owner.renderer.draw(ctx,self.owner.board,area)
+        self.owner.bar.selection.draw(ctx,self.owner.renderer,area)
         if self.owner.board.notice:
             x = (self.bounds().size.width-320)/2
             C.box(C.R(x, self.bounds().size.height/2-22, 320, 44), 12, C.rgb(0x262D3B,.91))

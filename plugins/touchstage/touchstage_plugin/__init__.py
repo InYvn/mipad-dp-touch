@@ -146,6 +146,8 @@ class MDPTouchStage(A.NSObject):
         C.state(b["hold"],enabled=bool(self.live and not self.blank),active=self.held is not None,
                 caption="回到当前页" if self.held is not None else "定格")
         self.bar.update(d.board)
+        if not d.exportable:
+            C.state(self.bar.buttons["selCopy"],enabled=False)
         C.state(self.bar.buttons["draft"],enabled=bool(local and d.exportable),
                 caption="保存" if board else "笔迹")
         self.bar.buttons["draft"].symbol = "square.and.arrow.down" if board else "folder"
@@ -275,6 +277,7 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def hide(self):
         if self.win:
+            self.bar.selection.close()
             self.win.orderOut_(None)
             self.cancel_export()
             self.stop()
@@ -342,6 +345,8 @@ class MDPTouchStage(A.NSObject):
     def stop_draw(self):
         if self.deck:
             self.deck.board.cancel()
+        if hasattr(self,"bar"):
+            self.bar.selection.abort()
         if self.timer:
             self.timer.invalidate()
             self.timer = None
@@ -365,6 +370,18 @@ class MDPTouchStage(A.NSObject):
                 return
             self.note = ""
             self.stop_draw()
+        if self.bar.selection.active:
+            if kind=="end" and self.live and (self.live!=SDK.dp_layout() or not self.located()):
+                self.hide()
+                return
+            self.bar.selection.pointer(kind,pt,(w,h))
+            if kind=="end":
+                self.deck.limit_edit_history()
+                self.refresh()
+            else:
+                self.stage.setNeedsDisplay_(True)
+            return
+        if kind=="begin":
             self.deck.begin(self.bar.pen,(w,h),pt,SDK.pen_pressure(event),now)
         elif kind == "move":
             board.move(pt,SDK.pen_pressure(event),now)
@@ -429,6 +446,9 @@ class MDPTouchStage(A.NSObject):
                 self.cancel_export()
             elif self.live:
                 self.stop()
+            elif self.bar.selection.active:
+                self.bar.selection.close()
+                self.refresh()
             elif self.deck.board.tool:
                 self.stop_draw()
                 self.redraw()
@@ -491,7 +511,9 @@ class MDPTouchStage(A.NSObject):
             elif key == "reset":
                 self.clock.reset()
             else:
-                self.bar.perform(sender,self.deck.board)
+                self.bar.perform(sender,self.deck.board,self.stage.paper()[2:])
+                if key in ("selShrink","selGrow"):
+                    self.deck.limit_edit_history()
         except Exception as exc:
             if self.live:
                 self.stop()

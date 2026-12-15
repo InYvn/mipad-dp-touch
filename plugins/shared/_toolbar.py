@@ -5,6 +5,7 @@ from . import _chrome as C
 from . import _ink as I
 from . import _draft as Draft
 from . import _paint as Paint
+from . import _selection as Edit
 
 
 ACTIONS = {
@@ -17,10 +18,15 @@ ACTIONS = {
     "redo": ("重做", "arrow.uturn.forward"), "clear": ("清屏", "trash"),
     "pass": ("穿透", "cursorarrow.rays"), "save": ("导出", "square.and.arrow.up"),
     "draft": ("笔迹", "folder"),
+    "select": ("框选","rectangle.dashed"),
+    "selAll": ("全选","checkmark.square"), "selNone": ("重选","square"),
+    "selCopy": ("复制","doc.on.doc"), "selDelete": ("删除","trash"),
+    "selShrink": ("缩小","minus.magnifyingglass"), "selGrow": ("放大","plus.magnifyingglass"),
     "dock": ("上移", "chevron.up"), "close": ("收起", "xmark"),
 }
-MARKS = ("pen", "marker", "shape", "erase", "laser", "spot", "style", "weight",
+MARKS = ("pen", "marker", "shape", "erase", "laser", "spot", "select", "style", "weight",
          "undo", "redo", "clear", "draft")
+EDIT = ("select","selAll","selNone","selCopy","selShrink","selGrow","selDelete","undo","redo")
 ACCENT = 0xCE4736
 
 
@@ -106,23 +112,56 @@ class Toolbar:
         self.shape = "arrow"
         self.buttons = {}
         self.keys = keys
+        self.selection = Edit.Selection()
+        self.frames = {}
+        self.editing = False
         self.choices = []
-        for key in keys:
+        for key in (*keys,*(key for key in EDIT if key not in keys)):
             label, icon = ACTIONS["arrow" if key=="shape" else key]
             b = C.button(cls, parent, owner, (0,0,48,58), key, label, icon=icon, style="tile", accent=accent)
             b.sample = 0
+            b.setHidden_(key not in keys)
             self.buttons[key] = b
         self.buttons["shape"].setToolTip_("选择箭头、直线、方框或椭圆")
         self.buttons["erase"].setToolTip_("划过笔迹以整笔擦除")
         self.buttons["laser"].setToolTip_("按住并移动，松开后自动消失")
         self.buttons["spot"].setToolTip_("按住聚焦，松开后恢复画面")
         self.buttons["draft"].setToolTip_("保存或打开可继续编辑的笔迹文件")
+        self.buttons["select"].setToolTip_("轻点选择一笔，也可拖框选择后移动、缩放或复制")
+        self.buttons["selCopy"].setToolTip_("复制选中的透明笔迹，可在这台 Mac 的其他应用里粘贴")
+        self.buttons["selDelete"].setToolTip_("删除所选笔迹，可撤回")
 
     def place(self, frames, dx=0, dy=0):
-        for key, (x,y,w,h) in frames.items():
-            self.buttons[key].setFrame_(C.R(x+dx,y+dy,w,h))
+        self.frames = {k:(x+dx,y+dy,w,h) for k,(x,y,w,h) in frames.items()}
+        self._layout()
+
+    def _layout(self):
+        self.editing = self.selection.active
+        frames = self.frames
+        if not frames:
+            return
+        if self.editing:
+            # Reuse the same shelf and row count. The toolbar never moves
+            # under a finger when entering selection on a narrow display.
+            keys = (("dock",*EDIT,"pass","save","close") if "dock" in self.keys else EDIT)
+            heights = sorted({r[1] for r in frames.values()},reverse=True)
+            width,h = frames["select"][2:]
+            center = (min(r[0] for r in frames.values())+max(r[0]+r[2] for r in frames.values()))/2
+            per_row = (len(keys)+len(heights)-1)//len(heights)
+            frames = {}
+            for i,key in enumerate(keys):
+                row,col = divmod(i,per_row)
+                count = min(per_row,len(keys)-row*per_row)
+                frames[key] = center+(col-count/2)*width,heights[row],width,h
+        for key,b in self.buttons.items():
+            b.setHidden_(key not in frames)
+            if key in frames:
+                b.setFrame_(C.R(*frames[key]))
 
     def update(self, board, *, passing=False, top=False):
+        self.selection.sync(board)
+        if self.editing!=self.selection.active:
+            self._layout()
         for key,b in self.buttons.items():
             enabled = True
             active = False
@@ -134,6 +173,19 @@ class Toolbar:
                 b.setToolTip_("继续在屏幕上批注" if passing else "让点按穿过批注，操作下方应用")
             elif key == "dock" and top:
                 caption, symbol = "下移", "chevron.down"
+            elif key == "select":
+                active = self.editing
+                enabled = active or bool(board.strokes)
+                if active:
+                    caption,symbol = "完成","checkmark"
+                b.setToolTip_("结束框选" if active else "点选或框选笔迹，可整体移动、缩放和复制")
+            elif key in ("selNone","selCopy","selDelete","selShrink","selGrow"):
+                enabled = bool(self.selection.marks)
+            elif key=="selAll":
+                enabled = bool(board.strokes)
+            elif key=="save" and self.editing:
+                enabled = bool(self.selection.marks)
+                caption = "存选区"
             elif key == "style":
                 b.sample = I.COLORS[self.pen.color][0]
                 enabled = self.pen.tool not in ("erase", "spot")
@@ -150,9 +202,11 @@ class Toolbar:
             C.state(b, active=active, enabled=enabled, caption=caption)
             b.setNeedsDisplay_(True)
 
-    def perform(self, sender, board):
+    def perform(self, sender, board, size=None):
         key = str(sender.identifier())
-        if key in I.TOOLS:
+        if key=="select" or key.startswith("sel"):
+            self.selection.action(key,board,size)
+        elif key in I.TOOLS:
             self.pen.select(key)
         elif key in ("undo","redo","clear"):
             board.edit(key)

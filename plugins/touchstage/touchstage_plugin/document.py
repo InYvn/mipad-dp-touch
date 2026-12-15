@@ -121,6 +121,19 @@ class Deck:
         # The source PDF is immutable for the lifetime of this deck.
         return self.paper
 
+    def limit_edit_history(self):
+        """Moving many existing strokes bypasses begin(). Bound multi-page Undo too."""
+        used = set()
+        for b in self.boards:
+            used.update(b.strokes)
+            for group in (*b.past,*b.future):
+                used.update(group)
+        if len(used)>2*MAX_STROKES or sum(len(s.points) for s in used)>2*MAX_POINTS:
+            for b in self.boards:
+                if b is not self.board:
+                    b.past.clear()
+                    b.future.clear()
+
     def goto(self, index):
         if 0 <= index < len(self) and index != self.index:
             self.board.cancel()

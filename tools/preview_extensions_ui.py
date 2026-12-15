@@ -237,7 +237,7 @@ def port_workspaces(mod,ctl,base,windows,out,suffix):
         assert not ctl.is_visible
 
 
-def ink_example(ctl,mod,out,suffix):
+def ink_example(ctl,mod,out,suffix,selected=False):
     """Render our practice page and the two real plugin layers without grabbing a desktop."""
     pdf = Path(__file__).resolve().parents[1]/"plugins/touchstage/touchstage_plugin/practice.pdf"
     doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(pdf.read_bytes()))
@@ -258,6 +258,12 @@ def ink_example(ctl,mod,out,suffix):
     board.move((819,234),None,0.)
     board.end()
     ctl.refresh()
+    if selected:
+        click(ctl.bar.buttons["select"])
+        ctl.bar.selection.pointer("begin",(640,194),(w,h))
+        ctl.bar.selection.pointer("end",(841,322),(w,h))
+        assert len(ctl.bar.selection.marks)==1
+        ctl.refresh()
     layer = render(ctl.layer,None,"ink")
     tools = render(ctl.strip,None,"tools")
     rep = A.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
@@ -278,7 +284,8 @@ def ink_example(ctl,mod,out,suffix):
         A.NSGraphicsContext.restoreGraphicsState()
     assert rep.colorAtX_y_(40,60).alphaComponent() > .99
     if out:
-        (out/("touchinkExample"+suffix+".png")).write_bytes(bytes(
+        name = "touchinkSelection" if selected else "touchinkExample"
+        (out/(name+suffix+".png")).write_bytes(bytes(
             rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{})))
     ctl.board = mod.I.Board()
     pen.select("pen")
@@ -302,6 +309,7 @@ def ink(base, out, suffix):
                 validate_buttons(controls, ctl.strip)
             render(ctl.strip,out,"touchink"+suffix)
             ink_example(ctl,mod,out,suffix)
+            ink_example(ctl,mod,out,suffix,True)
             assert not controls["save"].isEnabled()
             def event(x,y):
                 e = Mock()
@@ -318,6 +326,7 @@ def ink(base, out, suffix):
             ctl.input("move",event(500,100))
             ctl.input("end",event(500,100))
             assert len(ctl.board.strokes)==2
+            ink_selection(ctl,mod,event,controls,out,suffix)
             click(controls["pass"])
             assert ctl.passing and ctl.overlay.ignoresMouseEvents()
             ctl.input("begin",event(88,11))
@@ -355,6 +364,53 @@ def ink(base, out, suffix):
         finally:
             ctl.close()
     print("PASS", "TouchInk", suffix)
+
+
+def ink_selection(ctl,mod,event,buttons,out,suffix):
+    before = ctl.board.strokes
+    click(buttons["select"])
+    for width in (600,960):
+        ctl.place(dict(visible=(0,0,width,540)),resize=True)
+        validate_buttons(buttons,ctl.strip)
+    assert not buttons["selCopy"].isEnabled() and buttons["clear"].isHidden()
+    ctl.input("begin",event(34,20))
+    ctl.input("move",event(450,350))
+    render(ctl.layer,None,"picking")
+    ctl.input("end",event(450,350))
+    assert ctl.bar.selection.marks==(before[0],)
+    assert buttons["save"].caption=="存选区"
+    # Strictly a new, private pasteboard. Never sample or alter the user's one.
+    isolated = A.NSPasteboard.pasteboardWithUniqueName()
+    assert isolated is not None
+    try:
+        write = mod.T.Edit.publish
+        expected = mod.T.Edit.cutout(ctl.bar.selection.marks,ctl.size)
+        with patch.object(mod.T.Edit,"publish",side_effect=lambda data:write(data,pasteboard=isolated)):
+            click(buttons["selCopy"])
+        png = isolated.dataForType_(A.NSPasteboardTypePNG)
+        assert png and bytes(png)==expected and bytes(png).startswith(b"\x89PNG")
+        # AppKit can expose TIFF and legacy aliases for the same PNG.
+        assert set(isolated.types())<={
+            A.NSPasteboardTypePNG,A.NSPasteboardTypeTIFF,
+            "Apple PNG pasteboard type","NeXT TIFF v4.0 pasteboard type"}
+        assert ctl.unsaved and "已复制" in ctl.bar.selection.hint
+    finally:
+        isolated.releaseGlobally()
+    ctl.input("begin",event(200,165))
+    ctl.input("move",event(262,245))
+    render(ctl.layer,out,"touchinkMoving"+suffix)
+    assert ctl.board.strokes is before
+    ctl.input("end",event(262,245))
+    assert ctl.board.strokes is not before
+    click(buttons["selGrow"])
+    click(buttons["selDelete"])
+    assert len(ctl.board.strokes)==1
+    for _ in range(3):
+        click(buttons["undo"])
+    assert ctl.board.strokes is before
+    click(buttons["select"])
+    assert not ctl.bar.selection.active
+    validate_buttons(buttons,ctl.strip)
 
 
 def whiteboard_session(mod,ctl,b,event,base,out,suffix,save):
@@ -418,6 +474,34 @@ def whiteboard_session(mod,ctl,b,event,base,out,suffix,save):
         click(b["board"])
         assert ctl.deck is pdf and ctl.other.index==1
         save.return_value = None
+
+
+def selection_on_air(mod,ctl,b,event,out,suffix):
+    """A presenter can move handwritten notes without broadcasting UI chrome."""
+    def output():
+        frame = render(ctl.audience,None,"selection")
+        return bytes(frame.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{}))
+    old = output()
+    click(b["select"])
+    click(b["selAll"])
+    assert len(ctl.bar.selection.marks)==1
+    validate_buttons(b,ctl.view)
+    render(ctl.view,out,"touchstageSelect"+suffix)
+    assert old==output()
+    ctl.input("begin",event(.392,.325))
+    ctl.input("move",event(.562,.45))
+    render(ctl.view,None,"drag")
+    assert old==output()
+    ctl.input("end",event(.562,.45))
+    assert old!=output()
+    click(b["undo"])
+    assert old==output()
+    with patch.object(ctl.deck,"exportable",False):
+        ctl.refresh()
+        click(b["selAll"])
+        assert not b["selCopy"].isEnabled()
+    click(b["select"])
+    assert not ctl.bar.selection.active and not ctl.deck.dirty
 
 
 def board_on_air(mod,ctl,b,out,suffix):
@@ -553,6 +637,7 @@ def stage(base, out, suffix):
                 ctl.live = LAYOUT
                 ctl.refresh()
                 assert not any(b[k].isEnabled() for k in ("open","save","draft"))
+                selection_on_air(mod,ctl,b,event,out,suffix)
                 click(b["hold"])
                 click(b["next"])
                 assert ctl.deck.index==1 and ctl.output().index==0

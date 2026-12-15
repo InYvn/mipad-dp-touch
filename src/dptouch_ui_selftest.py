@@ -40,6 +40,19 @@ def verify_preview_files(pid, mod, ctl):
         points = ctl.deck.boards if stage else [board]
         notes.write_bytes(draft.encode(surface,points))
         assert len(draft.load(notes,surface)[0].strokes)==1
+        selection = mod.T.Edit.Selection()
+        selection.toggle(board)
+        selection.action("selAll",board,size)
+        crop = mod.T.Edit.cutout(selection.marks,size)
+        # Exercise the frozen PyObjC PNG bridge without using the system clipboard.
+        isolated = mod.A.NSPasteboard.pasteboardWithUniqueName()
+        if isolated is None:
+            raise RuntimeError("private pasteboard unavailable")
+        try:
+            mod.T.Edit.publish(crop,pasteboard=isolated)
+            assert bytes(isolated.dataForType_(mod.A.NSPasteboardTypePNG))==crop
+        finally:
+            isolated.releaseGlobally()
         if stage:
             path = Path(tmp)/"annotated.pdf"
             job = mod.D.Export(ctl.deck,path)
@@ -60,12 +73,12 @@ def verify_preview_files(pid, mod, ctl):
             while not publish.step():
                 pass
             assert mod.D.Deck(static).sizes==paper.sizes
-            return "ink draft + 3-page PDF + 2 editable whiteboard pages"
+            return "ink copy + draft + 3-page PDF + 2 editable whiteboard pages"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960
         assert image.colorAtX_y_(8,8).alphaComponent()==0
-        return "ink draft + transparent PNG"
+        return "ink draft + transparent PNG + isolated copy"
 
 
 def _verify_pen_guide(app, module, fire):

@@ -457,7 +457,7 @@ class Policy(unittest.TestCase):
             ctl.win = panel((-1480,120,1080,710))
             original = ctl.win.frame()
             ctl.screen = panel((0,0,640,360))
-            ctl.audience,ctl.thumb,ctl.stage = Mock(),Mock(),Mock()
+            ctl.audience,ctl.thumb,ctl.stage,ctl.bar = Mock(),Mock(),Mock(),Mock()
             ctl.layout = LAYOUT
             calls.enter_context(patch.object(mod.MDPTouchStage,"arrange"))
             calls.enter_context(patch.object(mod.MDPTouchStage,"refresh"))
