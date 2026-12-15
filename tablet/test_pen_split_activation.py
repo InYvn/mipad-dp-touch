@@ -27,12 +27,56 @@ stopped=0
 activate "$MODE"
 '''
 
+# Hot install updates the module directory first. Keep the previous file
+# mounted in this fixture until the real staging checks have accepted it.
+HOT_UPDATE = r'''
+set -eu
+. "$1"
+MODDIR=$2; LIBDIR=$2/mnt; HAL=$2/hal; DSO_TARGET=$2/dso
+mkdir -p "$MODDIR/lib" "$LIBDIR"
+printf candidate >"$MODDIR/lib/fullsplit-pen-split.so"
+act_preflight() { return 0; }
+act_loaded() { [ "$CASE" = current ] && [ "$1" = split ]; }
+act_mode_ready() { [ "$CASE" = current ]; }
+act_prepared() { return 1; }
+act_mount_root() {
+ [ "$CASE" != foreign ] || return 1
+ if [ "$1" = "$HAL" ]; then
+  if [ "$CASE" != unpaired ]; then echo "$LIBDIR/hal-patched"; fi
+ else
+  echo "$LIBDIR/dso.so"
+ fi
+}
+_i_sha() {
+ case "$1" in
+  "$HAL") if [ "$CASE" = wrong_hal ]; then echo unexpected; else echo "$ACT_PATCHED"; fi;;
+  "$DSO_TARGET") echo "$DIGEST";;
+  "$MODDIR/lib/fullsplit-pen-split.so") echo new;;
+  "$MODDIR/lib/fullsplit-v4.so") echo legacy;;
+  *) return 1;;
+ esac
+}
+mountpoint() { return 0; }
+stat() { echo tmpfs; }
+chcon() { :; }
+mount() { exit 74; }
+umount() { exit 74; }
+_i_ours() { cmp "$1" "$2"; }
+act_status
+if [ "$CASE" != current ]; then
+ act_stage split || exit 3
+ [ "$ACT_OLD_LIB_SHA" = "$DIGEST" ]
+ cmp "$ACT_STAGE/dso.so" "$MODDIR/lib/fullsplit-pen-split.so"
+ echo staged
+fi
+'''
+
 # Run the actual mount/restore implementation with a simulated namespace.
 MOUNTS = r'''
 set -u
 . "$1"
 HAL=/target/hal; DSO_TARGET=/target/dso; ACT_STAGE=/stage
-ACT_OLD_HAL=/previous/hal-patched; ACT_OLD_LIB=/previous/dso.so
+ACT_OLD_HAL=/previous/hal-patched; ACT_OLD_LIB=/previous/dso.so; ACT_OLD_LIB_SHA=mounted
 hal="$ACT_OLD_HAL"; lib="$ACT_OLD_LIB"
 entry() { echo 123; }
 owned() { return 0; }
@@ -40,8 +84,8 @@ act_disconnected() { return 0; }
 act_snapshot() { echo stopped; }
 act_mount_root() { if [ "$1" = "$HAL" ]; then printf %s "$hal"; else printf %s "$lib"; fi; }
 _i_sha() { case "$1" in
- "$HAL") if [ -n "$hal" ]; then echo "$ACT_PATCHED"; else echo "$ACT_STOCK"; fi;;
- "$DSO_TARGET") if [ -z "$lib" ]; then echo "$ACT_STOCK_LIB"; else echo mounted; fi;;
+ "$HAL") if [ "$CASE" = changed_hal ]; then echo unexpected; elif [ -n "$hal" ]; then echo "$ACT_PATCHED"; else echo "$ACT_STOCK"; fi;;
+ "$DSO_TARGET") if [ "$CASE" = changed_lib ]; then echo unexpected; elif [ -z "$lib" ]; then echo "$ACT_STOCK_LIB"; else echo mounted; fi;;
  *) return 1;;
  esac; }
 _i_ours() { [ "$lib" = "$2" ]; }
@@ -59,6 +103,8 @@ mount() { [ "$1" = --bind ] || exit 77; case "$3" in
  esac; }
 if act_install split; then
  [ "$CASE" = success ] && [ "$hal:$lib" = "$ACT_OLD_HAL:/stage/dso.so" ] || exit 1
+elif [ "$CASE" = changed_hal ] || [ "$CASE" = changed_lib ]; then
+ [ "$hal:$lib" = "$ACT_OLD_HAL:$ACT_OLD_LIB" ] || exit 1
 else
  [ "$CASE" = fail_bind ] && act_restore && [ "$hal:$lib" = "$ACT_OLD_HAL:$ACT_OLD_LIB" ] || exit 1
 fi
@@ -79,6 +125,28 @@ class ActivationTests(unittest.TestCase):
 
     def test_preflight_rejection_does_not_write(self):
         self.check('bad', 'split', False, [])
+
+    def test_hot_update_from_verified_split_versions(self):
+        release = '1c124937e8315228c8dfb96f01485a29266838aa38d78285c2c1ef3d22ec8ae4'
+        for case, digest, rc, message in (
+            ('old', release, 0, '仍挂载旧版 2.4.1'),
+            ('old', '7aeec2a0fa149894e64271192e023c033d6608a74d7ad889a6cdbe99e7e30f36', 0, '仍挂载旧版 2.4.0'),
+            ('old', 'ebf4f2345e5d8397afdad65fad75b5ba428a61651bcbe3d90f1077ec1a88b2aa', 0, '5f87fcf'),
+            ('old', '640611aea891fd69f595334b291accfdff662e8b8f2892e0315c256c37f1721d', 0, 'bc02b2a'),
+            ('current', 'new', 0, '当前版本的双接口模块已加载'),
+            ('unknown', release[:-1] + '5', 3, '未确认模块已加载'),
+            ('unpaired', release, 3, '未确认模块已加载'),
+            ('wrong_hal', release, 3, '未确认模块已加载'),
+            ('foreign', release, 3, '未确认模块已加载'),
+        ):
+            with self.subTest(case=case, digest=digest), tempfile.TemporaryDirectory() as folder:
+                cmd = ['/bin/sh', '-c', HOT_UPDATE, 'test', str(HERE / 'module_svid/activation.sh'), folder]
+                result = subprocess.run(cmd, env=dict(os.environ, CASE=case, DIGEST=digest),
+                                        capture_output=True, text=True, timeout=3)
+                self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+                self.assertEqual('staged' in result.stdout, case == 'old')
+                self.assertEqual(bool(list((Path(folder) / 'mnt').iterdir())), case == 'old')
 
     def test_connected_or_unknown_does_not_write(self):
         for case in ('connected', 'unknown'):
@@ -149,6 +217,8 @@ class ActivationTests(unittest.TestCase):
 
     def test_actual_mount_order_and_restore(self):
         for case, expected in (
+            ('changed_hal', []),
+            ('changed_lib', []),
             ('success', ['unmount:hal', 'unmount:dso', 'dso:/stage/dso.so', 'hal:/previous/hal-patched']),
             ('fail_bind', ['unmount:hal', 'unmount:dso', 'dso:/stage/dso.so', 'dso:/previous/dso.so', 'hal:/previous/hal-patched']),
         ):

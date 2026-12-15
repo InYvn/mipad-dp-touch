@@ -17,16 +17,42 @@ act_dso() {
  esac
 }
 
+# A hot update replaces the installed files, but the previous verified pair
+# can still be mounted until explicit activation. These are NDK r27c builds
+# of this project's split DSO. They are never used as installation sources.
+act_previous_split() {
+ case "$1" in
+  7aeec2a0fa149894e64271192e023c033d6608a74d7ad889a6cdbe99e7e30f36) echo '2.4.0';;
+  ebf4f2345e5d8397afdad65fad75b5ba428a61651bcbe3d90f1077ec1a88b2aa) echo '2.4.1 (5f87fcf)';;
+  1c124937e8315228c8dfb96f01485a29266838aa38d78285c2c1ef3d22ec8ae4) echo '2.4.1';;
+  640611aea891fd69f595334b291accfdff662e8b8f2892e0315c256c37f1721d) echo '2.4.1 (bc02b2a)';;
+  *) return 1;;
+ esac
+}
+
+# Only consider an upgrade when both binds belong to this module and the
+# executable still matches the audited HAL. A digest alone is not ownership.
+act_upgrade_from() {
+ local lib hal
+ lib=$(act_mount_root "$DSO_TARGET") && [ -n "$lib" ] &&
+ hal=$(act_mount_root "$HAL") && [ -n "$hal" ] &&
+ [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] &&
+ act_previous_split "$(_i_sha "$DSO_TARGET")"
+}
+
 act_status() {
+ local previous
  act_preflight || return 1
- if act_loaded split; then
-  act_msg '双接口模块已加载；请在 Mac 验证接口和触控。'
+ if act_loaded split && act_mode_ready split; then
+  act_msg '当前版本的双接口模块已加载，请在 Mac 验证接口和功能键。'
  elif act_prepared split; then
   act_msg '双接口已准备，请接回 Mac。'
  elif act_prepared compat; then
   act_msg '兼容模式已准备，请接回 Mac。'
  elif act_loaded compat; then
   act_msg '兼容模块已加载；可以拔线后启用双接口。'
+ elif previous=$(act_upgrade_from); then
+  act_msg "新包已安装，仍挂载旧版 ${previous}。请拔掉 USB‑C 线，点击「启用双接口」，看到「请接回 Mac」后再插线。"
  else
   act_msg '未确认模块已加载；拔线后可选择模式。'
  fi
@@ -137,7 +163,11 @@ act_stage() {
  legacy=$(_i_sha "$(act_dso compat)"); new=$(_i_sha "$(act_dso split)")
  [ -n "$legacy" ] && [ -n "$new" ] || return 1
  if [ -n "$ACT_OLD_LIB" ]; then
-  case "$digest" in "$legacy"|"$new") ;; *) return 1;; esac
+  case "$digest" in
+   "$legacy"|"$new") ;;
+   *) [ -n "$ACT_OLD_HAL" ] && act_previous_split "$digest" >/dev/null || return 1;;
+  esac
+  ACT_OLD_LIB_SHA=$digest
  else
   [ "$digest" = "$ACT_STOCK_LIB" ] && ! _i_maps_original || return 1
  fi
@@ -188,6 +218,12 @@ act_install() {
  act_disconnected && [ "$(act_snapshot)" = stopped ] &&
  [ "$(act_mount_root "$HAL" && printf .)" = "$ACT_OLD_HAL$(printf .)" ] &&
  [ "$(act_mount_root "$DSO_TARGET" && printf .)" = "$ACT_OLD_LIB$(printf .)" ] || return 1
+ if [ -n "$ACT_OLD_LIB" ]; then
+  [ "$(_i_sha "$DSO_TARGET")" = "$ACT_OLD_LIB_SHA" ] || return 1
+ fi
+ if [ -n "$ACT_OLD_HAL" ]; then
+  [ "$(_i_sha "$HAL")" = "$ACT_PATCHED" ] || return 1
+ fi
  svid=$(entry) || return 1
  if [ -z "$svid" ]; then
   ACT_TOUCHED_SVID=1

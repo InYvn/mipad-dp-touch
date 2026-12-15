@@ -13,6 +13,10 @@
 
 ## 悬浮键盘功能键（未发布）
 
+**从 2.4.0 或 2.4.1 升级测试版**时，请选 `mipad-dp-touch-module-v2.4.2-test1.zip`。KernelSU 热安装会更新文件，DP-in 仍可能使用此前加载的库。请拔掉 USB-C 线，打开模块页并点「启用双接口」。看到「请接回 Mac」后再插线，进入 DP-in 并点「检查状态」。显示「当前版本的双接口模块已加载」才表示切换成功。
+
+如果仍提示旧版，请确认已安装的版本为 `2.4.2-test1`，且没有待更新项。此版本只接管项目已核对的旧版挂载。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
+
 单按 F1–F6 时，当前源码版模块会转发固件明确上报的亮度、麦克风静音、截图、语音助手和勿扰事件。Mac 端须同时使用配套源码版 App。映射和使用条件见[悬浮键盘说明](../README.md#悬浮键盘)。
 
 模块复用原有键盘 HID 报告。图标键使用 Ctrl + Shift + Option + Command 加数字小键盘 1–6，与标准 F 键和原来的媒体快捷键分开。Mac 端按来源和按下、松开配对处理。模块不根据未知扫描码猜测操作，不修改 Android 的亮度，也不改变触控板、笔和手指的识别逻辑。
@@ -32,7 +36,7 @@
 ```sh
 export ANDROID_NDK_HOME="$HOME/android-ndk-r27c"
 ./tablet/build_module.sh "$HOME/Downloads/mipad-dp-touch-module-v2.2.5.zip"
-python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.1.zip
+python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test1.zip
 ```
 
 默认输出到 `tablet/dist/`，也可通过第二个参数指定目录。版本号来自 `module_svid/module.prop`，支持 `X.Y.Z` 和 `X.Y.Z-testN`。本地构建可能包含尚未发布的修改，文件名相同不代表与 GitHub 附件的字节一致。
