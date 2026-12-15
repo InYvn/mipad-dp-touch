@@ -87,6 +87,9 @@ def verify_native_controls(app, report):
         assert scroll.documentVisibleRect().origin.y > 0
         fire(win.c['head_btn'])
         assert scroll.documentVisibleRect().origin.y == 0
+        with patch.object(app.function_keys.focus, 'start') as start:
+            fire(win.c['check_focus'])
+            start.assert_called_once_with(check_only=True)
         icons = win.c['keyboard_fn_icons']
         point = icons.convertPoint_toView_(NSMakePoint(18, 11), doc)
         assert doc.hitTest_(point) == icons

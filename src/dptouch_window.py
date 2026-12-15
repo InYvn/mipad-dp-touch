@@ -2043,6 +2043,12 @@ class SettingsWindow(_Pane):
             self.c[key] = sw
             return sw
 
+        def check_focus(rect):
+            button = _button("检查勿扰", rect, self, "onCheckFocus:", small=True)
+            button.setToolTip_("打开控制中心，检查能否识别勿扰开关。不会切换专注模式。")
+            self.c["check_focus"] = button
+            return button
+
         def zoom_hint(rect):
             # 提示收在捏合行内。开关变化时只切换可见性，保留滚动位置和焦点。
             width = rect.size.width
@@ -2100,7 +2106,8 @@ class SettingsWindow(_Pane):
             {"title": "F3 / F4　麦克风静音 / 截屏",
              "desc": "切换默认输入设备的静音状态，或打开 Mac 截屏工具。"},
             {"title": "F5 / F6　Siri / 勿扰模式",
-             "desc": "需要启用 Siri。切换勿扰模式时，请保持菜单栏时钟可见。"},
+             "desc": "F6 通过控制中心切换勿扰。检查按钮只读取开关状态。",
+             "cw": 98, "control": check_focus},
             {"title": "F7–F12　媒体与音量",
              "desc": "上一首、播放或暂停、下一首、静音、降低音量、提高音量。"},
         ], title="功能键", note="单按 F1–F6 需要配套新版模块。部分固件不会上报所有图标键，可开启上方的 Fn 备用开关。")
@@ -3918,6 +3925,9 @@ class SettingsWindow(_Pane):
         if not self._syncing:
             self.app.set_keyboard_fn_icons(bool(sender.state()))
             self.refresh(force=True)
+
+    def onCheckFocus_(self, sender):
+        self.app.function_keys.focus.start(check_only=True)
 
     def onGainDefault_(self, sender):
         self.app.set_gain(1.0)

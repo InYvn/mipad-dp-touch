@@ -427,7 +427,7 @@ class DPApp(NSObject):
         self.engine.update(**dict(self.cfg))
         self.enabled = bool(self.cfg.get("enabled", True))
         self._quitting = False
-        self.function_keys = FunctionKeys(log)
+        self.function_keys = FunctionKeys(log, self._keyboard_connected)
         from AppKit import NSApplicationDidChangeScreenParametersNotification
         from Foundation import NSNotificationCenter
         NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
@@ -3600,6 +3600,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        self.function_keys.focus.cancel()
         self.function_keys.sync(False)
         try:
             self._wake.close()

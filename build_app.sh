@@ -68,7 +68,7 @@ fi
 
 echo "==> 语法检查"
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
-  src/dptouch_event_source.py src/dptouch_gesture_bridge.py src/dptouch_function_keys.py \
+  src/dptouch_event_source.py src/dptouch_gesture_bridge.py src/dptouch_function_keys.py src/dptouch_focus.py \
   src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py \
   src/dptouch_workbench.py src/dptouch_workbench_art.py src/dptouch_preferences.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
 
@@ -104,7 +104,7 @@ import sys
 sys.path.insert(0, "src")
 import dptouch, dptouch_edid, dptouch_calibration, dptouch_engine, dptouch_display, dptouch_window
 import dptouch_workbench, dptouch_workbench_art, dptouch_preferences
-import dptouch_event_source, dptouch_gesture_bridge, dptouch_function_keys
+import dptouch_event_source, dptouch_gesture_bridge, dptouch_function_keys, dptouch_focus
 import dptouch_autostart, dptouch_update, dptouch_mode, hid_bridge
 import dptouch_edid as ED
 # 模块能导入 + 纯逻辑可用 (不碰显示器): 非法 EDID 必须被拒

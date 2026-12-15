@@ -2,7 +2,6 @@
 import ctypes as C
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch, call
 
@@ -99,30 +98,6 @@ class Brightness(unittest.TestCase):
 
 
 class Actions(unittest.TestCase):
-    def test_clock_requires_accessibility_identity_and_apple_owner(self):
-        import ApplicationServices as AX
-        bounds = keys.A.NSMakeRect(0, 0, 1400, 900)
-        app = SimpleNamespace(bundleIdentifier=Mock(return_value="com.apple.MenuBarAgent"))
-        with patch.object(AX, "AXIsProcessTrusted", return_value=True) as trust, \
-                patch.object(AX, "AXUIElementCreateSystemWide", return_value="system"), \
-                patch.object(AX, "AXUIElementCopyElementAtPosition", return_value=(0, "item")), \
-                patch.object(AX, "AXUIElementGetPid", return_value=(0, 4321)), \
-                patch.object(AX, "AXUIElementCopyAttributeValue") as attr, \
-                patch.object(keys.Q, "CGMainDisplayID", return_value=5), \
-                patch.object(keys.Q, "CGDisplayBounds", return_value=bounds), \
-                patch.object(keys, "A") as appkit:
-            appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_.return_value = app
-            attr.side_effect = [(0, "AXButton")]
-            self.assertIsNone(keys._clock_target())
-            attr.side_effect = [(0, "AXMenuBarItem"), (0, "other")]
-            self.assertIsNone(keys._clock_target())
-            attr.side_effect = [(0, "AXMenuBarItem"), (0, "com.apple.menuextra.clock")] * 2
-            self.assertEqual(keys._clock_target(), (4321, (1364, 13)))
-            app.bundleIdentifier.return_value = "third.party"
-            self.assertIsNone(keys._clock_target())
-            trust.return_value = False
-            self.assertIsNone(keys._clock_target())
-
     def test_coreaudio_default_input_mute_only(self):
         lib = Mock()
         current = {1: 7, 7: 0}
@@ -152,28 +127,12 @@ class Actions(unittest.TestCase):
             self.assertIn("已取消静音", keys._toggle_mic())
             self.assertEqual(current[7], 0)
 
-    def test_focus_only_posts_to_verified_clock(self):
-        with patch.object(keys, "_clock_target", return_value=None) as clock, \
-                patch.object(keys.Q, "CGEventPostToPid") as post, \
-                patch.object(keys.Q, "CGEventPost") as global_post, \
-                patch.object(keys.Q, "CGEventCreateMouseEvent", side_effect=['down', 'up']), \
-                patch.object(keys.Q, "CGEventSetFlags") as flags, \
-                patch.object(keys.Q, "CGEventSetIntegerValueField"):
-            self.assertIn("时钟", keys._toggle_focus())
-            post.assert_not_called()
-            clock.return_value = (1234, (320, 13))
-            self.assertIsNone(keys._toggle_focus())
-            self.assertEqual(post.call_args_list, [call(1234, "down"), call(1234, "up")])
-            self.assertEqual(flags.call_args_list, [call(e, keys.Q.kCGEventFlagMaskAlternate)
-                                                    for e in ("down", "up")])
-            global_post.assert_not_called()
-
     def test_dispatch_and_locked_session(self):
         actions = keys.FunctionKeys(Mock())
         actions._feedback = Mock()
         actions._brightness = Mock(return_value="brightness")
         with patch.object(keys, "A") as appkit, patch.object(keys, "_toggle_mic") as mic, \
-                patch.object(keys, "_toggle_focus") as focus, \
+                patch.object(actions.focus, "start") as focus, \
                 patch.object(keys.lock, "screen_locked", return_value=True) as locked:
             launch = appkit.NSWorkspace.sharedWorkspace().openURL_
             for number in range(1, 7):

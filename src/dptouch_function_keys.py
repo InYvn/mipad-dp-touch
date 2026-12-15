@@ -8,6 +8,7 @@ from Foundation import NSURL
 
 import dptouch_display as displays
 import dptouch_lock as lock
+from dptouch_focus import FocusControl
 
 
 def _native_step(did, direction):
@@ -74,49 +75,6 @@ def _toggle_mic():
     return "麦克风已静音" if new.value else "麦克风已取消静音"
 
 
-def _clock_target():
-    """Require both the actual clock AX item and its Apple process, even on 27."""
-    import ApplicationServices as AX
-    if not AX.AXIsProcessTrusted():
-        return None
-    bounds = Q.CGDisplayBounds(Q.CGMainDisplayID())
-    point = (bounds.origin.x + bounds.size.width - 36, bounds.origin.y + 13)
-    err, item = AX.AXUIElementCopyElementAtPosition(AX.AXUIElementCreateSystemWide(), *point, None)
-    if err or not item:
-        return None
-    for attr, expected in (("AXRole", "AXMenuBarItem"), ("AXIdentifier", "com.apple.menuextra.clock")):
-        err, value = AX.AXUIElementCopyAttributeValue(item, attr, None)
-        if err or value != expected:
-            return None
-    err, pid = AX.AXUIElementGetPid(item, None)
-    if err or pid <= 0:
-        return None
-    app = A.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-    if app and app.bundleIdentifier() in ("com.apple.MenuBarAgent", "com.apple.controlcenter",
-                                           "com.apple.systemuiserver"):
-        return pid, point
-    return None
-
-
-def _toggle_focus():
-    # macOS supports Option-clicking the clock to toggle Do Not Disturb.
-    # Never click an unverified point or send a global click.
-    target = _clock_target()
-    if not target:
-        return "请显示菜单栏时钟并允许辅助功能"
-    pid, point = target
-    events = [Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft)
-              for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp)]
-    if not all(events):
-        return "无法切换勿扰模式"
-    for event in events:
-        Q.CGEventSetFlags(event, Q.kCGEventFlagMaskAlternate)
-        Q.CGEventSetIntegerValueField(event, Q.kCGMouseEventClickState, 1)
-    for event in events:
-        Q.CGEventPostToPid(pid, event)
-    return None
-
-
 def _panel(frame, level):
     panel = A.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
         frame, A.NSWindowStyleMaskBorderless | A.NSWindowStyleMaskNonactivatingPanel,
@@ -146,8 +104,9 @@ def _tablet_screen(infos):
 
 
 class FunctionKeys:
-    def __init__(self, log):
+    def __init__(self, log, connected=lambda: True):
         self.log = log
+        self.focus = FocusControl(log, self._feedback, connected)
         self.shade = None
         self.level = 100
         self.hud = None
@@ -161,6 +120,8 @@ class FunctionKeys:
 
     def sync(self, connected):
         """Called on the existing 1 s tick, pause, screen changes and quit."""
+        if not connected and self.focus.timer is not None and not self.focus.check_only:
+            self.focus.cancel()
         if self.hud and (not connected or time.monotonic() >= self.hud_until):
             self.hud.orderOut_(None)
             self.hud = None
@@ -235,7 +196,8 @@ class FunctionKeys:
                 ok = A.NSWorkspace.sharedWorkspace().openURL_(NSURL.fileURLWithPath_(path))
                 message = None if ok else ("无法打开截屏工具" if number == 4 else "请检查 Siri 设置")
             elif number == 6:
-                message = _toggle_focus()
+                self.focus.start()
+                return
             else:
                 return
             if message:
