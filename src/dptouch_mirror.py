@@ -1,4 +1,4 @@
-"""Temporary, user-initiated DP-in mirror/extend preview.
+"""Temporary, user-initiated DP-in mirror, extend or placement preview.
 
 The tiny worker owns one kCGConfigureForAppOnly transaction. Exiting drops its
 temporary configuration. There is no persistent display write, reverse
@@ -16,6 +16,7 @@ import time
 import Quartz as Q
 
 import dptouch_display as DP
+import dptouch_arrangement as ARR
 
 
 PREVIEW_SECONDS = 15
@@ -74,16 +75,52 @@ def current():
         return None
 
 
+def placement():
+    """Take a fresh, exact snapshot. Reject partial or fractional geometry."""
+    pair = current()
+    if not pair or pair.mirrored:
+        return None
+    try:
+        frames,angles = [],[]
+        for did in (pair.primary,pair.tablet):
+            r = Q.CGDisplayBounds(did)
+            frame = (*r.origin,*r.size)
+            angle = Q.CGDisplayRotation(did)
+            if any(not math.isfinite(k) or int(k)!=k for k in (*frame,angle)):
+                return None
+            frames.append(tuple(map(int,frame)))
+            angles.append(int(angle)%360)
+        first,second = frames
+        if first[:2]!=(0,0) or current()!=pair:
+            return None
+        return ARR.Layout(pair.primary,pair.tablet,first[2:],second[2:],second[:2],tuple(angles))
+    except Exception:
+        return None
+
+
+def _read(request):
+    return placement() if isinstance(request,ARR.Change) else current()
+
+
+def _baseline(request):
+    return request.before if isinstance(request,ARR.Change) else request
+
+
 def _configure(expected):
     """Worker only. Check identity before opening and immediately before commit."""
-    if not isinstance(expected, Pair) or current() != expected:
+    if not isinstance(expected, (Pair,ARR.Change)) or _read(expected) != _baseline(expected):
         return False
     err, cfg = Q.CGBeginDisplayConfiguration(None)
     if err or cfg is None:
         return False
     try:
-        master = Q.kCGNullDirectDisplay if expected.mirrored else expected.primary
-        if Q.CGConfigureDisplayMirrorOfDisplay(cfg, expected.tablet, master) or current() != expected:
+        if isinstance(expected,ARR.Change):
+            target = expected.opposite()
+            error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
+        else:
+            master = Q.kCGNullDirectDisplay if expected.mirrored else expected.primary
+            error = Q.CGConfigureDisplayMirrorOfDisplay(cfg, expected.tablet, master)
+        if error or _read(expected) != _baseline(expected):
             return False
         option = Q.kCGConfigureForAppOnly
         transaction, cfg = cfg, None  # Complete consumes the handle, including on failure.
@@ -93,23 +130,41 @@ def _configure(expected):
             Q.CGCancelDisplayConfiguration(cfg)
 
 
+def _receive(channel,size):
+    data = b''
+    while len(data)<size:
+        part = channel.recv(size-len(data))
+        if not part:
+            return None
+        data += part
+    return data
+
+
 def _serve(channel):
     # Only a private inherited socket can request a preview. EOF cancels at
     # every stage, including parent crash. Never trust IDs sent by the parent.
     channel.settimeout(START_LIMIT)
-    data = b''
-    while len(data) < _REQUEST.size:
-        part = channel.recv(_REQUEST.size - len(data))
-        if not part:
-            return 1
-        data += part
-    primary, tablet, mirrored = _REQUEST.unpack(data)
-    if primary == tablet == mirrored == 0:
+    data = _receive(channel,_REQUEST.size)
+    if data is None:
+        return 1
+    primary, tablet, op = _REQUEST.unpack(data)
+    if primary == tablet == op == 0:
         channel.sendall(b'P')  # packaged worker probe, never inspect or change a display
         return 0
-    if mirrored not in (0, 1) or not primary or not tablet or primary == tablet:
+    if not primary or not tablet or primary == tablet:
         return 1
-    start = Pair(primary, tablet, bool(mirrored))
+    if op in (0,1):
+        start = Pair(primary, tablet, bool(op))
+    elif op==ARR.OPERATION:
+        details = _receive(channel,ARR.DETAILS.size)
+        if details is None:
+            return 1
+        try:
+            start = ARR.Change.decode(primary,tablet,details)
+        except ValueError:
+            return 1
+    else:
+        return 1
     if not _configure(start):
         return 2
     channel.sendall(b'R')
@@ -124,7 +179,7 @@ def _serve(channel):
     except TimeoutError:
         return 3
     desired = start.opposite()
-    if current() != desired:
+    if _read(start) != desired:
         return 4
     channel.sendall(b'K')
     channel.settimeout(1.)
@@ -133,7 +188,7 @@ def _serve(channel):
             channel.recv(1)
             return 0  # explicit stop or EOF
         except TimeoutError:
-            if current() != desired:
+            if _read(start) != desired:
                 return 4
 
 
@@ -152,7 +207,15 @@ def worker(args):
         return 1
 
 
+def _pack(request):
+    if isinstance(request,ARR.Change):
+        d = request.before
+        return _REQUEST.pack(d.primary,d.tablet,ARR.OPERATION)+request.encode()
+    return _REQUEST.pack(request.primary,request.tablet,int(request.mirrored))
+
+
 def _launch(pair):
+    message = _pack(pair)
     cmd = [sys.executable]
     if not getattr(sys, 'frozen', False):
         cmd.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dptouch.py'))
@@ -162,7 +225,7 @@ def _launch(pair):
         proc = subprocess.Popen([*cmd, WORKER_ARG, str(fd)], pass_fds=(fd,), close_fds=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        parent.sendall(_REQUEST.pack(pair.primary, pair.tablet, int(pair.mirrored)))
+        parent.sendall(message)
         parent.setblocking(False)
         return proc, parent
     except Exception:
@@ -192,7 +255,7 @@ class Preview:
     def start(self, expected):
         if self.busy:
             return
-        if expected is None or current() != expected:
+        if not isinstance(expected,(Pair,ARR.Change)) or _read(expected) != _baseline(expected):
             self.message = "屏幕已变化，请重新检查"
             return
         try:
@@ -208,7 +271,7 @@ class Preview:
     def keep(self):
         if self.phase != 'preview':
             return
-        if not self.seconds or current() != self.before.opposite():
+        if not self.seconds or _read(self.before) != self.before.opposite():
             self.stop()
             return
         try:
@@ -252,11 +315,11 @@ class Preview:
                         pass
                     self.started = now
                 return
-            actual = current()
-            if actual != self.before and now - self.started < 4:
+            actual = _read(self.before)
+            if actual != _baseline(self.before) and now - self.started < 4:
                 return
-            if actual != self.before:
-                self.message = "未确认原模式，请检查显示器设置"
+            if actual != _baseline(self.before):
+                self.message = "未确认原布局，请检查显示器设置"
             elif not self.message:
                 self.message = "已恢复" + self.before.name
             self.phase = 'idle'
@@ -278,7 +341,7 @@ class Preview:
             self._ready = True
         if response == b'K' and self.phase == 'confirming':
             self.phase = 'kept'
-        actual = current()
+        actual = _read(self.before)
         if self.phase == 'starting':
             if self._ready and actual == self.before.opposite():
                 try:
@@ -288,7 +351,7 @@ class Preview:
                     return
                 self.deadline = now + PREVIEW_SECONDS
                 self.phase = 'preview'
-            elif now - self.started >= START_LIMIT or (actual and actual != self.before and
+            elif now - self.started >= START_LIMIT or (actual and actual != _baseline(self.before) and
                                                         actual != self.before.opposite()):
                 self.stop("无法确认新模式")
                 return

@@ -1,0 +1,132 @@
+"""Geometry for a verified primary and an extended DP-in tablet.
+
+Coordinates are integral Quartz points, with (0, 0) at the primary screen's
+upper left. Send an edge and alignment to the worker, never an arbitrary new
+origin. The worker derives and verifies the same destination independently.
+"""
+from dataclasses import dataclass, replace
+import struct
+
+
+SIDES = ("left","right","top","bottom")
+LABELS = ("左侧","右侧","上方","下方")
+ALIGN = (0,1,2)
+OPERATION = 0x50
+DETAILS = struct.Struct("!BBHHHHiiHH")
+
+
+def _ints(values):
+    return isinstance(values,tuple) and len(values)==2 and all(type(n) is int for n in values)
+
+
+def _offset(first,second,alignment):
+    return (first-second)*alignment//2
+
+
+@dataclass(frozen=True)
+class Layout:
+    primary: int
+    tablet: int
+    main: tuple
+    panel: tuple
+    origin: tuple
+    rotations: tuple
+
+    def __post_init__(self):
+        if (not _ints((self.primary,self.tablet)) or self.primary==self.tablet or
+                not all(0<i<=0xffffffff for i in (self.primary,self.tablet)) or
+                not all(_ints(t) for t in (self.main,self.panel,self.origin,self.rotations)) or
+                not all(100<=n<=32768 for n in (*self.main,*self.panel)) or
+                not all(r in (0,90,180,270) for r in self.rotations) or not self.edge):
+            raise ValueError("无法确认两屏的尺寸、方向或相邻边。")
+
+    @property
+    def edge(self):
+        x,y = self.origin
+        w,h = self.panel
+        mw,mh = self.main
+        if -h<y<mh:
+            if x+w==0:
+                return "left"
+            if x==mw:
+                return "right"
+        if -w<x<mw:
+            if y+h==0:
+                return "top"
+            if y==mh:
+                return "bottom"
+        return None
+
+    @property
+    def name(self):
+        return LABELS[SIDES.index(self.edge)]+"排列"
+
+    @property
+    def common(self):
+        """Length of the edge available for moving the pointer between screens."""
+        axis = int(self.edge in ("left","right"))
+        p = self.origin[axis]
+        return min(self.main[axis],p+self.panel[axis])-max(0,p)
+
+    def place(self,edge,align):
+        if edge not in SIDES or type(align) is not int or align not in ALIGN:
+            raise ValueError("请选择平板位置和对齐方式。")
+        w,h = self.panel
+        mw,mh = self.main
+        if edge in ("left","right"):
+            origin = (-w if edge=="left" else mw),_offset(mh,h,align)
+        else:
+            origin = _offset(mw,w,align),(-h if edge=="top" else mh)
+        return replace(self,origin=origin)
+
+    @property
+    def alignment(self):
+        # Equal-sized edges have no separate start / end alignment.
+        for i in (1,0,2):
+            if self.place(self.edge,i).origin==self.origin:
+                return i
+        return None
+
+    def diagram(self,rect):
+        """Scale both displays together and flip Y for an AppKit view."""
+        x,y,w,h = rect
+        u,v = self.origin
+        mw,mh = self.main
+        pw,ph = self.panel
+        left,top = min(0,u),min(0,v)
+        width,height = max(mw,u+pw)-left,max(mh,v+ph)-top
+        s = min(w/width,h/height)
+        x0,y0 = x+(w-width*s)/2-left*s,y+(h+height*s)/2+top*s
+        return ((x0,y0-mh*s,mw*s,mh*s),(x0+u*s,y0-(v+ph)*s,pw*s,ph*s))
+
+
+@dataclass(frozen=True)
+class Change:
+    before: Layout
+    edge: str
+    align: int
+
+    def __post_init__(self):
+        if not isinstance(self.before,Layout) or self.before==self.opposite():
+            raise ValueError("平板已经在所选位置。")
+
+    @property
+    def name(self):
+        return "原排列"
+
+    def opposite(self):
+        return self.before.place(self.edge,self.align)
+
+    def encode(self):
+        d = self.before
+        return DETAILS.pack(SIDES.index(self.edge),self.align,*d.main,*d.panel,*d.origin,*d.rotations)
+
+    @classmethod
+    def decode(cls,primary,tablet,data):
+        if len(data)!=DETAILS.size:
+            raise ValueError("排列参数不完整。")
+        side,align,mw,mh,pw,ph,x,y,r1,r2 = DETAILS.unpack(data)
+        if side>=len(SIDES):
+            raise ValueError("排列方向无效。")
+        layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2))
+        return cls(layout,SIDES[side],align)
