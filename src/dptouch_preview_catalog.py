@@ -30,7 +30,7 @@ PREVIEWS = [
         "entry": "touchink_plugin",
         "files": {
             "plugin.json": "b005ec6b9830d46681d549473108efdd89f10a136d7245988dc65da20f23a059",
-            "touchink_plugin/__init__.py": "ce5d2cc21ac915238cc28621c5966fd844c06c97f2d48a9e3df9a50cdc5366a3",
+            "touchink_plugin/__init__.py": "f69b133f80bc68c3ebc1b7b46687b0b98e53bb451a1cd946cd56f14d2d81e47d",
             "touchink_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchink_plugin/_ink.py": "000bfbdf2013fdb87e18dc64dd68bf73f0de13be4db305614daab59093717c9f",
             "touchink_plugin/_paint.py": "07092428946db73ad7a1ca61811a78c8d9b903fbbaf7b2e1af82294658ca0ec4",
@@ -40,8 +40,8 @@ PREVIEWS = [
         "id": "touchink",
         "min_host": "2.4.1",
         "name": "屏幕批注",
-        "sha256": "280e34ac80e4d783d413dc5956fd150b20453d609aa6ab8a47cb98bf5daab0f6",
-        "size": 41135,
+        "sha256": "c1c1a8d1b4495ebd3aab5b189ec2feb6fbf7180cf75eb99f971396ccfd8b9e18",
+        "size": 41276,
         "source": "preview",
         "symbol": "pencil.tip",
         "version": "0.1.0"

@@ -129,6 +129,20 @@ class PreviewTests(unittest.TestCase):
         ctl.hide.assert_called_once()
         self.assertNotIn("document info", str(log.mock_calls))
 
+    def test_cancel_quit_or_uninstall_keeps_pending_ink(self):
+        self.app._plug_ctls = {"third": Mock(unsaved=True), PID: Mock(unsaved=False)}
+        self.assertTrue(X.may_quit(self.app))
+        self.app._ask.assert_not_called()
+        self.app._plug_ctls[PID].unsaved = True
+        for answer in (None,0,1):
+            self.app._ask.return_value = answer
+            self.assertEqual(X.may_quit(self.app),answer==1)
+            self.assertIn("测试",self.app._ask.call_args.args[1])
+            self.assertEqual(X.may_uninstall(self.app,self.item),answer==1)
+            self.assertIn("未导出",self.app._ask.call_args.args[1])
+        self.assertTrue(self.app._plug_ctls[PID].unsaved)
+        self.app._plug_ctls[PID].close.assert_not_called()
+
 
 class CatalogTests(unittest.TestCase):
     def test_deterministic_zip_and_bundled_pins(self):

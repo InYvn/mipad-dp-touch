@@ -3090,7 +3090,10 @@ class DPApp(NSObject):
             return
         meta = PLUG.get(pid)
         kept = "笔记和附件" if pid == "touchcanvas" else "插件数据"
-        if self._ask("卸载%s插件？" % meta["name"],
+        if PLUG.preview(pid):
+            if not EXT.may_uninstall(self, meta):
+                return
+        elif self._ask("卸载%s插件？" % meta["name"],
                      "仅移除插件程序，保留%s。重新安装后可继续使用。\n\n数据目录\n%s"
                      % (kept, os.path.join(PLUG.plugin_root(pid), "data")), ["卸载", "取消"]) != 0:
             return
@@ -3732,6 +3735,8 @@ class DPApp(NSObject):
         return txt
 
     def actQuit_(self, sender):
+        if not self._quitting and not EXT.may_quit(self):
+            return
         self._quitting = True
         self._end_panel_session(exiting=True)
         self.function_keys.focus.cancel()

@@ -35,6 +35,10 @@ class MDPTouchInk(A.NSObject):
     def is_visible(self):
         return bool(self.win and (self.win.isVisible() or self.overlay.isVisible()))
 
+    @property
+    def unsaved(self):
+        return bool(self.exporting or self.board.strokes and self.board.strokes != self.saved_strokes)
+
     @objc.python_method
     def build(self):
         if self.win is not None:
