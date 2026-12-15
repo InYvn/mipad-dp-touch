@@ -673,6 +673,13 @@ def verify_native_controls(app, report):
         fire(win.c['prefs_pen_pro'])
         assert app.cfg['pro_pen'] is True
         pad = win.c['pen_pad']
+        with patch.object(module.DIGITIZER,'toggle') as opening:
+            fire(win.c['digitizer'])
+            assert not app.mi_digitizer.isHidden()
+            fire(app.mi_digitizer)
+            assert opening.call_count==2 and all(c.args==(app,) for c in opening.call_args_list)
+            assert app.engine.active_digitizer() is None
+        report('数位板模式设置与菜单入口通过 · 开启已拦截')
         assert not UI.check_layout(win.c['settings_scroll'].documentView())
         for key, values in (('pen_pressure', range(-4, 5)), ('pen_steady', range(5))):
             for value in values:

@@ -90,6 +90,9 @@ def toggle(app, pid, ctl):
     if not PLUG.preview(pid) or ctl.is_visible:
         ctl.toggle()
         return
+    if getattr(getattr(app,"_digitizer_ui",None),"routing",False) is True:
+        app._warn("数位板模式正在使用", "请先用平板下方的按钮或菜单栏结束数位板模式。")
+        return
     visible = [(key,active) for key,active in app._plug_ctls.items()
                if key != pid and PLUG.preview(key) and active.is_visible]
     for key,active in visible:

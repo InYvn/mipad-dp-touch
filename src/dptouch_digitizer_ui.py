@@ -1,0 +1,356 @@
+"""One explicitly started, reversible professional-pen drawing session."""
+import AppKit as A
+import objc
+
+import dptouch_arrangement as ARR
+import dptouch_digitizer as DIG
+import dptouch_digitizer_views as V
+from dptouch_surface_ui import R,action
+
+
+EXAMPLE = DIG.Binding(ARR.Layout(1,2,(1920,1080),(1704,1136),(1920,-28),(0,0)),
+                      0,0,0.,(),())
+
+
+def _blocker(app):
+    if not app.enabled or app._quitting:
+        return "桥接已暂停，当前仅供预览。"
+    if not app.cfg.get("pro_pen"):
+        return "请先启用触控笔的专业笔模式。"
+    if getattr(app,"_pen_guide_window",None) is not None:
+        return "请先完成笔尖对齐或黑边测量。"
+    if app.mirror_preview.phase not in ("idle","kept"):
+        return "请先确认或结束临时显示布局。"
+    plugins = getattr(app,"_plug_ctls",{})
+    if any(getattr(plugins.get(pid),"is_visible",False) for pid in
+           ("touchstage","touchink","touchport")):
+        return "请先收起正在使用的双屏插件。"
+    return ""
+
+
+def _screens(binding):
+    """Before ordering any window, compare AppKit and Quartz on both axes."""
+    if not binding:
+        return None
+    items = {int(s.deviceDescription()["NSScreenNumber"]):s for s in A.NSScreen.screens()}
+    d = binding.layout
+    if set(items)!={d.primary,d.tablet}:
+        return None
+    main,tablet = items[d.primary],items[d.tablet]
+    x,y = d.origin
+    r = R(x,d.main[1]-y-d.panel[1],*d.panel)
+    if (not A.NSEqualRects(main.frame(),R(0,0,*d.main)) or
+            not A.NSEqualRects(tablet.frame(),r) or
+            not A.NSContainsRect(r,tablet.visibleFrame()) or
+            min(tablet.visibleFrame().size)<180):
+        return None
+    return main,tablet
+
+
+def _drop(window):
+    if window:
+        window.setDelegate_(None)
+        window.orderOut_(None)
+        window.close()
+
+
+class MDPDigitizerPanel(A.NSObject):
+    @property
+    def routing(self):
+        return bool(self.windows)
+
+    @objc.python_method
+    def configure(self,app):
+        self.app = app
+        self.source = self.picker = self.windows = None
+        self.hidden_settings = None
+        self.plan = DIG.Plan(EXAMPLE,EXAMPLE.full)
+        self.message = ""
+        self.observing = False
+        flags = A.NSWindowStyleMaskTitled|A.NSWindowStyleMaskClosable
+        self.win = A.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            R(0,0,V.W,V.H),flags,A.NSBackingStoreBuffered,False)
+        self.win.setTitle_("数位板模式")
+        self.win.setReleasedWhenClosed_(False)
+        self.win.setHidesOnDeactivate_(False)
+        self.win.setFloatingPanel_(True)
+        self.win.setDelegate_(self)
+        self.view = V.MDPDigitizerDiagram.alloc().initWithFrame_(R(0,0,V.W,V.H))
+        self.view.drag = None
+        self.win.setContentView_(self.view)
+        self.buttons = {key:action(self.view,self,R(*rect),key,"digitizerAction:")
+                        for key,rect in V.CONTROLS.items()}
+        self.buttons["choose"].setToolTip_("拖出主屏上的矩形区域，不读取屏幕内容")
+        self.buttons["apply"].setToolTip_("本次连接有效。用手指或鼠标点平板下方的按钮可退出")
+        self.buttons["cancel"].setKeyEquivalent_("\x1b")
+        self.refresh()
+        return self
+
+    @objc.python_method
+    def watch(self):
+        if self.observing:
+            return
+        center = A.NSWorkspace.sharedWorkspace().notificationCenter()
+        for name in (A.NSWorkspaceWillSleepNotification,A.NSWorkspaceScreensDidSleepNotification,
+                     A.NSWorkspaceSessionDidResignActiveNotification):
+            center.addObserver_selector_name_object_(self,"workspacePausing:",name,None)
+        self.observing = True
+
+    def workspacePausing_(self,notification):
+        self.stop()
+
+    @objc.python_method
+    def uncover(self,frame):
+        """Move only our own settings out of the way. Do not inspect other apps."""
+        owner = getattr(self.app,"win",None)
+        settings = getattr(owner,"win",None)
+        if settings and settings.isVisible() and A.NSIntersectsRect(settings.frame(),frame):
+            owner._focus_left = 0
+            settings.orderOut_(None)
+            self.hidden_settings = settings
+
+    @objc.python_method
+    def restore_settings(self):
+        settings,self.hidden_settings = self.hidden_settings,None
+        if settings and not settings.isVisible() and not self.app._quitting:
+            settings.orderFront_(None)
+
+    @objc.python_method
+    def probe(self):
+        if not self.app.enabled or self.app._quitting or not self.app.cfg.get("pro_pen"):
+            return None
+        return self.app.engine.digitizer_context()
+
+    @objc.python_method
+    def refresh(self):
+        actual = self.probe()
+        if self.source!=actual:
+            self.view.drag = None
+            self.message = "连接或方向有变化，请重新确认。" if self.source else ""
+            self.source = actual
+            model = actual or EXAMPLE
+            self.plan = DIG.Plan(model,model.full)
+        reason = _blocker(self.app)
+        ready = bool(actual and not reason)
+        buttons = self.buttons
+        buttons["choose"].update_label("在主屏圈选…",ready)
+        buttons["full"].update_label("整个主屏",True,self.plan.region==self.plan.source.full)
+        for n in DIG.SCALES:
+            buttons[str(n)].update_label(f"{n}%",True,self.plan.percent==n)
+        buttons["cancel"].update_label("取消",True)
+        buttons["apply"].update_label("开启数位板模式",ready and not self.view.drag)
+        badge = "本次连接有效" if ready else "仅供预览"
+        tip = reason or self.message or ("可在右图拖出区域。用手指或鼠标点平板下方的按钮退出。" if ready else
+                "需专业笔已接管，且只用一块小米副屏扩展主屏。右图可试拖。")
+        picture = (self.plan,badge,tip)
+        if getattr(self.view,"picture",None)!=picture:
+            self.view.picture = picture
+            self.view.plan,self.view.badge,self.view.tip = picture
+            self.view.setToolTip_(tip)
+            self.win.invalidateCursorRectsForView_(self.view)
+            self.view.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def set_plan(self,region,percent):
+        try:
+            self.plan = DIG.Plan(self.source or EXAMPLE,region,percent)
+            self.message = ""
+        except ValueError as exc:
+            self.message = str(exc)
+        self.refresh()
+
+    @objc.python_method
+    def drag_region(self,phase,point):
+        if self.windows or self.picker:
+            return
+        size = self.plan.source.layout.main
+        x,y,w,h = V.fit(size,V.RIGHT)
+        if phase=="begin":
+            if not A.NSPointInRect(point,R(x,y,w,h)):
+                return
+            self.view.drag = tuple(point),tuple(point)
+            self.buttons["apply"].update_label("开启数位板模式",False)
+        if not self.view.drag:
+            return
+        start = self.view.drag[0]
+        end = (max(x,min(x+w,point[0])),max(y,min(y+h,point[1])))
+        self.view.drag = start,end
+        if phase=="end":
+            self.view.drag = None
+            def convert(p):
+                return (p[0]-x)*size[0]/w,(p[1]-y)*size[1]/h
+            try:
+                region = DIG.selected(size,convert(start),convert(end))
+            except ValueError as exc:
+                self.message = str(exc)
+                self.refresh()
+            else:
+                self.set_plan(region,self.plan.percent)
+        self.view.setNeedsDisplay_(True)
+
+    def digitizerAction_(self,sender):
+        if not sender.isEnabled() or self.picker or self.windows or self.view.drag:
+            return
+        key = str(sender.identifier())
+        if key=="cancel":
+            self.restore_settings()
+            self.stop()
+        elif key=="full":
+            self.set_plan(self.plan.source.full,self.plan.percent)
+        elif key.isdigit():
+            self.set_plan(self.plan.region,int(key))
+        elif key in ("choose","apply"):
+            try:
+                self.prepare(key)
+            except Exception:
+                self.stop()
+                self.message = "未能确认屏幕位置，已取消操作。"
+                self.show()
+
+    @objc.python_method
+    def prepare(self,key):
+        before = self.source
+        self.refresh()
+        if not before or before!=self.source or _blocker(self.app):
+            return
+        pair = _screens(before)
+        if not pair:
+            self.message = "请等待两屏布局稳定后再试。"
+            self.refresh()
+            return
+        main,tablet = pair
+        if key=="choose":
+            self.picker = V.picker(self,main.frame())
+            self.uncover(main.frame())
+            self.win.orderOut_(None)
+            self.picker.makeKeyAndOrderFront_(None)
+            if not self.picker.isKeyWindow() or not A.NSEqualRects(self.picker.frame(),main.frame()):
+                self.finish_pick(None)
+            return
+        if not self.app.engine.ax_trusted():
+            self.message = "请先在权限页确认辅助功能授权。"
+            self.refresh()
+            return
+        self.windows = V.guides(self,tablet.frame(),tablet.visibleFrame(),self.plan)
+        for window in self.windows:
+            window.orderFrontRegardless()
+        if (not self.located() or not self.app.engine.start_digitizer(self.plan)):
+            self.clear_windows()
+            self.message = "请抬起笔尖，并确认专业笔和两块屏幕均已就绪。"
+            self.refresh()
+            return
+        x,y,w,h = self.plan.region
+        self.uncover(R(x,self.plan.source.layout.main[1]-y-h,w,h))
+        # On success, leave the artwork uncovered until settings are reopened.
+        self.hidden_settings = None
+        self.win.orderOut_(None)
+        self.message = ""
+
+    @objc.python_method
+    def located(self):
+        pair = _screens(self.source)
+        if not pair or not self.windows:
+            return False
+        outline,badge = self.windows
+        tablet = pair[1]
+        return (outline.isVisible() and badge.isVisible() and
+                A.NSEqualRects(outline.frame(),tablet.frame()) and
+                A.NSContainsRect(tablet.visibleFrame(),badge.frame()))
+
+    @objc.python_method
+    def finish_pick(self,region,*,reopen=True):
+        if not self.picker:
+            return
+        window,self.picker = self.picker,None
+        _drop(window)
+        self.restore_settings()
+        if region is not None and self.source and self.source==self.probe():
+            self.set_plan(region,self.plan.percent)
+        if reopen:
+            self.show()
+
+    def windowDidResignKey_(self,notification):
+        if notification.object()==self.picker:
+            self.finish_pick(None,reopen=False)
+
+    def windowWillClose_(self,notification):
+        if notification.object()==self.win:
+            self.view.drag = None
+            self.restore_settings()
+
+    def stopDigitizer_(self,sender):
+        self.stop()
+
+    @objc.python_method
+    def clear_windows(self):
+        windows,self.windows = self.windows,None
+        for window in windows or ():
+            _drop(window)
+
+    @objc.python_method
+    def stop(self):
+        try:
+            self.app.engine.stop_digitizer()
+        finally:
+            self.clear_windows()
+            self.finish_pick(None,reopen=False)
+            self.view.drag = None
+            self.win.orderOut_(None)
+            self.hidden_settings = None
+            self.source = None
+            self.plan = DIG.Plan(EXAMPLE,EXAMPLE.full)
+            self.message = ""
+
+    @objc.python_method
+    def show(self):
+        self.watch()
+        owner = getattr(self.app,"win",None)
+        if owner:
+            owner._focus_left = 0
+        self.refresh()
+        self.win.center()
+        self.win.makeKeyAndOrderFront_(None)
+        A.NSApp.activateIgnoringOtherApps_(True)
+
+    @objc.python_method
+    def tick(self):
+        if self.windows:
+            if (self.app.engine.active_digitizer() is not self.plan or
+                    _blocker(self.app) or not self.located()):
+                self.stop()
+        elif self.picker:
+            if self.source!=self.probe() or _blocker(self.app) or not _screens(self.source):
+                self.stop()
+        elif self.win.isVisible():
+            self.refresh()
+
+
+def active(app):
+    panel = getattr(app,"_digitizer_ui",None)
+    return getattr(panel,"routing",False) is True
+
+
+def toggle(app):
+    panel = getattr(app,"_digitizer_ui",None)
+    if panel is None:
+        app._digitizer_ui = panel = MDPDigitizerPanel.alloc().init().configure(app)
+    if panel.windows or panel.picker:
+        panel.stop()
+    else:
+        panel.show()
+
+
+def close(app):
+    panel = getattr(app,"_digitizer_ui",None)
+    if panel:
+        panel.stop()
+
+
+def tick(app):
+    panel = getattr(app,"_digitizer_ui",None)
+    if panel:
+        try:
+            panel.tick()
+        except Exception:
+            panel.stop()
+            raise

@@ -170,6 +170,16 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(self.app._plug_ctls[PID].unsaved)
         self.app._plug_ctls[PID].close.assert_not_called()
 
+    def test_digitizer_conflict_never_loads_or_changes_visible_tools(self):
+        self.app._digitizer_ui = Mock(routing=True)
+        ctl = Mock(is_visible=False)
+        X.toggle(self.app,PID,ctl)
+        ctl.toggle.assert_not_called()
+        self.app._warn.assert_called_once()
+        ctl.is_visible = True
+        X.toggle(self.app,PID,ctl)
+        ctl.toggle.assert_called_once()
+
     def test_switch_preserves_sessions_and_never_stops_live_output(self):
         with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchstage","touchink","touchport")]):
             stage = Mock(is_visible=True,live=True,job=None)

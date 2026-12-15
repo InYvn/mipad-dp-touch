@@ -4,6 +4,8 @@ import objc
 
 import dptouch_arrangement as ARR
 import dptouch_mirror as M
+import dptouch_digitizer_ui as DIGITIZER
+from dptouch_surface_ui import _color, _box, _text, action
 
 
 W,H = 484,470
@@ -13,35 +15,6 @@ DEMO = ARR.Layout(1,2,(1440,900),(1704,1136),(1440,-118),(0,0))
 BUTTONS = ("left","right","top","bottom","align0","align1","align2","reset","apply")
 DIAGRAM = (37,251,W-74,154)
 DROP_ZONE = (20,238,W-40,181)
-
-
-def _color(value,alpha=1.):
-    return A.NSColor.colorWithSRGBRed_green_blue_alpha_(
-        ((value>>16)&255)/255,((value>>8)&255)/255,(value&255)/255,alpha)
-
-
-def _box(rect,radius,fill,stroke=None):
-    shape = A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(rect,radius,radius)
-    fill.setFill()
-    shape.fill()
-    if stroke:
-        stroke.setStroke()
-        shape.setLineWidth_(1.)
-        shape.stroke()
-    return shape
-
-
-def _text(label,rect,size=13,*,fg=None,bold=False,align="left"):
-    style = A.NSMutableParagraphStyle.alloc().init()
-    style.setAlignment_({"left":A.NSTextAlignmentLeft,"right":A.NSTextAlignmentRight,
-                         "center":A.NSTextAlignmentCenter}[align])
-    style.setLineBreakMode_(A.NSLineBreakByTruncatingTail)
-    attributes = {A.NSFontAttributeName:A.NSFont.systemFontOfSize_weight_(size,.43 if bold else .04),
-                  A.NSForegroundColorAttributeName:fg or A.NSColor.labelColor(),
-                  A.NSParagraphStyleAttributeName:style}
-    line = A.NSAttributedString.alloc().initWithString_attributes_(label,attributes)
-    height = min(rect.size.height,line.size().height+1)
-    line.drawInRect_(R(rect.origin.x,round(A.NSMidY(rect)-height/2),rect.size.width,height))
 
 
 def _display(box,size,label,tablet):
@@ -85,28 +58,6 @@ def _crossing(a,b,edge):
     _box(R(center[0]-12,center[1]-12,24,24),12,_color(0xFFFFFF),_color(0x148660,.28))
     symbol = {"left":"←","right":"→","top":"↑","bottom":"↓"}[edge]
     _text(symbol,R(center[0]-12,center[1]-12,24,24),16,fg=_color(0x087E5C),bold=True,align="center")
-
-
-class MDPPlacementButton(A.NSButton):
-    def acceptsFirstMouse_(self,event):
-        return True
-
-    def drawRect_(self,dirty):
-        w,h = self.bounds().size
-        primary = str(self.identifier())=="apply"
-        enabled = self.isEnabled()
-        active = enabled and (primary or self.chosen)
-        if active:
-            color = _color(0x2868D7 if not self.isHighlighted() else 0x164690)
-            text = _color(0xFFFFFF)
-        elif not enabled and self.chosen:
-            color = _color(0x508AEC,.21)
-            text = A.NSColor.secondaryLabelColor()
-        else:
-            color = _color(0x8992A4,.20 if self.isHighlighted() else .10)
-            text = A.NSColor.labelColor() if enabled else A.NSColor.disabledControlTextColor()
-        _box(R(1,1,w-2,h-2),9,color)
-        _text(str(self.title()),R(3,0,w-6,h),12.5,bold=active,fg=text,align="center")
 
 
 class MDPPlacementDiagram(A.NSView):
@@ -157,6 +108,8 @@ def _blocker(app):
         return "桥接已暂停，当前仅供预览。"
     if getattr(app,"_pen_guide_window",None) is not None:
         return "请先完成笔尖对齐或黑边测量。"
+    if DIGITIZER.active(app):
+        return "请先结束数位板模式。"
     plugins = getattr(app,"_plug_ctls",{})
     stage = plugins.get("touchstage")
     port = plugins.get("touchport")
@@ -198,32 +151,13 @@ class MDPPlacementPanel(A.NSObject):
                 rect = R(21,15,154,38)
             else:
                 rect = R(184,15,279,38)
-            b = MDPPlacementButton.alloc().initWithFrame_(rect)
-            b.setIdentifier_(key)
-            b.setButtonType_(A.NSButtonTypeMomentaryChange)
-            b.setBordered_(False)
-            b.setTarget_(self)
-            b.setAction_("choosePlacement:")
-            b.chosen = False
-            self.view.addSubview_(b)
-            self.buttons[key] = b
+            self.buttons[key] = action(self.view,self,rect,key,"choosePlacement:")
         self.refresh()
         return self
 
     @objc.python_method
     def state(self,key,label,enabled,chosen=False):
-        b = self.buttons[key]
-        state = label,bool(enabled),chosen
-        if getattr(b,"last_state",None)==state:
-            return
-        b.last_state = state
-        if str(b.title())!=label:
-            b.setTitle_(label)
-            b.setAccessibilityLabel_(label)
-        b.chosen = chosen
-        b.setEnabled_(bool(enabled))
-        b.setAccessibilityValue_("已选中" if chosen else "")
-        b.setNeedsDisplay_(True)
+        self.buttons[key].update_label(label,enabled,chosen)
 
     @objc.python_method
     def begin_drag(self,point):

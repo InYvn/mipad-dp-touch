@@ -9,6 +9,7 @@ import objc
 
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as PA
+import dptouch_digitizer_ui as DIGITIZER
 import dptouch_pen_guide as GUIDE
 from dptouch_preferences import _add, _fill, _line, _text
 
@@ -235,6 +236,13 @@ def build(owner, v, x, w, y):
     c["pen_align_reset"].setToolTip_("只清除当前方向和画面尺寸的笔尖对齐")
     _add(owner, v, "pen_align", _button("五点对齐…", owner._r(x+w-121, y+20, 105, 28),
                                        owner, "onPenAlign:", small=True))
+    y += 82
+    owner._card(v, y, 68, x=x, w=w)
+    art.tile(v, owner._r(x+16, y+18, 32, 32), "rectangle.dashed", "gestures", 19)
+    v.addSubview_(_label("数位板模式", owner._r(x+60, y+13, w-235, 19), bold=True))
+    _add(owner, v, "digitizer_status", _label("", owner._r(x+60, y+36, w-230, 18), size=11.5, dim=True))
+    _add(owner, v, "digitizer", _button("设置书写区…", owner._r(x+w-152, y+20, 136, 28),
+                                        owner.app, "actDigitizer:", small=True))
     refresh(owner)
     return y + 86
 
@@ -252,6 +260,13 @@ def refresh_alignment(owner):
     else:
         caption = "专业笔就绪且平板独立全屏显示时可用"
     c["pen_align_status"].setStringValue_(caption)
+    if "digitizer" in c:
+        active = DIGITIZER.active(owner.app)
+        c["digitizer"].setTitle_("结束数位板模式" if active else "设置书写区…")
+        c["digitizer_status"].setStringValue_("专业笔正在主屏书写，结束后恢复原落点" if active else
+                                             "在平板上写，等比落到主屏或选定画布。仅本次连接有效。")
+        if active:
+            c["pen_align_status"].setStringValue_("请先结束数位板模式，再对齐笔尖")
 
 
 def reset_alignment(owner):

@@ -54,6 +54,7 @@ import dptouch_mapping as MAP
 import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
 import dptouch_placement_ui as PLACEMENT
+import dptouch_digitizer_ui as DIGITIZER
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_pen_guide as PEN_GUIDE
@@ -1859,6 +1860,7 @@ class DPApp(NSObject):
         self.mi_grant = self._mk(m, "完成授权…", "actOpenWindow:")   # 权限不齐时才露面
         self.mi_enable = self._mk(m, "启用笔桥接", "actToggleEnable:", check=self.enabled)
         self.mi_pro_pen = self._mk(m, "触控笔专业模式（绘画）", "actToggleProPen:")
+        self.mi_digitizer = self._mk(m, "数位板模式…", "actDigitizer:")
         # 增强模式 = 连触摸屏接口一起认（手指触控）。默认开: 没解锁的平板只给笔那一路,
         # 行为与 1.1 相同; 关掉它 = 只认笔接口（排查用）。
         self.mi_enhanced = self._mk(m, "增强模式（手指触控）", "actToggleEnhanced:")
@@ -1913,6 +1915,9 @@ class DPApp(NSObject):
         """状态 -> 菜单。**只动菜单里真有的项** —— 设置项都在窗口里, 窗口自己刷。"""
         self.mi_enable.setState_(1 if self.enabled else 0)
         self.mi_pro_pen.setState_(1 if self.cfg.get("pro_pen") is True else 0)
+        pad = DIGITIZER.active(self)
+        self.mi_digitizer.setHidden_(not (pad or self.cfg.get("pro_pen") is True))
+        self.mi_digitizer.setTitle_("结束数位板模式" if pad else "数位板模式…")
         if getattr(self, "mi_viz", None) is not None:
             _v = getattr(self, "_viz", None)
             self.mi_viz.setState_(1 if (_v is not None and _v.is_on) else 0)
@@ -2186,6 +2191,10 @@ class DPApp(NSObject):
         # Display reconnect/HiDPI can change bounds without a HID device callback
         # or a preference edit. Refresh the existing Bridge, never restart input.
         panel_infos = self.engine.refresh_displays()
+        try:
+            DIGITIZER.tick(self)
+        except Exception as e:
+            log("数位板模式已中止: %r" % (e,))
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         if self.icon_check.snapshot()[0] is not None and (
@@ -2304,6 +2313,7 @@ class DPApp(NSObject):
         EXT.notify(self, "exit" if exiting else "pause", log)
         self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
+                                    ("数位板模式", DIGITIZER.close, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
                                     ("摆放窗口", PLACEMENT.close, (self,)),
@@ -2319,6 +2329,9 @@ class DPApp(NSObject):
     def audioWillTerminate_(self, notification):
         if not self._quitting:
             self._end_panel_session(exiting=True)
+
+    def actDigitizer_(self, sender):
+        DIGITIZER.toggle(self)
 
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
@@ -2719,6 +2732,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        DIGITIZER.close(self)
         EXT.notify(self, "display", log)
         self._disp_tick = self._tgt_tick = 0
         PEN_GUIDE.discard(self)
