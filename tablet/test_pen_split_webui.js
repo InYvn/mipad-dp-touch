@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-const ids = ['status', 'split', 'compat', 'status-button'];
+const ids = ['status', 'split', 'ink', 'compat', 'status-button'];
 const nodes = Object.fromEntries(ids.map(id => [id, {
   textContent: '', disabled: true,
   addEventListener(event, fn) { this[event] = fn; },
@@ -69,6 +69,19 @@ pending.shift()();  // old refresh timer cannot supersede a manual action
 pending.shift()();
 assert.match(calls.at(-1), /action\.sh compat /);
 assert.equal(pending.length, 0);
+reply(0, '笔优先双接口已准备。');
+nodes.ink.click();
+nodes.split.click();
+assert(nodes.ink.disabled && nodes.split.disabled);
+assert.equal(pending.length, 1);
+pending.shift()();
+assert.match(calls.at(-1), /action\.sh ink /);
+assert.equal(nodes.status.textContent, '笔优先双接口已准备。');
+assert(!nodes.ink.disabled);
+vm.runInNewContext(source, { ...context, document: { ...context.document,
+  getElementById: id => id === 'ink' ? null : nodes[id] } });
+pending.shift()();
+assert.match(calls.at(-1), /action\.sh status /);
 vm.runInNewContext(source, { ...context, window: {} });
 assert.match(nodes.status.textContent, /从 KernelSU/);
 console.log('PASS: pending status refresh, explicit mode switch, duplicate click, bridge failures');

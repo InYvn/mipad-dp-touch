@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# KernelSU Action enables split. WebUI also exposes compatibility and status.
+# KernelSU Action enables standard split. Ink priority is opt-in via WebUI.
 set -u
 umask 077
 MODDIR=${0%/*}
@@ -18,6 +18,6 @@ fi
 
 case "${1:-split}" in
  status) act_status;;
- split|compat) with_activation_lock activate "${1:-split}";;
+ split|ink|compat) with_activation_lock activate "${1:-split}";;
  *) exit 64;;
 esac

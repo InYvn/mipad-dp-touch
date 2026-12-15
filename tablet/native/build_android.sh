@@ -11,3 +11,6 @@ mkdir -p "$OUT"
 "$CC" -shared -fPIC -O2 -Wall -DMIPAD_PEN_SPLIT \
   -o "$OUT/fullsplit-pen-split.so" "$HERE/fullsplit-interposer-v4.c" -llog
 echo "built: $OUT/fullsplit-pen-split.so"
+"$CC" -shared -fPIC -O2 -Wall -DMIPAD_PEN_SPLIT -DMIPAD_INK_GUARD \
+  -o "$OUT/fullsplit-pen-guard.so" "$HERE/fullsplit-interposer-v4.c" -llog
+echo "built: $OUT/fullsplit-pen-guard.so"

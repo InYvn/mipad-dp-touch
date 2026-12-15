@@ -199,6 +199,9 @@ static ssize_t split_udc_write(int fd, const void *buf, size_t n) {
     pthread_mutex_lock(&split_lock);
     ssize_t r;
     int unbound = udc_unbound();
+#ifdef MIPAD_INK_GUARD
+    if (unbound) ink_reset(&ink);
+#endif
     if (unbound) recover_split();
     if (unbound && owns_pen && cleanup_split()) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "cleanup failed errno=%d", errno);
@@ -225,6 +228,9 @@ static ssize_t split_udc_write(int fd, const void *buf, size_t n) {
     r = bind_udc(fd, buf, n);
     int saved = errno;
     if (off && udc_unbound()) {
+#ifdef MIPAD_INK_GUARD
+        ink_reset(&ink);
+#endif
         recover_split();
         if (owns_pen && cleanup_split())
             __android_log_print(ANDROID_LOG_INFO, TAG, "teardown cleanup failed errno=%d", errno);
@@ -281,6 +287,9 @@ static int route_split_pen(const void *buf, size_t n, ssize_t *result) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "pen endpoint recovered");
         route_error = 0;
     }
+#ifdef MIPAD_INK_GUARD
+    if (r == (ssize_t)n) ink_pen(&ink, ((const unsigned char *)buf)[1], now_ms());
+#endif
     *result = r;
     pthread_mutex_unlock(&split_lock);
     errno = saved;

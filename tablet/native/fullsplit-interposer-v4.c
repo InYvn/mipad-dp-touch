@@ -28,6 +28,11 @@ static int64_t now_ms(void) {
 }
 
 #ifdef MIPAD_PEN_SPLIT
+#ifdef MIPAD_INK_GUARD
+#include "pen-guard.h"
+__attribute__((used)) static const char ink_variant[] = "MipadPenGuard";
+static InkGuard ink;
+#endif
 #include "pen-split-gadget.c"
 #endif
 
@@ -68,6 +73,12 @@ static void reset(const char *why, int fd) {
     __android_log_print(ANDROID_LOG_INFO, "FullSplitBounded", "reset=%s fd=%d", why, fd);
     rx_reset(&state);
     state.generation++;
+#ifdef MIPAD_INK_GUARD
+    /* The first touch write may follow a pen hover on a newly opened fd. */
+    pthread_mutex_lock(&split_lock);
+    if (strcmp(why, "target-generation") || owner_fd >= 0) ink_reset(&ink);
+    pthread_mutex_unlock(&split_lock);
+#endif
     errno = e;
 }
 
@@ -105,19 +116,37 @@ ssize_t write(int fd, const void *b, size_t n) {
         inode = s.st_ino;
         rdevice = s.st_rdev;
     }
+#ifdef MIPAD_INK_GUARD
+    unsigned char masked[REPORT_LEN];
+    if (n == REPORT_LEN && b && ((const unsigned char *)b)[0] == 1) {
+        pthread_mutex_lock(&split_lock);
+        enum InkResult decision = split_active ?
+            ink_touch(&ink, b, n, now_ms(), masked) : INK_PASS;
+        pthread_mutex_unlock(&split_lock);
+        if (decision == INK_SKIP) {
+            entered = 0;
+            errno = saved;
+            return (ssize_t)n;
+        }
+        if (decision == INK_MASK) b = masked;
+    }
+#else
     if (n == 62 && ((const unsigned char *)b)[0] == 1 && ((const unsigned char *)b)[61] <= 2) {
         const unsigned char *in = (const unsigned char *)b;
         __android_log_print(ANDROID_LOG_INFO, "FullSplitV3", "in c=%d s0=%02x/%d/%d/%d s1=%02x/%d/%d/%d",
             in[61], in[1], in[2], in[3] | (in[4] << 8), in[5] | (in[6] << 8),
             in[7], in[8], in[9] | (in[10] << 8), in[11] | (in[12] << 8));
     }
+#endif
     ssize_t r = rx_send(&state, 1, fd, (const unsigned char *)b, n, raw_write);
+#ifndef MIPAD_INK_GUARD
     if (n == 62 && ((const unsigned char *)b)[0] == 1 && ((const unsigned char *)b)[61] <= 2) {
         const unsigned char *o = state.out;
         __android_log_print(ANDROID_LOG_INFO, "FullSplitV3", "out c=%d s0=%02x/%d/%d/%d s1=%02x/%d/%d/%d",
             o[61], o[1], o[2], o[3] | (o[4] << 8), o[5] | (o[6] << 8),
             o[7], o[8], o[9] | (o[10] << 8), o[11] | (o[12] << 8));
     }
+#endif
     int e = errno;
     entered = 0;
     errno = e;

@@ -45,7 +45,7 @@ auto_try() {
  if [ -s "$STATE/pen-mode" ]; then
   mode=$(cat "$STATE/pen-mode") || return 1
   case "$mode" in
-   split|compat) ;;
+   split|ink|compat) ;;
    *) auto_remember_error '无法确认上次选择的模式，请手动选择。'; return 1;;
   esac
  fi

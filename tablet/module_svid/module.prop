@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.4.2-test4
-versionCode=20405
+version=2.4.2-test5
+versionCode=20406
 author=InYvn
-description=支持单按 F1–F6。文件生效后自动启用，首次默认双接口，升级保留上次选择。如有待更新，请按原方式热重启。拔线后等模块准备完成再接回 Mac。
+description=首次自动启用普通双接口，升级保留上次选择。可在模块页切换「笔优先」。如有待更新，请按原方式热重启。拔线后等模块准备完成再接回 Mac。

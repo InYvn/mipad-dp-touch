@@ -22,8 +22,11 @@ hal=$prior/hal-patched; lib=$prior/dso.so
 printf patched > "$hal"
 printf previous > "$lib"
 printf candidate > "$MODDIR/lib/fullsplit-pen-split.so"
+printf guard > "$MODDIR/lib/fullsplit-pen-guard.so"
 printf compat > "$MODDIR/lib/fullsplit-v4.so"
-echo split > "$STATE/pen-mode"
+desired=split
+if [ "$CASE" = ink ]; then desired=ink; fi
+echo "$desired" > "$STATE/pen-mode"
 act_preflight() { return 0; }
 auto_current() { return 0; }
 act_disconnected() { return 0; }
@@ -42,6 +45,8 @@ _i_sha() {
   "$HAL") if [ -n "$hal" ]; then echo "$ACT_PATCHED"; else echo "$ACT_STOCK"; fi;;
   "$DSO_TARGET")
    if [ -z "$lib" ]; then echo "$ACT_STOCK_LIB"
+   elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = from_ink ]; then echo guard
+   elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = ink ]; then echo candidate
    elif [ "$lib" = "$prior/dso.so" ]; then echo 1c124937e8315228c8dfb96f01485a29266838aa38d78285c2c1ef3d22ec8ae4
    else cat "$lib"; fi;;
   "$MODDIR"/lib/*) cat "$1";;
@@ -83,8 +88,9 @@ if [ "$CASE" = fail ]; then
  [ "$rc" = 1 ] && [ "$lib" = "$prior/dso.so" ] && [ -f "$lib" ] || exit 89
  grep -q '挂载新库.*已恢复' "$STATE/auto-error" || exit 90
 else
- [ "$rc" = 0 ] && [ "$lib" != "$prior/dso.so" ] && act_prepared split || exit 91
- cmp "$lib" "$MODDIR/lib/fullsplit-pen-split.so"
+ [ "$rc" = 0 ] && [ "$lib" != "$prior/dso.so" ] && act_prepared "$desired" || exit 91
+ cmp "$lib" "$(act_dso "$desired")"
+ if [ "$desired" = ink ]; then act_status | grep -q '笔优先双接口已准备' || exit 94; fi
  [ ! -e "$prior/dso.so" ] || exit 92
 fi
 '''
@@ -142,6 +148,7 @@ sleep() {
 }
 case "$CASE" in
  compat) echo compat > "$STATE/pen-mode";;
+ ink) echo ink > "$STATE/pen-mode";;
  invalid) echo unknown > "$STATE/pen-mode";;
  active|prepared|upgrade) echo split > "$STATE/pen-mode";;
  boot) touch booting;;
@@ -162,7 +169,7 @@ exit "$rc"
 
 class AutoActivationTests(unittest.TestCase):
     def test_real_upgrade_transaction_or_recovery(self):
-        for case in ('success', 'fail'):
+        for case in ('success', 'fail', 'ink', 'from_ink'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 result = subprocess.run(['/bin/sh', '-c', UPGRADE, 'test', str(HERE), directory],
                                         env=dict(os.environ, CASE=case), capture_output=True,
@@ -199,6 +206,7 @@ class AutoActivationTests(unittest.TestCase):
 
     def test_manual_preference_is_read_again_after_waiting(self):
         self.run_case('compat', ['activate:compat'])
+        self.run_case('ink', ['activate:ink'])
         self.run_case('manual', ['waiting', 'activate:compat'])
         self.run_case('invalid', [], 1, '无法确认上次选择')
 

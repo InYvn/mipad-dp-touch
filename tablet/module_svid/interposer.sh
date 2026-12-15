@@ -8,11 +8,13 @@ PATCH="$MODDIR/bin/hal-patch"
 DSO="$MODDIR/lib/fullsplit-v4.so"
 
 _i_selected_dso() {
- if [ "$(cat "$STATE/pen-mode" 2>/dev/null)" = split ] && pen_split_profile_check; then
-  printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so"
- else
-  printf '%s\n' "$DSO"
+ if pen_split_profile_check; then
+  case "$(cat "$STATE/pen-mode" 2>/dev/null)" in
+   split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so"; return;;
+   ink) printf '%s\n' "$MODDIR/lib/fullsplit-pen-guard.so"; return;;
+  esac
  fi
+ printf '%s\n' "$DSO"
 }
 
 _i_say() { echo "interposer: $*"; }

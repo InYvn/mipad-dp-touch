@@ -54,10 +54,15 @@ def check(package):
             raise AssertionError('Missing automatic activation scripts')
         if len(listed) != len(installed) or set(listed) != installed:
             raise AssertionError('Runtime manifest must cover every retained member exactly once')
-        (root / 'lib/fullsplit-pen-split.so').unlink()
-        result = subprocess.run([*command, '-c', 'files.sha256'], cwd=root, capture_output=True)
-        if not result.returncode:
-            raise AssertionError('Manifest accepted a missing runtime DSO')
+        for name in ('lib/fullsplit-pen-split.so', 'lib/fullsplit-pen-guard.so', 'lib/fullsplit-v4.so'):
+            lib = root / name
+            if (b'MipadPenGuard\0' in lib.read_bytes()) != name.endswith('-guard.so'):
+                raise AssertionError('Pen priority must be confined to the opt-in build')
+            lib.unlink()
+            result = subprocess.run([*command, '-c', 'files.sha256'], cwd=root, capture_output=True)
+            if not result.returncode:
+                raise AssertionError('Manifest accepted a missing runtime DSO')
+            archive.extract(name, root)
     print('PASS: no activation from staging, hot installation runs service.sh, '
           'installer cleanup accepted, missing runtime DSO rejected')
 

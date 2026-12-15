@@ -52,6 +52,7 @@ _i_sha() {
   "$HAL") if [ "$CASE" = wrong_hal ]; then echo unexpected; else echo "$ACT_PATCHED"; fi;;
   "$DSO_TARGET") echo "$DIGEST";;
   "$MODDIR/lib/fullsplit-pen-split.so") echo new;;
+  "$MODDIR/lib/fullsplit-pen-guard.so") echo guard;;
   "$MODDIR/lib/fullsplit-v4.so") echo legacy;;
   *) return 1;;
  esac
@@ -167,6 +168,7 @@ class ActivationTests(unittest.TestCase):
     def test_connected_or_unknown_does_not_write(self):
         for case in ('connected', 'unknown'):
             self.check(case, 'split', False, [])
+            self.check(case, 'ink', False, [])
 
     def test_active_is_idempotent(self):
         self.check('active', 'split', True, [], '已加载')
@@ -197,6 +199,11 @@ class ActivationTests(unittest.TestCase):
 
     def test_compat_is_explicit_and_reuses_transaction(self):
         self.check('ok', 'compat', True, ['stage:compat', 'stop:42:170', 'install:compat', 'remember:compat', 'cleanup'])
+
+    def test_ink_opt_in_and_rollback(self):
+        self.check('ok', 'ink', True, ['stage:ink', 'stop:42:170', 'install:ink', 'remember:ink', 'cleanup'])
+        self.check('save', 'ink', False, ['stage:ink', 'stop:42:170', 'install:ink', 'remember:ink', 'restore', 'cleanup'])
+        self.check('ok', 'ink-extra', False, [])
 
     def test_already_prepared_is_idempotent(self):
         self.check('already', 'split', True, [], '请接回')

@@ -39,8 +39,12 @@ def package(base, dso, directory):
         raise ValueError('Unexpected legacy v4 DSO')
     candidate = dso.read_bytes()
     require_arm64_dso(candidate)
-    if candidate == legacy or b'MipadPenSplit\0' not in candidate:
+    if candidate == legacy or b'MipadPenSplit\0' not in candidate or b'MipadPenGuard\0' in candidate:
         raise ValueError('Candidate is not a split build')
+    guard = dso.with_name('fullsplit-pen-guard.so').read_bytes()
+    require_arm64_dso(guard)
+    if b'MipadPenGuard\0' not in guard or b'MipadPenSplit\0' not in guard:
+        raise ValueError('Expected the separate pen-priority split build')
     contents = {name: (HERE / 'module_svid' / name).read_bytes() for name in SOURCE}
     if sha(contents['bin/hal-patch']) != PATCH_SHA:
         raise ValueError('Unexpected change to the v2.2.5 HAL patcher')
@@ -49,6 +53,7 @@ def package(base, dso, directory):
         raise ValueError('Expected exactly one version X.Y.Z or X.Y.Z-testN')
     contents['lib/fullsplit-v4.so'] = legacy
     contents['lib/fullsplit-pen-split.so'] = candidate
+    contents['lib/fullsplit-pen-guard.so'] = guard
     contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
                                       sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
     directory.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ act_msg() { ACT_MESSAGE=$*; printf 'Mipad DP Touch：%s\n' "$ACT_MESSAGE"; }
 act_dso() {
  case "$1" in
   split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so";;
+  ink) printf '%s\n' "$MODDIR/lib/fullsplit-pen-guard.so";;
   compat) printf '%s\n' "$MODDIR/lib/fullsplit-v4.so";;
   *) return 1;;
  esac
@@ -51,7 +52,11 @@ act_status() {
  local previous reason
  act_preflight || return 1
  if act_auto_running; then
-  act_msg '正在自动启用。请拔掉 USB-C 线，等待双接口或兼容模式准备完成后再接回 Mac。'
+  act_msg '正在自动启用。请拔掉 USB-C 线，等待所选模式准备完成后再接回 Mac。'
+ elif act_loaded ink && act_mode_ready ink; then
+  act_msg '笔优先双接口已加载。笔靠近时拦截新增触点，移开笔并抬手后恢复。'
+ elif act_prepared ink; then
+  act_msg '笔优先双接口已准备，请接回 Mac。'
  elif act_loaded split && act_mode_ready split; then
   act_msg '当前版本的双接口模块已加载，请在 Mac 验证接口和功能键。'
  elif act_prepared split; then
@@ -179,15 +184,16 @@ act_mount_matches() {
 }
 
 act_stage() {
- local src digest legacy new
+ local src digest legacy new guard
  src=$(act_dso "$1") || return 1
  ACT_OLD_LIB=$(act_mount_root "$DSO_TARGET") && ACT_OLD_HAL=$(act_mount_root "$HAL") || return 1
  digest=$(_i_sha "$DSO_TARGET")
  legacy=$(_i_sha "$(act_dso compat)"); new=$(_i_sha "$(act_dso split)")
- [ -n "$legacy" ] && [ -n "$new" ] || return 1
+ guard=$(_i_sha "$(act_dso ink)")
+ [ -n "$legacy" ] && [ -n "$new" ] && [ -n "$guard" ] || return 1
  if [ -n "$ACT_OLD_LIB" ]; then
   case "$digest" in
-   "$legacy"|"$new") ;;
+   "$legacy"|"$new"|"$guard") ;;
    *) [ -n "$ACT_OLD_HAL" ] && act_previous_split "$digest" >/dev/null || return 1;;
   esac
   ACT_OLD_LIB_SHA=$digest
@@ -362,7 +368,7 @@ act_interrupted() {
 
 activate() {
  local mode="$1" previous ACT_STEP=切换
- case "$mode" in split|compat) ;; *) return 64;; esac
+ case "$mode" in split|ink|compat) ;; *) return 64;; esac
  act_preflight || return 1
  if act_loaded "$mode" && act_mode_ready "$mode"; then
   act_msg '已加载请求的模块；接口与触控请在 Mac 上确认。'; return 0

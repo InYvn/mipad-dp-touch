@@ -8,16 +8,22 @@
 
 1. 从 [GitHub 最新正式版](https://github.com/InYvn/mipad-dp-touch/releases/latest)下载与 Mac App 同版的 `mipad-dp-touch-module-v*.zip`，保存到平板。已使用 v1.0 的用户请先按[主项目安装说明](../README.md#快速开始)处理旧版。
 2. 拔掉平板 USB-C 线，在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。如果仍显示待更新，按设备原有方式热重启。不要整机重启。
-3. **源码版 2.4.2-test4 自动启用。** 首次安装默认使用双接口，升级保留上次选择。已接线时会等待拔线。模块页会自动刷新进度，显示「已准备」后可接回 Mac，无需点「启用双接口」。
+3. **源码版 2.4.2-test4 起自动启用。** 首次安装默认使用普通双接口，升级保留上次选择。已接线时会等待拔线。模块页会自动刷新进度，显示「已准备」后可接回 Mac，无需点「启用双接口」。
 4. 进入 DP-in 后可在模块页点「检查状态」。显示「当前版本的双接口模块已加载」表示正在运行的服务已切换到新版。在 Mac App 的「手指触控」页确认接口，分别测试触控笔、手指和悬浮键盘。
 
 [KernelSU 的热安装](https://kernelsu.org/zh_CN/guide/module.html#hot-install)支持在新文件生效后执行脚本。此模块在支持热安装的管理器中请求立即运行 `service.sh`。采用待更新方式的设备（包括实测的 KernelSU 3.3.1）会在热重启后执行相同的启动流程。模块不会自行重启设备。
 
 手动按钮用于切换模式或重试。若此前选择过兼容模式，想用单按 F1–F6，请在拔线后手动切回双接口。若自动启用失败，请保留模块页的提示。遇到「回退未确认」时请保持拔线，暂停重试和重启。
 
+## 写字时避免手掌误触（test5，默认关闭）
+
+拔线后在 KernelSU 模块页选择「启用笔优先」，显示「已准备」再接回。此模式对所有应用生效。笔先靠近屏幕，再放下手掌。已经开始的手指手势能继续，新触点会被过滤。想重新缩放时，移开笔，抬起全部触点，稍等再用双指。要恢复普通触控，拔线后选择「启用双接口」。回到 test4 或更早版本之前也请先切回普通双接口。
+
+笔优先使用单独的双接口库。只有确认笔报告已成功发送才会启动保护。正常离笔后保留 150 毫秒的缓冲。若漏收离笔报告，最后一次有效笔报告 1.5 秒后不再阻止下一组触控。被拦下的接触需要全部抬起，以免手掌在画面上突然变成点击。固件未提供可靠的触点面积，手掌先于笔落下仍可能被识别为触控。当前只做过离线回放，实机悬停范围、长时间停笔和恢复时机仍需验证。
+
 ## 悬浮键盘功能键（未发布）
 
-**单按 F1–F6** 请使用 `mipad-dp-touch-module-v2.4.2-test4.zip` 和配套源码版 Mac App。可从已验证的 2.4.0、2.4.1 及 2.4.2-test1 至 test3 升级。热安装和热重启都可能保留先前运行的库，自动启用会先核对挂载归属，再等 USB-C 断开后切换。切换完成前请保持拔线。
+**单按 F1–F6** 可继续使用 `mipad-dp-touch-module-v2.4.2-test4.zip` 和配套源码版 Mac App。test5 保留同一普通双接口库，只有试用笔优先才需要更新。热安装和热重启都可能保留先前运行的库，自动启用会先核对挂载归属，再等 USB-C 断开后切换。切换完成前请保持拔线。
 
 如果仍提示旧版，请检查是否还有待更新项。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
 
@@ -50,7 +56,7 @@
 ```sh
 export ANDROID_NDK_HOME="$HOME/android-ndk-r27c"
 ./tablet/build_module.sh "$HOME/Downloads/mipad-dp-touch-module-v2.2.5.zip"
-python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test4.zip
+python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test5.zip
 ```
 
 默认输出到 `tablet/dist/`，也可通过第二个参数指定目录。版本号来自 `module_svid/module.prop`，支持 `X.Y.Z` 和 `X.Y.Z-testN`。本地构建可能包含尚未发布的修改，文件名相同不代表与 GitHub 附件的字节一致。
@@ -69,6 +75,8 @@ cc -Wall -Wextra -Werror tablet/native/test-trackpad-reader.c -o /tmp/test-track
 /tmp/test-trackpad-reader
 cc -Wall -Wextra -Werror tablet/native/test-pen-split.c -o /tmp/test-pen-split
 /tmp/test-pen-split
+cc -std=c11 -Wall -Wextra -Werror tablet/native/test-pen-guard.c -o /tmp/test-pen-guard
+/tmp/test-pen-guard
 ```
 
 键盘测试覆盖 F1–F12 的组合键、图标键、长按与释放，并用管道模拟启动时设备缺失和反复重新连接。真机验收时，请分别检查进入 DP-in 后再接键盘、拔插后 Fn 功能键和媒体键恢复、按住修饰键时断开后不残留按键，以及三指拖移中断后鼠标释放。
