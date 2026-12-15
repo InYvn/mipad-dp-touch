@@ -103,6 +103,17 @@ if ! "$NATIVE_OUT/vedid" validate --edid tools/edid-ab-evidence/ab-1793854557/mi
   exit 1
 fi
 
+# 只有单窗镜像需要 ScreenCaptureKit。旧 SDK 仍可构建其余功能。
+FEED_ARG=()
+if xcrun --show-sdk-version | awk -F. '{ exit !($1>15 || ($1==15 && $2>=2)) }' && \
+    sw_vers -productVersion | awk -F. '{ exit !($1>15 || ($1==15 && $2>=2)) }'; then
+  echo "==> 单窗预览组件与合成帧自检"
+  bash tools/native/build-window-feed.sh
+  FEED_ARG=(--add-binary "$PWD/$NATIVE_OUT/libDPTWindowFeed.dylib:.")
+else
+  echo "    系统或 SDK 低于 15.2，单窗镜像仅支持离线练习"
+fi
+
 # 模块必须能真正 import 再打 (含新加的 dptouch_edid) —— 打完了才炸就太晚了
 echo "==> import 检查 (打之前先能导入)"
 "$VENV/bin/python" - <<'PYEOF'
@@ -175,6 +186,7 @@ echo "==> PyInstaller 打包"
   --hidden-import typing --hidden-import pathlib --hidden-import collections \
   --hidden-import struct --hidden-import threading \
   --hidden-import dptouch_sdk \
+  --hidden-import dptouch_window_feed \
   --hidden-import dptouch_onboarding \
   --hidden-import dptouch_workbench --hidden-import dptouch_workbench_art \
   --hidden-import dptouch_preferences \
@@ -189,11 +201,16 @@ echo "==> PyInstaller 打包"
   --add-data "$PWD/assets/dpinwindow.jpg:assets" \
   --add-data "$PWD/assets/workbench:assets/workbench" \
   --add-binary "$PWD/$NATIVE_OUT/vedid:." \
+  ${FEED_ARG[@]+"${FEED_ARG[@]}"} \
   --distpath dist-pyi --workpath build-pyi --specpath build-pyi \
   src/dptouch.py 2>&1 | tail -4
 
 BUILT="dist-pyi/MipadDPTouch.app"
 [ -d "$BUILT" ] || { echo "!! 打包失败: $BUILT 不存在" >&2; exit 1; }
+if [ "${#FEED_ARG[@]}" -gt 0 ] && [ ! -f "$BUILT/Contents/Frameworks/libDPTWindowFeed.dylib" ]; then
+  echo "!! 缺少单窗预览组件" >&2
+  exit 1
+fi
 for plate in assets/workbench/*.png; do
   [ -s "$BUILT/Contents/Resources/$plate" ] || { echo "!! 设备工作台缺少 $plate" >&2; exit 1; }
 done

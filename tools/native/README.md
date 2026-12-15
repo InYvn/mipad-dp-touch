@@ -1,8 +1,16 @@
-# 原生 EDID B 助手
+# 原生组件
+
+## 单窗显示
+
+在 macOS 和 SDK 均为 15.2 或更新版本的环境中，运行 `bash tools/native/build-window-feed.sh`。脚本构建 `build/native/libDPTWindowFeed.dylib`，并用模拟选择器、模拟流和内存中的合成帧自检。低版本构建环境跳过这个组件，其他功能和插件的离线示例仍可用。
+
+组件由正式打包脚本签入 App，仅在单窗镜像插件请求选择窗口时加载。[系统窗口选择器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)限制为[单个窗口](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode/singlewindow)，并再次检查[选中的窗口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows)。不枚举其他窗口，不向插件返回标题或图像帧。插件负责核对 DP-in 身份、设置显示区域并停止会话。显示层只在独立副屏按指定区域绘制，停止时移除。自检不会唤起系统选择器或采集桌面。
+
+## 原生 EDID B 助手
 
 派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`。许可证也嵌入二进制，可用 `vedid license` 读取。位置校正使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode`，不会写 EEPROM。亮度查询单独发出 DDC/CI 读取请求。此助手不切换模式、排列、镜像或旋转。
 
-## 构建与只读验证
+### 构建与只读验证
 
 在仓库根目录：
 
@@ -36,7 +44,7 @@ build/native/test-brightness
 
 `selftest` 不枚举、不写显示器；默认 Python 自检也不启动 guard。缺失原生二进制将使 Python 自检失败，不再静默跳过。
 
-## 有写入能力的唯一命令
+### 有写入能力的唯一命令
 
 **仅在单独获准的真机验证或 App 用户启用时执行：**
 
@@ -59,7 +67,7 @@ guard --display ID --factory FACTORY_FILE --edid B_FILE \
 
 Python 控制器 API 保持 `set_desired` / `tick` / `reconfigure` / `status` / `shutdown`。仅 app-enabled + native + correction 三者为真才启动 guard；稳定 tick 不重写。备份以完整设备身份和 factory SHA-256 分开命名，同一个支持目录可以服务后来接入的另一个序列号；同一身份的未知 EDID 变化拒绝。状态 JSON 保留原生 apply/restore 报告。stdout 由线程按完整行读取，调用方超时有界；stderr 持续排空并只保留最后 16 KiB。恢复超时不 SIGKILL、不丢失仍存活 guard 的所有权、不启动另一个 guard。
 
-## 验证边界
+### 验证边界
 
 本轮独立审查实际完成 universal clang 编译、签名、原生 selftest、离线 payload/profile 校验、真实 `dump`/`snapshot`/`preflight`、arm64 ASan+UBSan 自检与 preflight。**本轮没有执行任何真机 apply/reset/guard，也没有验证真实父进程崩溃后的硬件恢复。**
 
