@@ -250,6 +250,8 @@ cd mipad-dp-touch
 
 在包含预览插件的分支执行 `./build_app.sh` 时，独立 ZIP 输出到 `build/dp-plugins/`。只需构建插件可运行 `.venv/bin/python tools/package_dp_plugins.py`。
 
+需要在本地生成包含 App、独立插件、练习和图文说明的完整试用包，可在构建 App 后运行 `.venv/bin/python tools/package_dp_preview.py`。脚本核对 App 签名、内置清单和外置 ZIP，重新解压校验后将 `Mipad-DP-Touch-Preview-*.zip` 放入 `build/dp-plugins/`。不会覆盖同名文件、安装插件或发布 Release。
+
 ## 文档
 
 - [INSTALL.md](INSTALL.md)：安装、权限授权与卸载说明。

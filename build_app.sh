@@ -68,6 +68,8 @@ fi
 
 echo "==> 语法检查"
 "$VENV/bin/python" tools/package_dp_plugins.py
+# 记录实际打包的宿主清单，在组装本地试用包时排除同版本号的旧 App。
+PREVIEW_CATALOG_SHA=$(shasum -a 256 src/dptouch_preview_catalog.py | awk '{print $1}')
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_pen_alignment.py src/dptouch_pen_guide.py src/dptouch_pen_settings.py \
   src/dptouch_mapping.py src/dptouch_mirror.py src/dptouch_viewport.py src/dptouch_panel_settings.py \
@@ -224,6 +226,7 @@ plist_str CFBundleName "$APP_NAME"
 plist_str CFBundleDisplayName "$APP_NAME"
 plist_str CFBundleShortVersionString "$VER"
 plist_str CFBundleVersion "$VER"
+plist_str DPPreviewCatalogSHA256 "$PREVIEW_CATALOG_SHA"
 # 菜单栏应用: 不进 Dock、不抢前台
 plist_raw LSUIElement bool true
 plist_str LSMinimumSystemVersion "11.0"
