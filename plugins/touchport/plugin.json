@@ -1,0 +1,15 @@
+{
+  "id": "touchport",
+  "name": "窗口投送",
+  "brand": "TouchPort",
+  "entry": "touchport_plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.4.1",
+  "symbol": "rectangle.on.rectangle",
+  "blurb": "把当前应用窗口放到平板，支持原尺寸、铺满、左右分屏和撤回。",
+  "access": "仅在你点选布局时，使用辅助功能移动或缩放所选应用的普通窗口。不会读取窗口标题或文档内容。",
+  "shared": [
+    "_chrome.py"
+  ]
+}

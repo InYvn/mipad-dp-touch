@@ -148,6 +148,49 @@ def _verify_mirror_guide(app, module, fire):
         UI.PANEL.refresh_mapping(win)
 
 
+def _verify_local_market(app, fire):
+    import dptouch_plugin as P
+    import dptouch_extensions as X
+    from unittest.mock import Mock
+    win = app.win
+    win.page = "plugins"
+    original = P.installed
+    db = {}
+    def read(pid=P.DEFAULT_ID, base=None):
+        return db.get(pid) if P.preview(pid) else original(pid, base=base)
+    with patch.object(P, "installed", side_effect=read), patch.object(X, "choose", return_value=None) as choose, \
+            patch.object(P, "load") as load, patch.object(P, "install_from_zip") as put, \
+            patch.object(win, "_market_later_"), patch.object(app, "_sync_kb_item"):
+        for step in ("new", "upgrade", "installed"):
+            for item in P.PREVIEWS:
+                if step != "new":
+                    db[item["id"]] = dict(item, version="0.0.1" if step == "upgrade" else item["version"])
+            win._relayout(animate=False)
+            win.market_changed(full=False)
+            X.sync_menu(app)
+            doc = win.c["market_scroll"].documentView()
+            assert not UI.check_layout(doc), UI.check_layout(doc)
+            for item in P.PREVIEWS:
+                pid = item["id"]
+                button = win.c["mk_%s_main" % pid]
+                menu = app._preview_menu[pid]
+                if step == "installed":
+                    assert button.title() == "打开" and not menu.isHidden()
+                    ctl = Mock(is_visible=True)
+                    with patch.dict(app._plug_ctls, {pid: ctl}):
+                        fire(button)
+                        assert button.title() == "收起" and "收起" in menu.title()
+                        fire(menu)
+                        assert ctl.toggle.call_count == 2
+                else:
+                    assert button.title() == "导入 ZIP…" and menu.isHidden()
+                    fire(button)
+                    choose.assert_called_with(item)
+        load.assert_not_called()
+        put.assert_not_called()
+    X.sync_menu(app)
+
+
 def verify_native_controls(app, report):
     win = app.win
     saved_cfg = dict(app.cfg)
@@ -160,6 +203,8 @@ def verify_native_controls(app, report):
     try:
         import sys
         module = sys.modules[app.__class__.__module__]
+        _verify_local_market(app, fire)
+        report('本地预览插件 AppKit 导入、取消、新旧版本提示、菜单栏及打开与收起派发通过')
         defaults = module.DEFAULTS
         assert defaults['edid_correct'] is True, 'verified geometry must default to automatic'
         import tempfile, json
