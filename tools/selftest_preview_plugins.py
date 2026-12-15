@@ -85,6 +85,33 @@ class PreviewTests(unittest.TestCase):
             P.load(PID)
         self.assertNotIn(PID+"_plugin", sys.modules)
 
+    def test_import_reuses_verified_source_without_searching_other_files(self):
+        self.put()
+        meta_path = tuple(sys.meta_path)
+        original = P._verify_preview_directory
+        def checked(meta, root):
+            files = original(meta,root)
+            self.entry.write_text("VERSION = 'stale'")
+            return files
+        with patch.object(P,"_verify_preview_directory",side_effect=checked):
+            package = P.load(PID)
+            self.assertEqual(package.VERSION,"1.0.0")
+        self.assertEqual(tuple(sys.meta_path),meta_path)
+        self.assertFalse(list(self.entry.parent.rglob("*.pyc")))
+        self.assertFalse(package.__path__)
+        with self.assertRaises(P.PluginError):
+            P.load(PID)
+
+    def test_preview_import_error_removes_loader_and_partial_entry(self):
+        name = PID+"_plugin"
+        loader = P._PreviewLoader(name,self.root,
+                                  {name+"/__init__.py":b"from . import missing\n"})
+        meta_path = tuple(sys.meta_path)
+        with self.assertRaises(ImportError):
+            loader.load()
+        self.assertNotIn(name,sys.modules)
+        self.assertEqual(tuple(sys.meta_path),meta_path)
+
     def test_record_write_failure_rolls_back_same_version(self):
         self.put()
         first = self.rec.read_bytes()

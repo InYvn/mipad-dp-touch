@@ -75,7 +75,11 @@ class Deck:
     def __init__(self, path=DEMO):
         self.path = Path(path).resolve()
         self.title = "沿海慢行 · 练习稿" if self.path == DEMO.resolve() else self.path.stem
-        self.data, self.identity = _read(self.path)
+        if self.path == DEMO.resolve():
+            # Read the embedded practice pages from the already verified package.
+            self.data, self.identity = __loader__.get_data(str(DEMO)), None
+        else:
+            self.data, self.identity = _read(self.path)
         self.doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(self.data))
         if not self.doc or Q.CGPDFDocumentIsEncrypted(self.doc) or not Q.CGPDFDocumentIsUnlocked(self.doc):
             raise ValueError("无法打开加密或损坏的 PDF。")

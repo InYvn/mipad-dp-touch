@@ -59,7 +59,7 @@ PREVIEWS = [
             "touchstage_plugin/_ink.py": "000bfbdf2013fdb87e18dc64dd68bf73f0de13be4db305614daab59093717c9f",
             "touchstage_plugin/_paint.py": "07092428946db73ad7a1ca61811a78c8d9b903fbbaf7b2e1af82294658ca0ec4",
             "touchstage_plugin/_toolbar.py": "771c02d370d871f026c05c6160bfaa6e8a839e1ebb0f3bc75beb60a39f312412",
-            "touchstage_plugin/document.py": "d65e118fb3318a516edf5eb9d09d9b299c4c157abc3cc0aed7d3aaedcaa387a0",
+            "touchstage_plugin/document.py": "cbbf8805035facf9d2acfd8ea5e21b6bd8026d7cc5ba97e1e2fe0fa17d617317",
             "touchstage_plugin/practice.pdf": "0287205899ce589a9ce2291f0b25b71f4f4237960d9429341e8953b7b7bf5a8c",
             "touchstage_plugin/session.py": "f00b218f648e9a010f1bddb4cb63eb9851a5051c0d4f0a5155ae2236627a13c3",
             "touchstage_plugin/views.py": "c6fa6fdeed65a2818375713ef21cfd58c48a85acab5505a4b67c4f55a9de5cec"
@@ -67,8 +67,8 @@ PREVIEWS = [
         "id": "touchstage",
         "min_host": "2.4.1",
         "name": "双屏演示",
-        "sha256": "146bf32a40420d9ddbcbc9c222a31a6daa73981ca9571912e023dd912c40cdd9",
-        "size": 105611,
+        "sha256": "e23657c4a63bc11abf3e13ea5d299af91440b58983ec5a676dd3a54e114e8bd7",
+        "size": 105827,
         "source": "preview",
         "symbol": "play.rectangle",
         "version": "0.1.0"

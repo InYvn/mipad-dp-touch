@@ -478,12 +478,70 @@ def _check_preview(item, blob):
 def _verify_preview_directory(item, folder):
     if os.path.islink(folder):
         raise PluginError("预览插件目录无效")
+    sources = {}
+    remaining = item["size"]
     for name, expected in item["files"].items():
         path = os.path.join(folder, name)
         if (os.path.islink(os.path.dirname(path)) or os.path.islink(path) or
-                not os.path.isfile(path) or os.path.getsize(path) > item["size"]
-                or sha256_file(path) != expected):
+                not os.path.isfile(path) or os.path.getsize(path) > remaining):
             raise PluginError("预览插件文件有变动，请重新导入配套的 ZIP。")
+        with open(path,"rb") as f:
+            data = f.read(remaining+1)
+        if len(data) > remaining or hashlib.sha256(data).hexdigest() != expected:
+            raise PluginError("预览插件文件有变动，请重新导入配套的 ZIP。")
+        sources[name] = data
+        remaining -= len(data)
+    return sources
+
+
+class _PreviewLoader:
+    """Execute exactly the inspected source, including its relative imports.
+
+    The package is flat. Imports are resolved while its entry point loads.
+    AppKit classes must be registered just once, even after a reinstall.
+    There is no search path to local bytecode or unrelated plugin files.
+    """
+    def __init__(self, entry, folder, files):
+        self.entry = entry
+        self.folder = os.path.abspath(folder)
+        self.files = files
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == self.entry:
+            name = fullname + "/__init__.py"
+        elif fullname.startswith(self.entry+"."):
+            name = fullname.replace(".","/") + ".py"
+        else:
+            return None
+        if name not in self.files:
+            raise ModuleNotFoundError(fullname)
+        return importlib.util.spec_from_file_location(
+            fullname,os.path.join(self.folder,name),loader=self,
+            submodule_search_locations=[] if fullname == self.entry else None)
+
+    def create_module(self, spec):
+        return None
+
+    def get_data(self, path):
+        name = os.path.relpath(path,self.folder)
+        if name not in self.files:
+            raise FileNotFoundError(name)
+        return self.files[name]
+
+    def exec_module(self, module):
+        if module.__name__ == self.entry:
+            module.__path__ = ()
+        source = self.get_data(module.__file__)
+        exec(compile(source,module.__file__,"exec",dont_inherit=True),module.__dict__)
+
+    def load(self):
+        if any(name.startswith(self.entry+".") for name in tuple(sys.modules)):
+            raise PluginError("预览插件尚有旧组件，请重新启动 App。")
+        sys.meta_path.insert(0,self)
+        try:
+            return importlib.import_module(self.entry)
+        finally:
+            sys.meta_path.remove(self)
 
 
 def installed(pid=DEFAULT_ID, base=None):
@@ -614,14 +672,18 @@ def load(pid=DEFAULT_ID, base=None, force=False):
         if (rec.get("version") != item["version"] or rec.get("sha256") != item["sha256"] or
                 rec.get("source") != "preview" or rec.get("id") != pid):
             raise PluginError("请先导入与当前 App 配套的预览插件。")
-        _verify_preview_directory(item, os.path.join(plugin_root(pid, base), rec["version"]))
+        sources = _verify_preview_directory(item, os.path.join(plugin_root(pid, base), rec["version"]))
     cached = sys.modules.get(entry)
     if cached is not None:
         if item and getattr(cached, "_preview_digest", None) != item["sha256"]:
             raise PluginError("请重新启动 App 使用已更新的插件。")
         return cached
     pkg_dir = os.path.join(plugin_root(pid, base), rec["version"])
-    if not item and pkg_dir not in sys.path:
+    if item:
+        mod = _PreviewLoader(entry, pkg_dir, sources).load()
+        mod._preview_digest = item["sha256"]
+        return mod
+    if pkg_dir not in sys.path:
         sys.path.insert(0, pkg_dir)
     spec = importlib.util.spec_from_file_location(
         entry, os.path.join(pkg_dir, entry, "__init__.py"),
@@ -632,8 +694,6 @@ def load(pid=DEFAULT_ID, base=None, force=False):
     sys.modules[entry] = mod
     try:
         spec.loader.exec_module(mod)
-        if item:
-            mod._preview_digest = item["sha256"]
     except BaseException:
         # A failed import must not stay cached: the next attempt would return
         # the half-built module instead of retrying after the user reinstalls.
