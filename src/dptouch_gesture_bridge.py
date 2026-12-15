@@ -19,12 +19,53 @@ ICON_CODES = (83, 84, 85, 86, 87, 88)  # kVK_ANSI_Keypad1 ... Keypad6
 ICON_MODS = 0x001e0000  # Shift + Control + Option + Command, see function_keys.h
 
 
+class IconCheck:
+    """Opt-in F1–F6 transport check, shared by the existing tap and AppKit.
+
+    No extra monitor. Retain six presence bits and a fallback indicator only
+    while the check is visible. A release from a previous check can neither
+    trigger an action nor become a positive result in a new check.
+    """
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.stop()
+
+    def start(self):
+        with self._lock:
+            self._token, self._mask, self._fallback = object(), 0, False
+
+    def stop(self):
+        with self._lock:
+            self._token, self._mask, self._fallback = None, 0, False
+            self._idle = object()
+
+    def claim(self):
+        """Each interval between checks also has a distinct identity."""
+        with self._lock:
+            return self._token if self._token is not None else self._idle
+
+    def snapshot(self):
+        with self._lock:
+            return self._token, self._mask, self._fallback
+
+    def consume(self, token, number, icon):
+        with self._lock:
+            if token is self._idle and self._token is None:
+                return False
+            if token is not None and token is self._token:
+                if icon:
+                    self._mask |= 1 << (number - 1)
+                self._fallback = not icon
+            return True
+
+
 class GestureBridge:
-    def __init__(self, log, accept_event, function_key=None, fn_icons=None):
+    def __init__(self, log, accept_event, function_key=None, fn_icons=None, check=None):
         self._log = log
         self._accept_event = accept_event
         self._function_key = function_key
         self._fn_icons = fn_icons
+        self.check = check if check is not None else IconCheck()
         self._claimed = {}
         self._last_icon = None
         self._active = function_key is not None
@@ -33,6 +74,12 @@ class GestureBridge:
         self._running = False
         self._media_api = None
         self._media_failed = False
+
+    def can_check(self):
+        try:
+            return bool(self._active and self._tap and Q.CGEventTapIsEnabled(self._tap))
+        except Exception:
+            return False
 
     def start(self):
         if Q is None:
@@ -82,15 +129,18 @@ class GestureBridge:
         # The module emits 12 ms down/up pairs. Never replay a stale press
         # after sleep, a lost key-up or re-enumeration of the USB service.
         now = time.monotonic()
-        self._claimed = {k: start for k, start in self._claimed.items() if now - start < 1}
+        self._claimed = {k: claim for k, claim in self._claimed.items() if now - claim[0] < 1}
         key = (sender, code)
         if type_ == Q.kCGEventKeyUp:
-            if self._claimed.pop(key, None) is None:
+            claim = self._claimed.pop(key, None)
+            if claim is None:
                 return event
             # Run once per complete press, after releasing the transport modifiers.
             if self._accept_event(event):
                 codes = ICON_CODES if code in ICON_CODES else FUNCTION_CODES
                 number = codes.index(code) + 1
+                if self.check.consume(claim[1], number, codes is ICON_CODES):
+                    return None
                 # Some drivers can report one semantic key on both nodes.
                 # Avoid immediately undoing a toggle, but let brightness repeat.
                 if codes is ICON_CODES and number >= 3:
@@ -111,7 +161,7 @@ class GestureBridge:
             return event
         if not self._accept_event(event):
             return event
-        self._claimed[key] = now
+        self._claimed[key] = now, self.check.claim()
         return None
 
     def _callback(self, proxy, type_, event, refcon):

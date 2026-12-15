@@ -1669,6 +1669,11 @@ class SettingsWindow(_Pane):
         self.win.setBackgroundColor_(NSColor.windowBackgroundColor())
         self.win.setTitlebarAppearsTransparent_(False)
         self.win.setReleasedWhenClosed_(False)   # 关掉不销毁: 下次还能开
+        from AppKit import NSWindowDidResignKeyNotification, NSWindowWillCloseNotification
+        from Foundation import NSNotificationCenter
+        for notice in (NSWindowDidResignKeyNotification, NSWindowWillCloseNotification):
+            NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+                self, "stopIconCheck:", notice, self.win)
         self.win.center()
         self._layout()
         # 高级选项窗口: 独立小窗。内容全在主窗口这类里算 frame 会牵动整页重排,
@@ -1685,6 +1690,8 @@ class SettingsWindow(_Pane):
         """
         if self._onboarding is not None and self._onboarding.intro_busy():
             return          # 品牌动画在播: 重建会把动画打断并直接跳到终态
+        if self.page != "keyboard":
+            self.stopIconCheck_(None)
         v = self.win.contentView()
         self._market_offset = 0.0
         old_scroll = self.c.get("market_scroll")
@@ -2053,6 +2060,16 @@ class SettingsWindow(_Pane):
             self.c["check_focus"] = button
             return button
 
+        def icon_check_row(parent, top, inner_w):
+            self.c["icon_check_title"] = _label(
+                "", self._r(x + 20, top + 11, inner_w - 132, 19), size=13.5, bold=True)
+            self.c["icon_check_detail"] = _label(
+                "", self._r(x + 20, top + 34, inner_w - 132, 17), size=11.5, dim=True)
+            self.c["icon_check_button"] = _button(
+                "开始检测", self._r(x + w - 133, top + 18, 113, 28), self, "onIconCheck:", small=True)
+            for name in ("icon_check_title", "icon_check_detail", "icon_check_button"):
+                parent.addSubview_(self.c[name])
+
         def zoom_hint(rect):
             # 提示收在捏合行内。开关变化时只切换可见性，保留滚动位置和焦点。
             width = rect.size.width
@@ -2099,7 +2116,8 @@ class SettingsWindow(_Pane):
 
         v.addSubview_(_label("触控板不支持用力点按、智能缩放、旋转与四指或五指手势。",
                              self._r(x, y, w, 18), size=11, dim=True))
-        return self._group(v, x, y + 32, w, [
+        end = self._group(v, x, y + 32, w, [
+            {"h": 64, "full": icon_check_row},
             {"title": "用 Fn + F1–F6 触发图标功能",
              "desc": "单按 F1–F6 无反应时可开启。关闭时，Fn + F1–F12 发送标准功能键。",
              "cw": 40, "control": lambda r: switch(
@@ -2115,6 +2133,40 @@ class SettingsWindow(_Pane):
             {"title": "F7–F12　媒体与音量",
              "desc": "上一首、播放或暂停、下一首、静音、降低音量、提高音量。"},
         ], title="功能键", note="单按 F1–F6 需要配套新版模块。部分固件不会上报所有图标键，可开启上方的 Fn 备用开关。")
+        self._refresh_icon_check()
+        return end
+
+    @objc.python_method
+    def _refresh_icon_check(self):
+        if "icon_check_button" not in self.c:
+            return
+        check = getattr(self.app, "icon_check", None)
+        ready = bool(check and self.app.icon_check_ready())
+        token, mask, fallback = check.snapshot() if check else (None, 0, False)
+        if token is not None and not ready:
+            check.stop()
+            token = None
+        active = token is not None
+        if active:
+            title = "     ".join("F%d %s" % (i + 1, "✓" if mask & (1 << i) else "·") for i in range(6))
+            if mask == 63:
+                detail = "已收到全部六个图标键。结束检测后恢复图标功能。"
+            elif fallback:
+                detail = "检测到 Fn 备用组合，请松开 Fn 后单按图标键。"
+            else:
+                detail = "已收到 %d / 6 · 请单按图标键。离开此页或窗口时结束检测。" % mask.bit_count()
+        else:
+            title = "F1–F6 单按检测"
+            detail = ("检测时只显示收到的图标键，不执行对应功能。" if ready else
+                      "连接平板并开启桥接，确认已授权辅助功能与输入监控。")
+        self.c["icon_check_title"].setStringValue_(title)
+        self.c["icon_check_detail"].setStringValue_(detail)
+        button = self.c["icon_check_button"]
+        button.setTitle_("结束检测" if active else "开始检测")
+        button.setEnabled_(ready)
+        for key in ("keyboard_fn_icons", "check_focus"):
+            if key in self.c:
+                self.c[key].setEnabled_(not active)
 
     @objc.python_method
     def _section_label(self, v, x, y, title):
@@ -3432,6 +3484,7 @@ class SettingsWindow(_Pane):
                 self.c["gain_default"].setEnabled_(a.cfg["gain"] != 1.0)
         finally:
             self._syncing = False
+        self._refresh_icon_check()
         if "nat" in self.c:
             # 滚动方向 / 速度: 只有「没有手势绑滚动」时才没意义 (用悬停提示说, 不占一行)
             usable = "scroll" in binds.values()
@@ -4039,13 +4092,28 @@ class SettingsWindow(_Pane):
             scroll.contentView().scrollToPoint_((0, 0))
             scroll.reflectScrolledClipView_(scroll.contentView())
 
+    def stopIconCheck_(self, notification):
+        check = getattr(self.app, "icon_check", None)
+        if check and check.snapshot()[0] is not None:
+            check.stop()
+            self._refresh_icon_check()
+
+    def onIconCheck_(self, sender):
+        check = self.app.icon_check
+        if check.snapshot()[0] is not None:
+            check.stop()
+        elif self.page == "keyboard" and self.app.icon_check_ready():
+            check.start()
+        self._refresh_icon_check()
+
     def onKeyboardFnIcons_(self, sender):
-        if not self._syncing:
+        if not self._syncing and self.app.icon_check.snapshot()[0] is None:
             self.app.set_keyboard_fn_icons(bool(sender.state()))
             self.refresh(force=True)
 
     def onCheckFocus_(self, sender):
-        self.app.function_keys.focus.start(check_only=True)
+        if self.app.icon_check.snapshot()[0] is None:
+            self.app.function_keys.focus.start(check_only=True)
 
     def onGainDefault_(self, sender):
         self.app.set_gain(1.0)

@@ -20,6 +20,7 @@ class PanelSession:
         self._quitting = False
         self.cfg = dict(edid_correct=True, dp_audio_follow=True)
         self._pen_guide_window = None
+        self.icon_check = APP.IconCheck()
         self.edid, self.function_keys, self.dp_audio = Mock(), Mock(), Mock()
         self.brightness_probe = Mock(child=None)
         self.native_touch_active = Mock(return_value=True)
@@ -36,13 +37,36 @@ class SessionTests(unittest.TestCase):
         self.preview.channel = self.pipe = Mock()
         self.child.poll.return_value = None
 
+    def test_queued_action_cannot_cross_check_or_reconnect(self):
+        app = self.session
+        app.engine = Mock(started_at=100)
+        app._keyboard_connected = Mock(return_value=True)
+        pending = []
+        with patch("Foundation.NSOperationQueue") as queues:
+            queues.mainQueue.return_value.addOperationWithBlock_.side_effect = pending.append
+            APP.DPApp._queue_function_key(app, 6)
+            app.icon_check.start()
+            APP.DPApp._queue_function_key(app, 3)
+            pending.pop()()
+            app.icon_check.stop()
+            pending.pop()()
+            APP.DPApp._queue_function_key(app, 6)
+            app.engine.started_at = 200
+            pending.pop()()
+            app.function_keys.perform.assert_not_called()
+            APP.DPApp._queue_function_key(app, 2)
+            pending.pop()()
+            app.function_keys.perform.assert_called_once_with(2)
+
     def test_active_or_stopping_layout_defers_position_until_readback(self):
         app = self.session
         app._tick_position()
         app.edid.set_desired.assert_called_once_with(True, True, True)
         app.edid.tick.assert_not_called()
         app.enabled = False
+        app.icon_check.start()
         app._end_panel_session()
+        self.assertEqual(app.icon_check.snapshot(), (None, 0, False))
         self.pipe.close.assert_called_once()
         self.child.wait.assert_not_called()
         app.brightness_probe.cancel.assert_called_once()

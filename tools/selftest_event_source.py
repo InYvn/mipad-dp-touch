@@ -51,6 +51,59 @@ class TabletSource(unittest.TestCase):
         self.bridge._media.assert_not_called()
         self.bridge._notify_center.assert_not_called()
 
+    def test_check_only_counts_complete_icon_pairs_from_tablet(self):
+        check = self.bridge.check
+        check.start()
+        token = check.snapshot()[0]
+        for sender in (0, 2, 3):
+            self.key(sender, keys.ICON_CODES[1], keys.ICON_MODS)
+            self.key(sender, keys.ICON_CODES[1], up=True)
+        for code in (0, keys.ICON_CODES[2], keys.FUNCTION_CODES[2]):
+            self.key(1, code)
+            self.key(1, code, up=True)
+        self.assertEqual(check.snapshot(), (token, 0, False))
+        self.fn_icons = True
+        for n, code in enumerate(keys.ICON_CODES):
+            self.key(1, keys.FUNCTION_CODES[n], consumed=True)
+            self.key(1, keys.FUNCTION_CODES[n], up=True, consumed=True)
+            self.assertEqual(check.snapshot(), (token, (1 << n) - 1, True))
+            for _ in range(2):
+                self.key(1, code, keys.ICON_MODS, consumed=True)
+                self.key(1, code, keys.ICON_MODS, repeat=1, consumed=True)
+                self.key(1, code, up=True, consumed=True)
+                self.assertEqual(check.snapshot(), (token, (2 << n) - 1, False))
+        self.action.assert_not_called()
+        check.stop()
+        self.assertEqual(check.snapshot(), (None, 0, False))
+        self.key(1, code, keys.ICON_MODS, consumed=True)
+        self.key(1, code, up=True, consumed=True)
+        self.action.assert_called_once_with(6)
+
+    def test_no_action_or_false_positive_when_press_spans_check_boundary(self):
+        code, check = keys.ICON_CODES[-1], self.bridge.check
+        for before, after in (([], [check.start]), ([check.start], [check.stop]),
+                              ([check.start], [check.stop, check.start]),
+                              ([], [check.start, check.stop])):
+            check.stop()
+            for operation in before:
+                operation()
+            self.key(1, code, keys.ICON_MODS, consumed=True)
+            for operation in after:
+                operation()
+            self.key(1, code, up=True, consumed=True)
+            self.assertEqual(check.snapshot()[1:], (0, False))
+            self.action.assert_not_called()
+
+    def test_readiness_requires_enabled_active_tap(self):
+        self.assertFalse(self.bridge.can_check())
+        self.bridge._tap = object()
+        with patch.object(Q, 'CGEventTapIsEnabled', side_effect=[True, False, OSError()]):
+            self.assertTrue(self.bridge.can_check())
+            self.assertFalse(self.bridge.can_check())
+            self.assertFalse(self.bridge.can_check())
+            self.bridge._active = False
+            self.assertFalse(self.bridge.can_check())
+
     def test_fn_passthrough_and_opt_in(self):
         self.assertEqual(keys.ICON_MODS, Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskCommand |
                          Q.kCGEventFlagMaskAlternate | Q.kCGEventFlagMaskShift)

@@ -391,6 +391,41 @@ def verify_native_controls(app, report):
         assert scroll.documentVisibleRect().origin.y > 0
         fire(win.c['head_btn'])
         assert scroll.documentVisibleRect().origin.y == 0
+        check_btn = win.c['icon_check_button']
+        point = check_btn.convertPoint_toView_(NSMakePoint(50, 12), doc)
+        assert doc.hitTest_(point) == check_btn
+        assert 0 <= point.y <= scroll.documentVisibleRect().size.height
+        with patch.object(type(app), 'icon_check_ready', return_value=True) as ready, \
+                patch.object(app.function_keys, 'perform') as perform:
+            win.refresh(force=True)
+            fire(check_btn)
+            token = app.icon_check.snapshot()[0]
+            assert token and str(check_btn.title()) == '结束检测'
+            assert not win.c['keyboard_fn_icons'].isEnabled() and not win.c['check_focus'].isEnabled()
+            assert app.icon_check.consume(token, 6, False)
+            win.refresh(force=True)
+            assert 'Fn 备用' in win.c['icon_check_detail'].stringValue()
+            for k in range(1, 7):
+                assert app.icon_check.consume(token, k, True)
+                win.refresh(force=True)
+                assert str(win.c['icon_check_title'].stringValue()).count('✓') == k
+            assert '全部六个' in win.c['icon_check_detail'].stringValue()
+            assert not UI.check_layout(doc), UI.check_layout(doc)
+            fire(check_btn)
+            assert win.c['keyboard_fn_icons'].isEnabled() and win.c['check_focus'].isEnabled()
+            assert app.icon_check.snapshot() == (None, 0, False)
+            fire(check_btn)
+            from AppKit import NSWindowDidResignKeyNotification
+            from Foundation import NSNotificationCenter
+            NSNotificationCenter.defaultCenter().postNotificationName_object_(
+                NSWindowDidResignKeyNotification, win.win)
+            assert app.icon_check.snapshot() == (None, 0, False)
+            fire(check_btn)
+            ready.return_value = False
+            win.refresh(force=True)
+            assert app.icon_check.snapshot() == (None, 0, False) and not check_btn.isEnabled()
+            perform.assert_not_called()
+        report('功能键单按检测、Fn 提示、失焦与断开清理通过')
         with patch.object(app.function_keys.focus, 'start') as start:
             fire(win.c['check_focus'])
             start.assert_called_once_with(check_only=True)

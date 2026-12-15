@@ -60,6 +60,7 @@ import dptouch_calibration as CAL
 import dptouch_edid as EDID
 import dptouch_engine as E
 from dptouch_function_keys import FunctionKeys
+from dptouch_gesture_bridge import IconCheck
 import dptouch_update as UPD
 import dptouch_plugin as PLUG
 import dptouch_lock as LOCK
@@ -461,6 +462,7 @@ class DPApp(NSObject):
         self.dp_audio = AUDIO.AudioFollow()
         self.mirror_preview = MIRROR.Preview()
         self.brightness_probe = BrightnessProbe()
+        self.icon_check = IconCheck()
         self.function_keys = FunctionKeys(log, self._keyboard_connected)
         from AppKit import (NSApplicationDidChangeScreenParametersNotification,
                             NSApplicationWillTerminateNotification)
@@ -493,7 +495,7 @@ class DPApp(NSObject):
         try:
             import dptouch_scroll as _ss
             self.smoother = _ss.ScrollSmoother(log, self._tablet_event, px=self.cfg.get("smooth_px", 28.0))
-            if self.cfg.get("smooth_scroll") is True:
+            if self.cfg.get("smooth_scroll") is True and not os.environ.get("DPTOUCH_SELFTEST_WINDOW"):
                 self.smoother.start()
         except Exception as _e:
             log("平滑滚动初始化失败: %r" % (_e,))
@@ -2177,6 +2179,10 @@ class DPApp(NSObject):
         panel_infos = self.engine.refresh_displays()
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
+        if self.icon_check.snapshot()[0] is not None and (
+                not self.icon_check_ready() or not self.win.is_visible() or
+                self.win.page != "keyboard" or not self.win.win.isKeyWindow()):
+            self.icon_check.stop()
         if self.brightness_probe.child is not None:
             self.brightness_probe.tick(self.function_keys.panel_display_id() if self.enabled else None)
         PEN_GUIDE.tick(self)
@@ -2284,6 +2290,7 @@ class DPApp(NSObject):
     @objc.python_method
     def _end_panel_session(self, *, exiting=False):
         # A failed window cleanup must not prevent other independent handbacks.
+        self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
@@ -2675,14 +2682,20 @@ class DPApp(NSObject):
                 any(known for _, _, _, known in self.engine.devices))
 
     @objc.python_method
+    def icon_check_ready(self):
+        return bool(self._keyboard_connected() and _GESTURE_BRIDGE and _GESTURE_BRIDGE.can_check())
+
+    @objc.python_method
     def _queue_function_key(self, number):
         # Do not call AppKit, CoreAudio or Accessibility from the event tap.
         from Foundation import NSOperationQueue
         session = self.engine.started_at
         queued = time.monotonic()
+        interval = self.icon_check.claim()
 
         def perform():
             if (time.monotonic() - queued < 1 and self._keyboard_connected() and
+                    self.icon_check.snapshot()[0] is None and self.icon_check.claim() is interval and
                     self.engine.started_at == session):
                 self.function_keys.perform(number)
 
@@ -3761,7 +3774,7 @@ def main():
             global _GESTURE_BRIDGE
             _GESTURE_BRIDGE = _gb.GestureBridge(
                 log, delegate._tablet_event, delegate._queue_function_key,
-                lambda: delegate.cfg.get("keyboard_fn_icons") is True)
+                lambda: delegate.cfg.get("keyboard_fn_icons") is True, check=delegate.icon_check)
             _GESTURE_BRIDGE.start()
         except Exception as _e:
             log("悬浮键盘桥启动失败: %r" % (_e,))
