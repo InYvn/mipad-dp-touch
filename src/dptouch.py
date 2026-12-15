@@ -45,6 +45,8 @@ import dptouch_audio as AUDIO
 import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_pro_pen as PP
+import dptouch_pen_alignment as ALIGN
+import dptouch_pen_guide as PEN_GUIDE
 import dptouch_calibration as CAL
 import dptouch_edid as EDID
 import dptouch_engine as E
@@ -116,6 +118,7 @@ DEFAULTS = {
     "pro_pen": False,
     "pen_pressure": 0,
     "pen_steady": 0,
+    "pen_alignment": {},
     # 独占笔设备（kIOHIDOptionsTypeSeizeDevice）：macOS 27.3 起系统自己也会把笔当数位板
     # 处理（移动光标 + 点击），与 App 的合成事件叠加会导致一次点击触发多次、拖拽时
     # 同时出现系统自己的选择框。开启后系统不再收到这支笔，全部由 App 处理。
@@ -254,6 +257,7 @@ def load_cfg():
     cfg["pro_pen"] = cfg.get("pro_pen") is True
     feel = PP.PenFeel.from_config(cfg)
     cfg["pen_pressure"], cfg["pen_steady"] = feel.pressure, feel.steady
+    cfg["pen_alignment"] = ALIGN.clean(cfg.get("pen_alignment"))
     cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
     output = AUDIO.binding(cfg.get("dp_audio_output"))
@@ -2157,6 +2161,7 @@ class DPApp(NSObject):
             self.engine._sync_target()
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
+        PEN_GUIDE.tick(self)
         self._tick_panel_audio()
         self._tick_wake(st)
         self._tick_unlock(st)
@@ -2288,6 +2293,7 @@ class DPApp(NSObject):
             if rc != 0:
                 self._first_run_guide(rc)
         else:
+            PEN_GUIDE.discard(self)
             self.function_keys.sync(False)
             self.dp_audio.stop()
             self.engine.stop()
@@ -2638,6 +2644,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        PEN_GUIDE.discard(self)
         self.function_keys.sync(False)
 
     @objc.python_method
@@ -3650,6 +3657,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        PEN_GUIDE.discard(self)
         self.dp_audio.stop()
         self.function_keys.focus.cancel()
         self.function_keys.sync(False)

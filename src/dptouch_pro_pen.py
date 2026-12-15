@@ -13,6 +13,7 @@ from objc import autorelease_pool
 
 
 REPORT_ID = 3
+DEVICE_ID = 0x4D50
 XY_MAX = 32767
 PRESSURE_MAX = 8191
 TILT_MAX = 60
@@ -124,13 +125,15 @@ class StrokeFilter:
         return replace(sample, x=x, y=y, pressure=p)
 
 
-def map_sample(sample, panel):
+def map_sample(sample, panel, correction=None):
     """Keep the tablet axes, tilt and mouse location in one coordinate system."""
-    if panel.identity or not sample.in_range:
+    if not sample.in_range or (panel.identity and correction is None):
         return sample
     point = panel.point(sample.x / XY_MAX, sample.y / XY_MAX)
     if point is None:
         return None
+    if correction is not None:
+        point = correction.point(*point)
     tx, ty = panel.tilt(sample.tx, sample.ty)
     return replace(sample, x=round(point[0] * XY_MAX), y=round(point[1] * XY_MAX), tx=tx, ty=ty)
 
@@ -141,7 +144,7 @@ class ProPen:
         self.last = None
         self.point = None
         # Session-local virtual pen. Only one physical pen drives it at a time.
-        self.device_id = 0x4D50
+        self.device_id = DEVICE_ID
         self.source = None
         self.sent = 0
         self._prox_at = 0.0

@@ -157,7 +157,7 @@ class FunctionKeys:
         self._show_shade(screen, self.level + direction * 5, self.manual_shade)
         return "平板画面 %d%% · 软件调光" % self.level
 
-    def dim_target(self):
+    def panel_display_id(self):
         """Return a verified screen ID for the next UI action, never a saved preference."""
         try:
             screen = _tablet_screen(displays.displays())

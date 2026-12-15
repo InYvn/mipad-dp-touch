@@ -145,7 +145,7 @@ def build_dimming(owner, v, x, w, y):
 
 def refresh_dimming(owner):
     keys = getattr(owner.app, "function_keys", None)
-    target = keys.dim_target() if keys and owner.app.enabled else None
+    target = keys.panel_display_id() if keys and owner.app.enabled else None
     owner._dim_display_id = target
     level = keys.level if keys else 100
     if not owner.app.enabled:

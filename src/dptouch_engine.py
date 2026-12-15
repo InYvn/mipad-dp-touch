@@ -27,6 +27,7 @@ import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_canvas_touch as CT
 import dptouch_pro_pen as PP
+import dptouch_pen_alignment as ALIGN
 import hid_bridge as H
 
 KCFSTRING_UTF8 = 0x08000100
@@ -428,6 +429,7 @@ class Engine(object):
         self._ready = threading.Event()
         self._err_logged = set()      # 记过日志的异常, 免得每帧刷屏
         self._pro_pen = PP.ProPen()
+        self._pen_correction = None
         self._stroke_filter = PP.StrokeFilter()
         self._blocked_pen = None
         self._nav_contact = MAP.Contact()
@@ -546,10 +548,16 @@ class Engine(object):
                 r["note"] = "笔接口已独占：系统不再驱动光标，改由 App 绝对映射"
         self.target = r
         self.panel_map = mapping
-        if self.target_changed(r):
+        surface = ALIGN.surface(r, mapping) if self.cfg.get("pro_pen") is True else None
+        adjusted = ALIGN.lookup(self.cfg.get("pen_alignment"), surface)
+        correction = None if adjusted == ALIGN.IDENTITY else adjusted
+        target_changed = self.target_changed(r)
+        if target_changed or correction != getattr(self, "_pen_correction", None):
             if self._pro_devices and self._pro_pen.last and self._pro_pen.last.down:
                 self._blocked_pen = self._pro_pen.device
             self._end_pro_pen()
+        self._pen_correction = correction
+        if target_changed:
             if (getattr(self.b, "down", False) or getattr(self, "_multi", False)
                     or getattr(self, "_pinch_active", False)):
                 self._cancel_gesture()
@@ -568,6 +576,18 @@ class Engine(object):
         self.b.takeover = bool(r["takeover"])
         self.b.mapped_target = not mapping.identity
         return r
+
+    def alignment_context(self):
+        """Bind a guide to the current exclusive device and display session."""
+        with self._lk:
+            if (not self.running or self.cfg.get("pro_pen") is not True or self._stop_flag
+                    or len(self._pro_devices) != 1):
+                return None
+            screen = ALIGN.surface(self.target, self.panel_map)
+            if screen:
+                return (screen, self._pen_correction or ALIGN.IDENTITY,
+                        self.started_at, next(iter(self._pro_devices)))
+            return None
 
     def target_changed(self, r):
         """Coordinate changes invalidate an in-progress drag even at 180°."""
@@ -1088,7 +1108,8 @@ class Engine(object):
                         self._end_pro_pen(dev)
                         self._blocked_pen = dev if sample.down else None
                         return
-                    sample = PP.map_sample(self._stroke_filter.apply(sample, time.monotonic()), panel)
+                    sample = PP.map_sample(self._stroke_filter.apply(sample, time.monotonic()),
+                                           panel, self._pen_correction)
                     if sample is None:
                         self._end_pro_pen(dev)
                         return

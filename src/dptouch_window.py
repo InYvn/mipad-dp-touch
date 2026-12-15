@@ -3018,6 +3018,14 @@ class SettingsWindow(_Pane):
     def onPenClear_(self, sender):
         self.c["pen_pad"].clear_ink()
 
+    def onPenAlign_(self, sender):
+        if not PEN.GUIDE.start(self.app):
+            PEN.refresh_alignment(self)
+            self.c["pen_align_status"].setStringValue_("请确认专业笔和独立平板屏幕均已就绪")
+
+    def onPenAlignReset_(self, sender):
+        PEN.reset_alignment(self)
+
     def onPanelMap_(self, sender):
         PANEL.on_mapping(self)
 

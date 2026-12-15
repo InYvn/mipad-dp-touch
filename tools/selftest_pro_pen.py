@@ -124,6 +124,29 @@ class ProPenTests(unittest.TestCase):
         self.assertAlmostEqual(down.tilt().x, -.5, delta=.001)
         self.assertAlmostEqual(down.tilt().y, 1 / 3, delta=.001)
 
+    def test_alignment_after_rotation_updates_both_event_forms_and_releases(self):
+        target = dict(id=4, value='tablet', kind='tablet', panel=True, takeover=True,
+                      rect=(-1000, 300, 800, 600), rotation=90, label='fixture')
+        with patch.object(E.DP, 'resolve_target', return_value=target):
+            self.eng.update(pen_alignment={"90": [800, 600, 1, 1, .008, -.007]})
+            self.feed(frame())
+            down = self.events[-1]
+            point = Q.CGEventGetLocation(down)
+            x = round(32767-16000 + .008 * 32767)
+            y = round(12000 - .007 * 32767)
+            self.assertEqual(Q.CGEventGetIntegerValueField(down, Q.kCGTabletEventPointX), x)
+            self.assertEqual(Q.CGEventGetIntegerValueField(down, Q.kCGTabletEventPointY), y)
+            self.assertAlmostEqual(point.x, -1000 + 799*x/32767, places=3)
+            self.assertAlmostEqual(point.y, 300 + 599*y/32767, places=3)
+            self.eng.update(pen_alignment={})
+            self.assertEqual(self.kinds(), [24, 1, 2, 24])
+            self.feed(frame())
+            self.assertEqual(self.kinds(), [24, 1, 2, 24])
+            self.feed(frame(flags=8))
+            self.feed(frame())
+            self.assertEqual(Q.CGEventGetIntegerValueField(self.events[-1], Q.kCGTabletEventPointX),
+                             32767-16000)
+
     def test_stationary_sensor_update_is_not_a_duplicate_drag(self):
         self.feed(frame())
         self.feed(frame(pressure=4097, tx=31, ty=-25)[1:])

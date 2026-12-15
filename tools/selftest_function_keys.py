@@ -98,7 +98,7 @@ class Brightness(unittest.TestCase):
 
     def test_manual_shade_independent_of_keyboard_and_builtin_keys(self):
         keys_ui = self.actions
-        self.assertEqual(keys_ui.dim_target(), 2)
+        self.assertEqual(keys_ui.panel_display_id(), 2)
         with patch.object(keys, "_native_step", return_value=42) as step:
             self.assertTrue(keys_ui.set_panel_level(41, 2))
             step.assert_not_called()
@@ -124,12 +124,12 @@ class Brightness(unittest.TestCase):
         self.panel.orderFrontRegardless.assert_not_called()
         self.assertTrue(self.actions.set_panel_level(32, 2))
         self.quartz.CGDisplayIsInMirrorSet.return_value = True
-        self.assertIsNone(self.actions.dim_target())
+        self.assertIsNone(self.actions.panel_display_id())
         self.assertFalse(self.actions.set_panel_level(50, 2))
         self.assertEqual(self.actions.level, 100)
         self.quartz.CGDisplayIsInMirrorSet.return_value = False
         self.quartz.CGDisplayIsAsleep.return_value = True
-        self.assertIsNone(self.actions.dim_target())
+        self.assertIsNone(self.actions.panel_display_id())
         self.assertFalse(self.actions.set_panel_level(50, 2))
         self.panel.orderFrontRegardless.assert_called_once()
 

@@ -7,6 +7,79 @@ import dptouch_engine as E
 import dptouch_window as UI
 
 
+def _verify_pen_guide(app, module, fire):
+    import AppKit as A
+    import Quartz as Q
+    import dptouch_pen_alignment as PA
+    import dptouch_pen_guide as PG
+    import dptouch_pro_pen as PP
+    from unittest.mock import Mock
+    win = app.win
+    initial = app.enabled
+    surface = PA.Surface(721, 90, 720, 1080)
+    expected = (surface, PA.IDENTITY, 123., 44)
+    panel = PG.PenGuideWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        A.NSMakeRect(0, 0, 720, 1080), A.NSWindowStyleMaskBorderless, A.NSBackingStoreBuffered, False)
+    panel.setReleasedWhenClosed_(False)
+    view = PG.PenGuideView.alloc().initWithFrame_(A.NSMakeRect(0, 0, 720, 1080))
+    try:
+        app.enabled = True
+        with patch.object(app.engine, 'alignment_context', return_value=expected) as current:
+            UI.PEN.refresh_alignment(win)
+            assert win.c['pen_align'].isEnabled() and not win.c['pen_align_reset'].isEnabled()
+            with patch.object(PG, 'start', return_value=True) as opening:
+                fire(win.c['pen_align'])
+                opening.assert_called_once_with(app)
+            view.configure(app, expected)
+            panel.setContentView_(view)
+            app._pen_guide_window = panel
+            assert not panel.isVisible() and not view.is_current()
+            view.is_current = lambda: True  # The panel stays off screen throughout.
+            other = Mock()
+            other.subtype.return_value = 0
+            view.mouseDown_(other)
+            other.subtype.return_value = Q.kCGEventMouseSubtypeTabletPoint
+            other.deviceID.return_value = PP.DEVICE_ID+1
+            view.mouseDown_(other)
+            assert not view.guide.samples and view.apply_button.isHidden()
+
+            def pen_down(point):
+                event = Q.CGEventCreateMouseEvent(None, Q.kCGEventLeftMouseDown, (11, 22), 0)
+                for field, value in ((Q.kCGMouseEventSubtype, Q.kCGEventMouseSubtypeTabletPoint),
+                                     (Q.kCGTabletEventDeviceID, PP.DEVICE_ID),
+                                     (Q.kCGTabletEventPointX, round((point[0]+.006)*PP.XY_MAX)),
+                                     (Q.kCGTabletEventPointY, round((point[1]-.004)*PP.XY_MAX))):
+                    Q.CGEventSetIntegerValueField(event, field, value)
+                view.mouseDown_(A.NSEvent.eventWithCGEvent_(event))
+
+            pen_down(PA.ANCHORS[0])
+            assert len(view.guide.samples) == 1
+            fire(view.retry_button)
+            assert not view.guide.samples
+            for point in PA.ANCHORS:
+                rep = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
+                view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(), rep)
+                assert rep.pixelsWide() > 0
+                pen_down(point)
+            assert view.guide.result and not view.apply_button.isHidden()
+            assert app.cfg.get('pen_alignment') == {}
+            fire(view.apply_button)
+            assert not view.guide.samples and app._pen_guide_window is None
+            profile = PA.lookup(module.load_cfg()['pen_alignment'], surface)
+            assert abs(profile.dx+.006) < .0001 and abs(profile.dy-.004) < .0001
+            current.return_value = (surface, profile, 123., 44)
+            UI.PEN.refresh_alignment(win)
+            assert win.c['pen_align_reset'].isEnabled()
+            fire(win.c['pen_align_reset'])
+            assert not module.load_cfg()['pen_alignment']
+            current.return_value = None
+            UI.PEN.refresh_alignment(win)
+            assert not win.c['pen_align'].isEnabled() and not PG.start(app)
+    finally:
+        PG.discard(app)
+        app.enabled = initial
+
+
 def verify_native_controls(app, report):
     win = app.win
     saved_cfg = dict(app.cfg)
@@ -106,7 +179,7 @@ def verify_native_controls(app, report):
                 app.enabled = original_enabled
         report('DP 音频 AppKit 选择、保存、接入和断开恢复通过 · CoreAudio 已拦截')
         simulated = Mock(level=100)
-        simulated.dim_target.return_value = 721
+        simulated.panel_display_id.return_value = 721
         def adjust(level, expected):
             assert expected == 721
             simulated.level = level
@@ -124,7 +197,7 @@ def verify_native_controls(app, report):
                 assert reset.isEnabled() and win.c['dp_dim_level'].stringValue() == '37%'
                 fire(reset)
                 assert slider.integerValue() == 100 and not reset.isEnabled()
-                simulated.dim_target.return_value = None
+                simulated.panel_display_id.return_value = None
                 UI.PANEL.refresh_dimming(win)
                 assert not slider.isEnabled()
                 app.enabled = False
@@ -295,6 +368,8 @@ def verify_native_controls(app, report):
         fire(win.c['pen_reset'])
         assert app.cfg['pen_pressure'] == app.cfg['pen_steady'] == 0
         assert not win.c['pen_reset'].isEnabled()
+        _verify_pen_guide(app, module, fire)
+        report('专业笔五点对齐 AppKit 过滤、取点、重试、应用与重置通过 · 未显示窗口或投递事件')
         fire(win.c['prefs_pen_nav'])
         assert 'pen_pad' not in win.c
         report('专业笔笔感、试写、持久化与默认值通过')

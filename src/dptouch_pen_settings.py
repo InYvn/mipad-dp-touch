@@ -7,6 +7,8 @@ import Quartz as Q
 import objc
 
 import dptouch_pro_pen as PP
+import dptouch_pen_alignment as PA
+import dptouch_pen_guide as GUIDE
 from dptouch_preferences import _add, _fill, _line, _text
 
 
@@ -145,11 +147,43 @@ def build(owner, v, x, w, y):
                                        owner, "onPenReset:", small=True))
     _add(owner, v, "pen_clear", _button("清空试写", owner._r(x + w - 105, y + 219, 90, 26),
                                        owner, "onPenClear:", small=True))
+    y += 272
+    owner._card(v, y, 68, x=x, w=w)
+    v.addSubview_(_label("笔尖对齐", owner._r(x+18, y+13, w-260, 18), bold=True))
+    _add(owner, v, "pen_align_status", _label("", owner._r(x+18, y+36, w-258, 18), size=11.5, dim=True))
+    _add(owner, v, "pen_align_reset", _button("重置此方向", owner._r(x+w-231, y+20, 101, 28),
+                                             owner, "onPenAlignReset:", small=True))
+    _add(owner, v, "pen_align", _button("五点对齐…", owner._r(x+w-121, y+20, 105, 28),
+                                       owner, "onPenAlign:", small=True))
     refresh(owner)
-    return y + 278
+    return y + 86
+
+
+def refresh_alignment(owner):
+    c = owner.c
+    expected = GUIDE.context(owner.app)
+    owner._pen_align_expected = expected
+    c["pen_align"].setEnabled_(expected is not None)
+    c["pen_align_reset"].setEnabled_(bool(expected and expected[1] != PA.IDENTITY))
+    if expected:
+        screen, correction = expected[:2]
+        caption = "%d° · %d × %d · " % (screen.angle, screen.width, screen.height)
+        caption += "已对齐" if correction != PA.IDENTITY else "轻点五个靶心，修正笔尖偏移"
+    else:
+        caption = "专业笔就绪且平板独立全屏显示时可用"
+    c["pen_align_status"].setStringValue_(caption)
+
+
+def reset_alignment(owner):
+    expected = GUIDE.context(owner.app)
+    if expected and expected == owner._pen_align_expected:
+        records = PA.store(owner.app.cfg.get("pen_alignment"), expected[0], None)
+        owner.app._apply(pen_alignment=records)
+    refresh_alignment(owner)
 
 
 def refresh(owner):
+    refresh_alignment(owner)
     c = owner.c
     feel = PP.PenFeel.from_config(owner.app.cfg)
     if getattr(c['pen_curve'], 'feel', None) == feel:
