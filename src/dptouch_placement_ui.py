@@ -3,12 +3,16 @@ import AppKit as A
 import objc
 
 import dptouch_arrangement as ARR
+import dptouch_desk as DESK
 import dptouch_mirror as M
 import dptouch_digitizer_ui as DIGITIZER
+import dptouch_resolution_ui as MODE_TRIAL
+import dptouch_scale_compare as D
+import dptouch_scale_ui as SCALE
 from dptouch_surface_ui import _color, _box, _text, action
 
 
-W,H = 484,470
+W,H = 484,562
 R = A.NSMakeRect
 P = A.NSMakePoint
 DEMO = ARR.Layout(1,2,(1440,900),(1704,1136),(1440,-118),(0,0))
@@ -85,8 +89,9 @@ class MDPPlacementDiagram(A.NSView):
         if not target:
             return
         dim = A.NSColor.secondaryLabelColor()
-        _text(self.heading,R(21,427,W-158,34),15,bold=True)
-        _text(self.badge,R(W-136,427,115,34),12,fg=dim,align="right")
+        _text(self.heading,R(21,518,W-158,34),15,bold=True)
+        _text(self.badge,R(W-136,518,115,34),12,fg=dim,align="right")
+        _text("平板档位",R(22,476,83,34),13)
         _box(R(20,209,W-40,210),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
         a,b = target.diagram(DIAGRAM)
         _display(a,target.main,"主屏",False)
@@ -110,6 +115,8 @@ def _blocker(app):
         return "请先完成笔尖对齐或黑边测量。"
     if DIGITIZER.active(app):
         return "请先结束数位板模式。"
+    if getattr(getattr(app,"_input_check_ui",None),"area",None):
+        return "请先结束触控检查。"
     plugins = getattr(app,"_plug_ctls",{})
     stage = plugins.get("touchstage")
     port = plugins.get("touchport")
@@ -128,11 +135,22 @@ def _blocker(app):
     return ""
 
 
+def _catalog(app,layout):
+    if not layout:
+        return DESK.Catalog.sample(DEMO)
+    plan = D.read(app)
+    if not plan:
+        return None
+    state = M.resolution(plan.device,combined=True)
+    return DESK.Catalog.verified(layout,plan,state)
+
+
 class MDPPlacementPanel(A.NSObject):
     @objc.python_method
     def configure(self,app):
         self.app = app
         self.current = self.proposal = None
+        self.book = self.mode = None
         self.drag = None
         self.message = ""
         self.controlled = False
@@ -146,6 +164,11 @@ class MDPPlacementPanel(A.NSObject):
         self.win.setDelegate_(self)
         self.view = MDPPlacementDiagram.alloc().initWithFrame_(R(0,0,W,H))
         self.win.setContentView_(self.view)
+        self.menu = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(R(105,477,358,30),False)
+        self.menu.setTarget_(self)
+        self.menu.setAction_("chooseMode:")
+        self.menu.setAccessibilityLabel_("选择平板分辨率与刷新率，选择后仅预览")
+        self.view.addSubview_(self.menu)
         self.buttons = {}
         for i,key in enumerate(BUTTONS):
             if i<4:
@@ -157,12 +180,69 @@ class MDPPlacementPanel(A.NSObject):
             else:
                 rect = R(184,15,279,38)
             self.buttons[key] = action(self.view,self,rect,key,"choosePlacement:")
+        for key,x,width in (("recall",21,265),("save",292,101),("forget",399,64)):
+            self.buttons[key] = action(self.view,self,R(x,431,width,34),key,"choosePlacement:")
         self.refresh()
         return self
 
     @objc.python_method
     def state(self,key,label,enabled,chosen=False):
         self.buttons[key].update_label(label,enabled,chosen)
+
+    @objc.python_method
+    def favorite(self):
+        if self.current:
+            records = getattr(self.app,"cfg",{}).get("desk_favorites") or {}
+            return DESK.Favorite.read(records.get(str(self.current.rotations[1])))
+
+    @objc.python_method
+    def sync_modes(self,editable):
+        usable = bool(editable and not self.drag)
+        book = self.book
+        titles = book.titles if book else ["保持当前档位"]
+        if titles!=getattr(self,"_titles",None):
+            self.menu.removeAllItems()
+            self.menu.addItemsWithTitles_(titles)
+            self._titles = titles
+        index = book.items.index(self.mode) if book else 0
+        if self.menu.indexOfSelectedItem()!=index:
+            self.menu.selectItemAtIndex_(index)
+        self.menu.setEnabled_(usable and len(titles)>1)
+        fav = self.favorite()
+        match = book.favorite(self.proposal,self.mode) if book else None
+        can_recall = fav and book and book.recall(fav)
+        self.state("recall","载入 "+fav.label if fav else "本方向还没有常用组合",
+                   usable and can_recall and fav!=match)
+        self.state("save","替换常用" if fav else "记住组合",usable and match and match!=fav)
+        self.state("forget","清除",usable and fav)
+        self.buttons["recall"].setToolTip_("载入预览，仍需手动试用。" if can_recall else
+            "当前没有完全匹配的分辨率或刷新率。" if fav else "可以按屏幕方向分别记住组合。")
+        self.buttons["save"].setToolTip_("在本机保存平板方向、位置、对齐和档位，接线时不会自动应用。"
+            if match else "连接平板后请选择边缘对齐方式和系统可选的 HiDPI 档位。")
+        self.buttons["forget"].setToolTip_("仅清除当前方向的常用组合。")
+
+    @objc.python_method
+    def fresh(self):
+        if self.current is None or self.app.mirror_preview.busy:
+            return False
+        if self.book and self.book.state:
+            self.app._sync_display(force=True)
+        current = M.placement()
+        if current==self.current and _catalog(self.app,current)==self.book:
+            return True
+        self.refresh()
+        self.message = "连接、档位或排列刚刚变化，请重新确认。"
+        return False
+
+    def chooseMode_(self,sender):
+        if sender is not self.menu or not self.menu.isEnabled() or not self.book or self.drag:
+            return
+        index = self.menu.indexOfSelectedItem()
+        if 0<=index<len(self.book.items) and (not self.current or self.fresh()):
+            self.mode = self.book.items[index]
+            self.proposal = self.book.resize(self.proposal,self.mode)
+            self.message = ""
+        self.refresh()
 
     @objc.python_method
     def begin_drag(self,point):
@@ -201,23 +281,29 @@ class MDPPlacementPanel(A.NSObject):
             self.proposal = session.before.opposite()
         else:
             live = self.current if quick else M.placement() if self.app.enabled and not session.busy else None
-            if self.controlled or live!=self.current or self.proposal is None:
+            catalog = self.book if quick else _catalog(self.app,live)
+            if self.controlled or live!=self.current or catalog!=self.book or self.proposal is None:
                 self.drag = None
                 self.current = live
+                self.book = catalog
+                self.mode = catalog.current if catalog else None
                 self.proposal = live or DEMO
                 self.message = session.message if self.controlled else ""
                 self.controlled = False
         d = self.proposal
         horizontal = d.edge in ("left","right")
         choices = ("顶部","居中","底部") if horizontal else ("左端","居中","右端")
-        same = d==self.current
+        mode_change = self.book and self.mode!=self.book.current
+        same = d==self.current and not mode_change
         editable = not session.busy
+        if not quick:
+            self.sync_modes(editable)
         for edge,label in zip(ARR.SIDES,ARR.LABELS):
             self.state(edge,label,editable,d.edge==edge)
         axis = int(horizontal)
         for i,label in enumerate(choices):
             self.state("align"+str(i),label,editable and d.main[axis]!=d.panel[axis],d.alignment==i)
-        reason = _blocker(self.app)
+        reason = _blocker(self.app) or (MODE_TRIAL.blocker(self.app) if mode_change else "")
         if own:
             heading = "平板位于主屏"+ARR.LABELS[ARR.SIDES.index(d.edge)]
             badge = {"starting":"正在试用","preview":"试用中","confirming":"正在确认",
@@ -232,20 +318,22 @@ class MDPPlacementPanel(A.NSObject):
             self.state("apply",label,phase=="preview" and session.seconds>0)
         else:
             heading = ("主屏与平板" if self.current else "双屏摆放示意")
-            badge = ("当前排列" if same else "位置预览") if self.current else "仅供预览"
+            badge = ("当前排列" if same else "组合预览" if mode_change else "位置预览") if self.current else "仅供预览"
             if session.busy:
-                tip = "请先结束镜像或扩展试用。"
+                tip = "请先结束其他临时显示模式。"
             elif reason:
                 tip = reason
             elif self.message:
                 tip = self.message
             elif not self.current:
                 tip = "需扩展桌面，仅连接主屏和一块已识别的小米副屏。"
+            elif mode_change:
+                tip = "档位和位置将一起试用。平板可能短暂黑屏，请在 Mac 主屏确认。"
             elif same:
                 tip = "选择平板的实际位置，预览不会移动屏幕。"
             else:
                 tip = "试用会移动副屏，窗口可能随之移动。15 秒内未确认会恢复。"
-            self.state("reset","还原预览",editable and d!=(self.current or DEMO))
+            self.state("reset","还原预览",editable and (d!=(self.current or DEMO) or mode_change))
             self.state("apply","试用 15 秒",editable and self.current and not same and not reason and not self.drag)
         picture = (d,heading,badge,tip,editable,self.drag is not None)
         if getattr(self.view,"picture",None)==picture:
@@ -263,6 +351,8 @@ class MDPPlacementPanel(A.NSObject):
         if not sender.isEnabled() or self.drag:
             return
         key = str(sender.identifier())
+        if self.buttons.get(key) is not sender:
+            return
         session = self.app.mirror_preview
         self.message = ""
         if session.busy:
@@ -272,27 +362,62 @@ class MDPPlacementPanel(A.NSObject):
                 elif key=="apply" and session.phase=="preview":
                     session.keep()
         elif key=="apply":
-            if self.current is None or self.current!=M.placement():
-                self.refresh()
-                self.message = "连接或排列刚刚变化，请重新确认。"
-            elif not _blocker(self.app) and self.proposal!=self.current:
-                mode = getattr(self.app.win,"mode_panel",None)
-                if mode and mode.isVisible():
-                    mode.orderOut_(None)
-                self.app.brightness_probe.cancel()
-                session.start(ARR.Change(self.current,self.proposal.edge,self.proposal.alignment))
-                if session.busy:
-                    self.app._disp_tick = 0
+            if self.fresh() and not _blocker(self.app):
+                if self.book and self.mode!=self.book.current:
+                    try:
+                        trial = self.book.trial(self.proposal,self.mode)
+                        self.message = MODE_TRIAL.begin(self.app,trial)
+                    except ValueError as e:
+                        self.message = str(e)
+                    if not self.message:
+                        self.win.orderOut_(None)
                 else:
-                    self.message = session.message
+                    if self.proposal!=self.current:
+                        self.app.brightness_probe.cancel()
+                        session.start(ARR.Change(self.current,self.proposal.edge,self.proposal.alignment))
+                        if session.busy:
+                            self.app._disp_tick = 0
+                        else:
+                            self.message = session.message
+                if session.busy:
+                    SCALE.close(self.app.win)
+                    mode = getattr(self.app.win,"mode_panel",None)
+                    if mode and mode.isVisible():
+                        mode.orderOut_(None)
+        elif key in ("save","recall","forget"):
+            if self.fresh():
+                self.change_favorite(key)
         elif key=="reset":
             self.proposal = self.current or DEMO
+            self.mode = self.book.current if self.book else None
         elif key in ARR.SIDES:
             align = self.proposal.alignment
             self.proposal = self.proposal.place(key,align if align is not None else 1)
         elif key.startswith("align"):
             self.proposal = self.proposal.place(self.proposal.edge,int(key[-1]))
         self.refresh()
+
+    @objc.python_method
+    def change_favorite(self,key):
+        if not self.current:
+            return
+        if key=="recall":
+            fav = self.favorite()
+            restored = self.book and self.book.recall(fav)
+            if restored:
+                self.mode,self.proposal = fav.mode,restored
+                self.message = "已载入预览。请核对位置和档位，再点「试用 15 秒」。"
+            return
+        favorite = None
+        if key=="save":
+            favorite = self.book and self.book.favorite(self.proposal,self.mode)
+            if not favorite:
+                return
+        if self.app.remember_desk(self.current.rotations[1],favorite):
+            self.message = ("已记住当前方向的组合。下次接线后可手动载入。" if favorite
+                            else "已清除当前方向的常用组合。")
+        else:
+            self.message = "保存失败，未改动原有组合。"
 
     def windowWillClose_(self,notification):
         self.drag = None
@@ -320,6 +445,11 @@ class MDPPlacementPanel(A.NSObject):
 
 
 def open_panel(app):
+    if MODE_TRIAL.owns(app.mirror_preview):
+        MODE_TRIAL.reveal(app)
+        return
+    if not app.mirror_preview.busy:
+        app._sync_display(force=True)
     panel = getattr(app,"_placement_panel",None)
     if panel is None:
         app._placement_panel = panel = MDPPlacementPanel.alloc().init().configure(app)

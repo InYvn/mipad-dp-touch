@@ -460,12 +460,17 @@ def verify_native_controls(app, report):
                 assert not floating.win.isVisible()
                 assert floating.proposal == placement.DEMO.place('left', 1)
                 assert not floating.buttons['apply'].isEnabled()
+                floating.menu.selectItemAtIndex_(2)
+                floating.chooseMode_(floating.menu)
+                assert floating.proposal.panel == (1368, 912)
+                assert floating.proposal.origin == (-1368, -6)
+                assert not any(floating.buttons[k].isEnabled() for k in ('apply','save','recall','forget'))
                 assert not UI.check_layout(floating.view, placement.W, placement.H)
                 launching.assert_not_called()
             finally:
                 floating.win.setDelegate_(None)
                 floating.win.close()
-        report('平板摆放入口与离线模拟通过 · 未触发显示进程')
+        report('平板摆放入口、档位和位置组合离线模拟通过 · 未保存或触发显示进程')
         import dptouch_audio as audio
         from unittest.mock import Mock
         layout = module.MIRROR

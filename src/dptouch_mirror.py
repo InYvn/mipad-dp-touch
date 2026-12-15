@@ -99,15 +99,18 @@ def placement():
         return None
 
 
-def resolution(device=None):
+def resolution(device=None,*,combined=False):
     pair = current()
-    state = RES.snapshot(pair,Q,device)
+    layout = placement() if combined else None
+    if combined and layout is None:
+        return None
+    state = RES.snapshot(pair,Q,device,layout)
     return state if state and current()==pair else None
 
 
 def _read(request):
     if isinstance(request,RES.Change):
-        return resolution()
+        return resolution(combined=request.before.layout is not None)
     return placement() if isinstance(request,ARR.Change) else current()
 
 
@@ -129,6 +132,9 @@ def _configure(expected):
     try:
         if isinstance(expected,RES.Change):
             error = Q.CGConfigureDisplayWithDisplayMode(cfg,expected.before.tablet,mode,None)
+            if not error and expected.before.layout:
+                target = expected.opposite().layout
+                error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
         elif isinstance(expected,ARR.Change):
             target = expected.opposite()
             error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
@@ -170,13 +176,18 @@ def _serve(channel):
         return 1
     if op in (0,1):
         start = Pair(primary, tablet, bool(op))
-    elif op in (ARR.OPERATION,RES.OPERATION):
-        module = ARR if op==ARR.OPERATION else RES
-        details = _receive(channel,module.DETAILS.size)
+    elif op in (ARR.OPERATION,RES.OPERATION,RES.COMBINED):
+        size = ARR.DETAILS.size if op==ARR.OPERATION else RES.DETAILS.size
+        if op==RES.COMBINED:
+            size += ARR.DETAILS.size
+        details = _receive(channel,size)
         if details is None:
             return 1
         try:
-            start = module.Change.decode(primary,tablet,details)
+            if op==ARR.OPERATION:
+                start = ARR.Change.decode(primary,tablet,details)
+            else:
+                start = RES.Change.decode(primary,tablet,details,combined=op==RES.COMBINED)
         except ValueError:
             return 1
     else:
@@ -226,7 +237,8 @@ def worker(args):
 def _pack(request):
     if isinstance(request,(ARR.Change,RES.Change)):
         d = request.before
-        op = ARR.OPERATION if isinstance(request,ARR.Change) else RES.OPERATION
+        op = (ARR.OPERATION if isinstance(request,ARR.Change) else
+              RES.COMBINED if d.layout else RES.OPERATION)
         return _REQUEST.pack(d.primary,d.tablet,op)+request.encode()
     return _REQUEST.pack(request.primary,request.tablet,int(request.mirrored))
 
@@ -336,7 +348,7 @@ class Preview:
             if actual != _baseline(self.before) and now - self.started < 4:
                 return
             if actual != _baseline(self.before):
-                self.message = ("未确认原档位，请检查显示器设置" if isinstance(self.before,RES.Change)
+                self.message = ("未确认"+self.before.name+"，请检查显示器设置" if isinstance(self.before,RES.Change)
                                 else "未确认原布局，请检查显示器设置")
             elif not self.message:
                 self.message = "已恢复" + self.before.name

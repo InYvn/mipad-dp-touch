@@ -68,16 +68,17 @@ class Layout:
         p = self.origin[axis]
         return min(self.main[axis],p+self.panel[axis])-max(0,p)
 
-    def place(self,edge,align):
-        if edge not in SIDES or type(align) is not int or align not in ALIGN:
+    def place(self,edge,align,*,panel=None):
+        if (edge not in SIDES or type(align) is not int or align not in ALIGN or
+                (panel is not None and not _ints(panel))):
             raise ValueError("请选择平板位置和对齐方式。")
-        w,h = self.panel
+        w,h = self.panel if panel is None else panel
         mw,mh = self.main
         if edge in ("left","right"):
             origin = (-w if edge=="left" else mw),_offset(mh,h,align)
         else:
             origin = _offset(mw,w,align),(-h if edge=="top" else mh)
-        return replace(self,origin=origin)
+        return replace(self,panel=(w,h),origin=origin)
 
     @property
     def alignment(self):
@@ -120,6 +121,21 @@ class Layout:
         return self.place(edge,0 if offset<-.33 else 2 if offset>.33 else 1)
 
 
+def encode(layout,edge,align):
+    return DETAILS.pack(SIDES.index(edge),align,*layout.main,*layout.panel,
+                        *layout.origin,*layout.rotations)
+
+
+def decode(primary,tablet,data):
+    if len(data)!=DETAILS.size:
+        raise ValueError("排列参数不完整。")
+    side,align,mw,mh,pw,ph,x,y,r1,r2 = DETAILS.unpack(data)
+    if side>=len(SIDES) or align not in ALIGN:
+        raise ValueError("排列方向无效。")
+    layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2))
+    return layout,SIDES[side],align
+
+
 @dataclass(frozen=True)
 class Change:
     before: Layout
@@ -138,15 +154,8 @@ class Change:
         return self.before.place(self.edge,self.align)
 
     def encode(self):
-        d = self.before
-        return DETAILS.pack(SIDES.index(self.edge),self.align,*d.main,*d.panel,*d.origin,*d.rotations)
+        return encode(self.before,self.edge,self.align)
 
     @classmethod
     def decode(cls,primary,tablet,data):
-        if len(data)!=DETAILS.size:
-            raise ValueError("排列参数不完整。")
-        side,align,mw,mh,pw,ph,x,y,r1,r2 = DETAILS.unpack(data)
-        if side>=len(SIDES):
-            raise ValueError("排列方向无效。")
-        layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2))
-        return cls(layout,SIDES[side],align)
+        return cls(*decode(primary,tablet,data))

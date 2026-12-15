@@ -9,10 +9,12 @@ import math
 import struct
 
 import dptouch_display as DP
+import dptouch_arrangement as ARR
 from dptouch_scale_compare import Mode
 
 
 OPERATION = 0x53
+COMBINED = 0x54
 DETAILS = struct.Struct("!32sH5HB5HB")
 
 
@@ -38,6 +40,7 @@ class State:
     identity: bytes
     rotation: int
     mode: Mode
+    layout: ARR.Layout | None = None
 
     def __post_init__(self):
         if (self.primary==self.tablet or not all(type(d) is int and 0<d<=0xffffffff
@@ -46,6 +49,18 @@ class State:
                 type(self.rotation) is not int or self.rotation not in (0,90,180,270) or
                 not _valid(self.mode)):
             raise ValueError("无法核对屏幕与当前档位。")
+        d = self.layout
+        if d is not None and (not isinstance(d,ARR.Layout) or d.primary!=self.primary or
+                              d.tablet!=self.tablet or d.rotations[1]!=self.rotation or
+                              d.panel!=self.size_for(self.mode)):
+            raise ValueError("档位、旋转方向和屏幕排列不匹配。")
+
+    def size_for(self,mode):
+        """Some rotated displays report unrotated mode dimensions in Quartz."""
+        if (self.layout and self.rotation in (90,270) and
+                self.layout.panel==(self.mode.h,self.mode.w)):
+            return mode.h,mode.w
+        return mode.w,mode.h
 
     @property
     def panel(self):
@@ -55,13 +70,16 @@ class State:
 
     @property
     def name(self):
-        return "%d×%d 档位" % (self.mode.w,self.mode.h)
+        return ("%d×%d 档位" % (self.mode.w,self.mode.h)) + (
+            "及"+self.layout.name if self.layout else "")
 
 
 @dataclass(frozen=True)
 class Change:
     before: State
     selected: Mode
+    edge: str | None = None
+    align: int | None = None
 
     def __post_init__(self):
         m = self.selected
@@ -69,27 +87,42 @@ class Change:
                 not m.hidpi or
                 abs(m.w/m.h-self.before.panel[0]/self.before.panel[1])>DP.ASPECT_TOL):
             raise ValueError("请选择与面板比例一致的其他 HiDPI 档位。")
+        if self.before.layout:
+            self.opposite()  # Validate the proposed edge, alignment and resulting geometry.
+        elif self.edge is not None or self.align is not None:
+            raise ValueError("未核对原排列，无法同时调整位置。")
 
     @property
     def name(self):
-        return "原档位"
+        return "原档位和排列" if self.before.layout else "原档位"
 
     def opposite(self):
-        return replace(self.before,mode=self.selected)
+        layout = self.before.layout
+        if layout:
+            layout = layout.place(self.edge,self.align,panel=self.before.size_for(self.selected))
+        return replace(self.before,mode=self.selected,layout=layout)
 
     def encode(self):
-        return DETAILS.pack(self.before.identity,self.before.rotation,
+        data = DETAILS.pack(self.before.identity,self.before.rotation,
                             *_fields(self.before.mode),*_fields(self.selected))
+        if self.before.layout:
+            data += ARR.encode(self.before.layout,self.edge,self.align)
+        return data
 
     @classmethod
-    def decode(cls,primary,tablet,data):
+    def decode(cls,primary,tablet,data,*,combined=False):
+        layout = edge = align = None
+        if combined:
+            layout,edge,align = ARR.decode(primary,tablet,data[DETAILS.size:])
+            data = data[:DETAILS.size]
         if len(data)!=DETAILS.size:
             raise ValueError("无法识别档位请求。")
         identity,angle,*fields = DETAILS.unpack(data)
-        return cls(State(primary,tablet,identity,angle,_mode(fields[:6])),_mode(fields[6:]))
+        return cls(State(primary,tablet,identity,angle,_mode(fields[:6]),layout),
+                   _mode(fields[6:]),edge,align)
 
 
-def snapshot(pair,q,device=None):
+def snapshot(pair,q,device=None,layout=None):
     """The caller already verified the entire online pair. Recheck the tablet
     and include both serials as a transient digest, never in logs or preferences.
     """
@@ -107,6 +140,8 @@ def snapshot(pair,q,device=None):
             angle = int(rotation)%360
             if angle not in (0,90,180,270):
                 return None
+            if layout and layout.rotations[int(did==pair.tablet)]!=angle:
+                return None
             facts.extend((did,vendor,model,builtin,serial,angle))
         if builtin or DP.match_kind(dict(vendor=vendor,model=model))!="known":
             return None
@@ -120,7 +155,7 @@ def snapshot(pair,q,device=None):
             return None
         facts.extend(_fields(primary))
         token = hashlib.sha256(struct.pack("!"+"I"*len(facts),*facts)).digest()
-        return State(pair.primary,pair.tablet,token,angle,tablet)
+        return State(pair.primary,pair.tablet,token,angle,tablet,layout)
     except Exception:
         return None
 

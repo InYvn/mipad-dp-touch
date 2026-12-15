@@ -54,6 +54,7 @@ import dptouch_mapping as MAP
 import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
 import dptouch_placement_ui as PLACEMENT
+import dptouch_desk as DESK
 import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
@@ -148,6 +149,7 @@ DEFAULTS = {
     # 显示缩放 (HiDPI): 允许管没实测验证过的屏 / 上一次切换前的档位 (一键退回用)
     "display_allow_unknown": False,
     "display_saved": None,
+    "desk_favorites": {},
     "panel_rotation": "auto",
     "panel_fit": "auto",
     "mirror_viewports": {},
@@ -277,6 +279,7 @@ def load_cfg():
     cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
     cfg["mirror_viewports"] = VIEWPORT.clean(cfg.get("mirror_viewports"))
+    cfg["desk_favorites"] = DESK.clean(cfg.get("desk_favorites"))
     output = AUDIO.binding(cfg.get("dp_audio_output"))
     cfg["dp_audio_output"] = output or AUDIO.AUTO
     cfg["dp_audio_follow"] = cfg.get("dp_audio_follow") is True and output is not None
@@ -301,8 +304,10 @@ def save_cfg(cfg):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         os.replace(tmp, CFG_PATH)
+        return True
     except Exception as e:
         log("保存配置失败: %r" % (e,))
+        return False
 
 
 _LOG_F = [None]
@@ -2262,8 +2267,10 @@ class DPApp(NSObject):
         self.mi_disp_parent.setTitle_("显示缩放")
         if self.mirror_preview.busy:
             if MODE_TRIAL.owns(self.mirror_preview):
-                self.mi_disp.append(self._mk(self.mg_disp, "查看试用档位…", "actShowModeTrial:"))
-                self.mi_disp.append(self._mk(self.mg_disp, "恢复原档位", "actEndDisplayPreview:"))
+                request = self.mirror_preview.before
+                label = "查看试用组合…" if request.before.layout else "查看试用档位…"
+                self.mi_disp.append(self._mk(self.mg_disp, label, "actShowModeTrial:"))
+                self.mi_disp.append(self._mk(self.mg_disp, "恢复"+request.name, "actEndDisplayPreview:"))
             else:
                 self.mi_disp.append(self._mk(self.mg_disp, "结束临时显示模式", "actEndDisplayPreview:"))
         elif tgt is None:
@@ -2541,6 +2548,15 @@ class DPApp(NSObject):
 
     def actDisplayPlacement_(self, sender):
         PLACEMENT.open_panel(self)
+
+    @objc.python_method
+    def remember_desk(self,angle,favorite):
+        value = DESK.update(self.cfg.get("desk_favorites"),angle,favorite)
+        # A local preset only. Do not reconfigure input or a connected display.
+        if not save_cfg(dict(self.cfg,desk_favorites=value)):
+            return False
+        self.cfg["desk_favorites"] = value
+        return True
 
     @objc.python_method
     def apply_display_index(self, i):

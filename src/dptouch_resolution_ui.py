@@ -3,6 +3,7 @@ import AppKit as A
 import objc
 
 import dptouch_mirror as M
+import dptouch_desk as DESK
 import dptouch_resolution as RES
 import dptouch_scale_compare as D
 import dptouch_scale_ui as SCALE
@@ -68,11 +69,13 @@ class MDPModeReadback(A.NSView):
         box(R(23,175,W-46,5),2.5,color(0x8992A4,.2))
         if progress:
             box(R(23,175,(W-46)*progress,5),2.5,color(0x2486E6))
-        for i,(label,mode) in enumerate((("原档位",before),("试用档位",after))):
+        for i,(label,state) in enumerate((("原档位",before),("试用档位",after))):
             x = 21+i*224
             box(R(x,96,198,64),10,color(0x3984CD,.12) if i else color(0x8992A4,.1))
+            if state.layout:
+                label += "  ·  "+DESK.position(state.layout.edge,state.layout.alignment)
             text(label,R(x+13,131,175,20),11.5,fg=dim)
-            text(mode.label,R(x+13,105,175,23),13.5,bold=True)
+            text(state.mode.label,R(x+13,105,175,23),13.5,bold=True)
         text("→",R(218,110,28,36),18,fg=dim,align="center")
         text(note,R(22,62,W-44,26),12.5,fg=dim)
 
@@ -130,7 +133,10 @@ class MDPModeTrial(A.NSObject):
     @objc.python_method
     def begin(self,request):
         session = self.app.mirror_preview
+        if session.busy:
+            return "请先结束其他临时显示模式。"
         self.request = request
+        self.win.setTitle_("平板档位和摆放" if request.before.layout else "平板分辨率试用")
         self.paint("starting")
         if not self.present():
             self.request = None
@@ -158,14 +164,18 @@ class MDPModeTrial(A.NSObject):
             note = "断开、暂停或退出后结束。也可在「显示缩放」中提前结束。"
         elif phase in ("stopping","idle"):
             note = "试用不会覆盖「退回切换前的档位」记录。"
-        old,new = self.request.before.mode,self.request.selected
+        old,new = self.request.before,self.request.opposite()
+        if old.layout:
+            title = {"starting":"正在核对平板的位置和档位…","confirming":"正在确认位置和档位…",
+                     "kept":"本次连接已保留试用组合","stopping":"正在核对原档位和排列…"}.get(phase,title)
         progress = 1. if phase=="kept" else seconds/M.PREVIEW_SECONDS
         self.view.picture = (title,note,old,new,progress)
         self.view.setAccessibilityElement_(True)
         self.view.setAccessibilityRole_(A.NSAccessibilityGroupRole)
-        self.view.setAccessibilityLabel_(f"{title}。原档位 {old.label}。试用档位 {new.label}。{note}")
+        self.view.setAccessibilityLabel_(f"{title}。原档位 {old.mode.label}。试用档位 {new.mode.label}。{note}")
         self.view.setNeedsDisplay_(True)
-        self.restore.update_label("恢复原档位" if phase=="kept" else "立即恢复",phase in PENDING+("kept",))
+        self.restore.update_label("恢复"+self.request.name if phase=="kept" else "立即恢复",
+                                  phase in PENDING+("kept",))
         self.confirm.update_label({"idle":"关闭","kept":"收起"}.get(phase,"本次保留"),
                                   phase in ("kept","idle") or seconds>0)
         self.restore.setHidden_(phase=="idle")
@@ -196,6 +206,8 @@ class MDPModeTrial(A.NSObject):
         session = self.app.mirror_preview
         if self.matches() and session.phase in PENDING:
             session.stop()
+        elif not self.matches():
+            self.request = None
 
     @objc.python_method
     def refresh(self):
@@ -246,16 +258,23 @@ def start(owner,sender):
     except ValueError as exc:
         status.setStringValue_(str(exc))
         return
-    trial = getattr(app,"_mode_trial",None)
-    if trial is None:
-        app._mode_trial = trial = MDPModeTrial.alloc().init().configure(app)
     SCALE.close(owner)
-    error = trial.begin(request)
+    error = begin(app,request)
     if error:
         status.setStringValue_(error)
         return
     owner.mode_panel.orderOut_(None)
     owner._sync_display()
+
+
+def begin(app,request):
+    error = blocker(app)
+    if error:
+        return error
+    trial = getattr(app,"_mode_trial",None)
+    if trial is None:
+        app._mode_trial = trial = MDPModeTrial.alloc().init().configure(app)
+    return trial.begin(request)
 
 
 def reveal(app):
