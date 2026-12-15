@@ -842,6 +842,16 @@ def verify_native_controls(app, report):
                                                        native_apply={'adopted_existing': True}))
         assert '重新连接' in detail
         report('位置修正 AppKit: 默认自动/真实状态/测量入口全部撤除且启动/分析 fail-closed 通过')
+        win.page = 'overview'
+        win._relayout(animate=False)
+        fire(win.c["wb_quick"])
+        fire(win.c["quick_check"])
+        with patch.object(module.LINK,"open_panel") as opening:
+            fire(win.c["quick_open0"])
+            opening.assert_called_once_with(app,module.APP_VERSION)
+        fire(win.c["quick_back"])
+        assert "wb_quick" in win.c and "quick_art" not in win.c
+        report("设备工作台快速开始与分类入口通过 · 回放已拦截")
         win.page = 'runtime'
         win._relayout(animate=False)
         assert not UI.check_layout(win.c['settings_scroll'].documentView())

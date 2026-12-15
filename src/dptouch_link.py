@@ -49,7 +49,7 @@ def _number(value,maximum):
     return 0
 
 
-def _screen(infos):
+def screen_info(infos):
     if not infos:
         return "unknown",()
     matches = [row for row in infos if not row.get("builtin") and
@@ -129,7 +129,7 @@ class Frame:
 
 def capture(infos,st,cfg,enabled,check_keys):
     """Discard all free text, identifiers, errors, raw inputs and event counts."""
-    screen,shape = _screen(infos)
+    screen,shape = screen_info(infos)
     service = ("paused" if not enabled else "failed" if st.get("rc") not in (None,0)
                else "running" if st.get("running") else "stopped")
     source = cfg.get("input_mode")

@@ -11,6 +11,7 @@ import objc
 from Foundation import NSData
 
 import dptouch_host as HOST
+import dptouch_quick_ui as QUICK
 from dptouch_workbench_art import HOST_CENTER, svg_for
 
 
@@ -179,7 +180,10 @@ def build(owner, v, x, w, y):
         owner.c['wb_' + name] = button
 
     c = owner.c
-    label('设备工作台', x + 1, y, w - 126, 36, size=27, bold=True)
+    if getattr(owner,"_quick_active",False):
+        return QUICK.build(owner,v,x,w,y)
+    label('设备工作台', x + 1, y, 274, 36, size=27, bold=True)
+    QUICK.launcher(owner,v,x,w,y)
     jump('config', '设备配置 ›', 'general', x + w - 105, y + 5, 105)
     y += 51
 
@@ -273,6 +277,8 @@ def build(owner, v, x, w, y):
 def refresh(owner, st):
     """Render one Engine.status() snapshot on the main thread; no hardware I/O."""
     c = owner.c
+    if 'quick_art' in c:
+        return QUICK.refresh(owner)
     if 'wb_art' not in c:
         return
     st = st or {}

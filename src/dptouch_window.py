@@ -1402,7 +1402,9 @@ def check_layout(view, w=None, h=None):
             bad.append("越界: %r frame=%s (窗口 %gx%g)" % (txt[:18], tuple(r), w, h))
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
-            if _hit(items[i][1], items[j][1]):
+            # An empty-state label can share a frame with a mutually exclusive row.
+            if (_hit(items[i][1], items[j][1]) and not items[i][0].isHidden()
+                    and not items[j][0].isHidden()):
                 bad.append("重叠: %r%s <-> %r%s" % (items[i][2][:16], tuple(items[i][1]),
                                                    items[j][2][:16], tuple(items[j][1])))
     # ★画到框外: NSView 默认不裁剪绘制, 视图可以画到自己的 frame 之外压住别人,
@@ -1753,6 +1755,9 @@ class SettingsWindow(_Pane):
         """
         if self._onboarding is not None and self._onboarding.intro_busy():
             return          # 品牌动画在播: 重建会把动画打断并直接跳到终态
+        if self.page!="overview" or self._onboarding is not None:
+            self._quick_active = False
+            self._quick_text = ""
         if self.page != "keyboard":
             self.stopIconCheck_(None)
         if self.page != "display":
@@ -3143,12 +3148,35 @@ class SettingsWindow(_Pane):
                 control.setNeedsDisplay_(True)
             self._refresh_gallery()
 
+    def onQuickBegin_(self,sender):
+        WB.QUICK.begin(self)
+
+    def onQuickBack_(self,sender):
+        WB.QUICK.back(self)
+
+    def onQuickGroup_(self,sender):
+        WB.QUICK.group(self,sender)
+
+    def onQuickSearch_(self,sender):
+        WB.QUICK.search(self,sender)
+
+    def onQuickPage_(self,sender):
+        WB.QUICK.turn(self,sender)
+
+    def onQuickPin_(self,sender):
+        WB.QUICK.pin(self,sender)
+
+    def onQuickOpen_(self,sender):
+        WB.QUICK.activate(self,sender)
+
     def onNav_(self, sender):
         """顶部导航和深链共用一个路由；记住上次打开的设置分类。"""
         key = getattr(sender, "key", "")
         if key.startswith("tab:"):
             target = key[4:]
             if target == top_destination(self.page):
+                if target=="device" and getattr(self,"_quick_active",False):
+                    WB.QUICK.back(self)
                 return
             key = {"device": "overview", "extensions": "plugins",
                    "settings": getattr(self, "_settings_page", "general")}.get(target, "")

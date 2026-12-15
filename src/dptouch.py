@@ -59,6 +59,9 @@ import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
 import dptouch_link_ui as LINK
+import dptouch_link as CONNECTION
+import dptouch_quick as SHORTCUTS
+import dptouch_quick_ui as QUICK
 import dptouch_pressure_ui as PRESSURE
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
@@ -153,6 +156,7 @@ DEFAULTS = {
     "display_allow_unknown": False,
     "display_saved": None,
     "desk_favorites": {},
+    "dp_quick": [],
     "panel_rotation": "auto",
     "panel_fit": "auto",
     "mirror_viewports": {},
@@ -283,6 +287,7 @@ def load_cfg():
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
     cfg["mirror_viewports"] = VIEWPORT.clean(cfg.get("mirror_viewports"))
     cfg["desk_favorites"] = DESK.clean(cfg.get("desk_favorites"))
+    cfg["dp_quick"] = list(SHORTCUTS.clean(cfg.get("dp_quick")))
     output = AUDIO.binding(cfg.get("dp_audio_output"))
     cfg["dp_audio_output"] = output or AUDIO.AUTO
     cfg["dp_audio_follow"] = cfg.get("dp_audio_follow") is True and output is not None
@@ -1895,6 +1900,7 @@ class DPApp(NSObject):
         self._sep(m)
 
         self._mk(m, "打开主界面…", "actOpenWindow:", key=",")
+        QUICK.add_menu(self,m)
         self._mk(m, "打开日志", "actOpenLog:")
         self.mi_viz = self._mk(m, "触控可视化", "actToggleViz:")
         self.mi_input_check = self._mk(m, "触控检查…", "actInputCheck:")
@@ -2215,6 +2221,12 @@ class DPApp(NSObject):
         # Display reconnect/HiDPI can change bounds without a HID device callback
         # or a preference edit. Refresh the existing Bridge, never restart input.
         panel_infos = self.engine.refresh_displays()
+        try:
+            self._quick_screen = CONNECTION.screen_info(panel_infos)[0]
+            QUICK.sync_menu(self)
+        except Exception as e:
+            self._quick_screen = "unknown"
+            log("快速开始状态刷新失败: %r" % (e,))
         try:
             DIGITIZER.tick(self)
         except Exception as e:
@@ -2721,6 +2733,22 @@ class DPApp(NSObject):
 
     def actOpenWindow_(self, sender):
         self.open_settings()
+
+    def actQuickStart_(self,sender):
+        QUICK.begin(self.win)
+        self.open_settings()
+
+    def actQuickPin_(self,sender):
+        QUICK.menu_pin(self,sender)
+
+    @objc.python_method
+    def remember_quick(self,values):
+        items = list(SHORTCUTS.clean(values))
+        if not save_cfg(dict(self.cfg,dp_quick=items)):
+            return False
+        self.cfg["dp_quick"] = items
+        QUICK.sync_menu(self)
+        return True
 
     @objc.python_method
     def autostart_status(self):
