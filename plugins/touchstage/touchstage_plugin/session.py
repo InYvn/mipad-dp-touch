@@ -2,20 +2,28 @@
 import time
 
 
-def pair(layout):
+def pair(layout, reverse=False):
     if (not layout or layout.get("mirrored") is not False or
             layout.get("drawing") != layout.get("tablet") or len(layout["screens"]) != 2):
         return None
     a, b = layout["screens"]
     if b["id"] == layout["tablet"]:
         a, b = b, a
-    if (a["id"] != layout["tablet"] or a["id"] == b["id"] or a["builtin"] or
-            min(a["visible"][2:]) < 535 or a["visible"][2] < 670 or min(b["frame"][2:]) < 100):
+    if a["id"] != layout["tablet"] or a["id"] == b["id"] or a["builtin"]:
+        return None
+    if reverse:
+        a,b = b,a
+    if min(a["visible"][2:]) < 535 or a["visible"][2] < 670 or min(b["frame"][2:]) < 100:
         return None
     if all(max(a["frame"][i],b["frame"][i]) <
            min(a["frame"][i]+a["frame"][i+2],b["frame"][i]+b["frame"][i+2]) for i in (0,1)):
         return None
     return a, b
+
+
+def directions(layout):
+    """Only offer arrangements where the controls fit completely on one screen."""
+    return [(reverse,route) for reverse in (False,True) if (route := pair(layout,reverse))]
 
 
 def availability(layout):
@@ -25,9 +33,12 @@ def availability(layout):
         return "当前为镜像 · 请先切换到扩展桌面"
     if len(layout["screens"]) != 2:
         return "请只连接平板和一块独立观众屏"
-    if not pair(layout):
+    routes = directions(layout)
+    if not routes:
         return "请检查平板可用空间和屏幕位置"
-    return "预演中 · 可放映到 " + pair(layout)[1]["name"]
+    if len(routes)==2:
+        return "预演中 · 开始放映时可选择观众屏"
+    return "预演中 · 可放映到 " + routes[0][1][1]["name"]
 
 
 class Timer:

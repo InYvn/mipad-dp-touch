@@ -238,7 +238,7 @@ def stage(base, out, suffix):
     mod = plugin("touchstage",base)
     ctl = mod.create()
     with patch.object(SDK,"dp_layout",return_value=LAYOUT) as layout, \
-            patch.object(mod.C,"alert",return_value=1) as alert, \
+            patch.object(mod.C,"alert",return_value=2) as alert, \
             patch.object(mod.Paint,"save_location",return_value=None) as save:
         try:
             ctl.build()

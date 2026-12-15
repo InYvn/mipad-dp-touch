@@ -21,7 +21,8 @@ class MDPTouchStage(A.NSObject):
         self.win = self.screen = self.geometry = self.deck = None
         self.layout = self.live = self.held = None
         self.clock = S.Timer()
-        self.blank = self.modal = self.observing = False
+        self.blank = self.modal = self.observing = self.reverse = False
+        self.previous_frame = None
         self.job = self.writer = self.timer = None
         self.note = ""
         return self
@@ -84,7 +85,7 @@ class MDPTouchStage(A.NSObject):
         if self.job:
             return f"正在导出第 {self.job.index+1} / {len(self.deck)} 页"
         if self.live:
-            name = S.pair(self.live)[1]["name"]
+            name = S.pair(self.live,self.reverse)[1]["name"]
             if self.blank:
                 return "观众屏已暂黑 · " + name
             if self.held is not None:
@@ -107,7 +108,7 @@ class MDPTouchStage(A.NSObject):
         b["save"].setToolTip_("放映结束后，可将每页笔迹保存到新的静态 PDF" if d.exportable
                               else "此文档含表单、签名或受限制，仅支持预演和放映")
         b["start"].accent = 0xC83D35 if self.live else V.ACCENT
-        C.state(b["start"],enabled=bool(ready and (self.live or S.pair(self.layout))),
+        C.state(b["start"],enabled=bool(ready and (self.live or S.directions(self.layout))),
                 caption="结束放映" if self.live else "开始放映")
         b["start"].setToolTip_("结束放映，保留练习和批注" if self.live else S.availability(self.layout))
         C.state(b["prev"],enabled=ready and d.index > 0)
@@ -168,7 +169,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def located(self):
-        pair = S.pair(self.live)
+        pair = S.pair(self.live,self.reverse)
         return bool(pair and self.win.isVisible() and self.screen.isVisible()
                     and not self.win.isMiniaturized()
                     and A.NSContainsRect(C.R(*pair[0]["frame"]),self.win.frame())
@@ -177,25 +178,29 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def start(self):
         layout = SDK.dp_layout()
-        pair = S.pair(layout)
-        if self.live or self.job or not pair or self.layout != layout:
+        routes = S.directions(layout)
+        if self.live or self.job or not routes or self.layout != layout:
             self.layout = layout
             self.refresh()
             return
-        tablet, target = pair
-        if C.alert("开始双屏放映？",
-                   f"「{tablet['name']}」用于控场。\n「{target['name']}」放映当前页和实时批注。"
-                   "\n\n按 Esc、双击观众屏或点「结束放映」返回预演。系统通知仍可能显示。",
-                   ("开始放映", "取消")) != 0:
+        choices = [("放映到平板" if rev else "放映到另一屏") for rev,_ in routes]
+        lines = [f"「{a['name']}」控场  →  「{b['name']}」放映" for _,(a,b) in routes]
+        index = C.alert("选择观众屏", "\n".join(lines) +
+                        "\n\n观众屏显示当前页和实时批注，系统通知仍可能显示。按 Esc 或双击观众屏可结束放映。",
+                        [*choices,"取消"])
+        if not 0 <= index < len(routes):
             return
         if SDK.dp_layout() != layout or not self.win.isVisible():
             self.hide()
             return
         try:
-            self.position(tablet,fill=True)
+            self.reverse,(presenter,target) = routes[index]
+            self.previous_frame = self.win.frame()
+            self.position(presenter,fill=True)
             self.screen.setFrame_display_(C.R(*target["frame"]),False)
             self.blank = True
             self.live = layout
+            self.screen.setAlphaValue_(0.)
             self.audience.setNeedsDisplay_(True)
             self.screen.orderFrontRegardless()
             self.win.makeKeyAndOrderFront_(None)
@@ -210,14 +215,18 @@ class MDPTouchStage(A.NSObject):
             if not self.clock.running:
                 self.clock.toggle()
             self.refresh()
+            self.screen.displayIfNeeded()
+            self.screen.setAlphaValue_(1.)
         except Exception:
             self.stop()
             raise
 
     @objc.python_method
     def stop(self):
+        layout = self.live
+        previous,self.previous_frame = self.previous_frame,None
         self.live = self.held = None
-        self.blank = False
+        self.blank = self.reverse = False
         self.clock.pause()
         self.stop_draw()
         if self.screen:
@@ -227,6 +236,10 @@ class MDPTouchStage(A.NSObject):
         if self.observing:
             A.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(self)
             self.observing = False
+        if (previous is not None and self.win and self.win.isVisible() and layout
+                and layout == SDK.dp_layout() and any(A.NSContainsRect(C.R(*s["frame"]),previous)
+                                                      for s in layout["screens"])):
+            self.win.setFrame_display_(previous,True)
         self.refresh()
 
     @objc.python_method

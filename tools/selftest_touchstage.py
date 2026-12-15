@@ -3,7 +3,8 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from contextlib import ExitStack
 import Quartz as Q
 
 from preview_test_support import plugin, LAYOUT
@@ -227,6 +228,12 @@ class Policy(unittest.TestCase):
         a,b = S.pair(LAYOUT)
         self.assertEqual(a["id"],20)
         self.assertTrue(b["builtin"])
+        self.assertEqual(S.pair(LAYOUT,True),(b,a))
+        self.assertEqual(S.directions(LAYOUT),[(False,(a,b)),(True,(b,a))])
+        # A small tablet may still be an audience if controls fit on the Mac.
+        tiny = dict(a,visible=(-640,0,640,420),frame=(-640,0,640,440))
+        self.assertEqual(S.directions(dict(LAYOUT,screens=[b,tiny])),[(True,(b,tiny))])
+        self.assertFalse(S.directions(dict(LAYOUT,mirrored=True)))
         self.assertEqual(S.pair(dict(LAYOUT,primary=20)),(a,b))
         self.assertFalse(S.pair(None))
         for patch_layout in (dict(mirrored=True),dict(drawing=1),dict(screens=[a,b,b]),
@@ -249,6 +256,55 @@ class Policy(unittest.TestCase):
         timer.reset()
         self.assertTrue(timer.running)
         self.assertEqual(timer.label(),"00:00")
+
+    def test_mocked_output_only_after_verified_direction_and_stop(self):
+        with ExitStack() as calls:
+            ctl = mod.create()
+            def panel(rect):
+                win = Mock()
+                win.frame.return_value = mod.C.R(*rect)
+                win.isVisible.return_value = True
+                win.isMiniaturized.return_value = False
+                win.setFrame_display_.side_effect = lambda frame,_: setattr(win.frame,"return_value",frame)
+                return win
+            ctl.win = panel((-1480,120,1080,710))
+            original = ctl.win.frame()
+            ctl.screen = panel((0,0,640,360))
+            ctl.audience,ctl.thumb,ctl.stage = Mock(),Mock(),Mock()
+            ctl.layout = LAYOUT
+            calls.enter_context(patch.object(mod.MDPTouchStage,"arrange"))
+            calls.enter_context(patch.object(mod.MDPTouchStage,"refresh"))
+            calls.enter_context(patch.object(mod.A,"NSWorkspace"))
+            layout = calls.enter_context(patch.object(mod.SDK,"dp_layout",return_value=LAYOUT))
+            ask = calls.enter_context(patch.object(mod.C,"alert",return_value=2))
+            ctl.start()
+            self.assertFalse(ctl.live)
+            ctl.screen.orderFrontRegardless.assert_not_called()
+            for index in (0,1):
+                ask.return_value = index
+                ctl.start()
+                self.assertTrue(ctl.located())
+                presenter,target = S.pair(LAYOUT,bool(index))
+                self.assertEqual(ctl.win.frame(),mod.C.R(*presenter["visible"]))
+                self.assertEqual(ctl.screen.frame(),mod.C.R(*target["frame"]))
+                self.assertEqual(ctl.reverse,bool(index))
+                ctl.screen.setAlphaValue_.assert_called_with(1.)
+                self.assertTrue(ctl.clock.running)
+                ctl.stop()
+                self.assertFalse(ctl.clock.running or ctl.live or ctl.observing)
+                self.assertEqual(ctl.win.frame(),original)
+            layout.side_effect = [LAYOUT,None]
+            ctl.start()
+            self.assertFalse(ctl.live)
+            self.assertEqual(ctl.screen.orderFrontRegardless.call_count,2)
+            layout.side_effect = None
+            ctl.screen.setFrame_display_.side_effect = None
+            ctl.screen.frame.return_value = mod.C.R(120,100,640,360)
+            with self.assertRaises(ValueError):
+                ctl.start()
+            self.assertFalse(ctl.live)
+            ctl.screen.setAlphaValue_.assert_called_with(0.)
+            ctl.screen.orderOut_.assert_called()
 
     def test_presenter_geometry(self):
         self.assertEqual(D.fit((20,40),(50,40,200,180)),(105,40,90,180))
