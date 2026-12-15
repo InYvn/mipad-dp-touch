@@ -51,6 +51,11 @@ class MDPTouchProof(A.NSObject):
     def is_visible(self):
         return bool(self.live or (self.win and self.win.isVisible()))
 
+    @property
+    def unsaved(self):
+        return bool(self.pending or self.review_job or
+                    (self.review and self.review.book.dirty and self.review.book.items))
+
     @objc.python_method
     def build(self):
         if self.win:

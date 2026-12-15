@@ -125,6 +125,8 @@ def may_uninstall(app, meta):
     note = "将移除插件程序并结束本次会话。已导出的文件不受影响。"
     if meta["id"] == "touchport":
         note = "将移除插件并清空撤回记录和未保存的调整。已保存的工作区留在本机，窗口位置不变。"
+    elif meta["id"]=="touchproof" and getattr(ctl,"unsaved",False) is True:
+        note = "卸载会丢弃未存的校对意见和暂存内容，并取消当前任务。已保存的草稿和 PDF 不受影响。"
     elif getattr(ctl, "unsaved", False) is True:
         note = "有未导出的批注。卸载将清除这些批注并取消正在进行的导出。已导出的文件不受影响。"
     return app._ask("卸载%s？" % meta["name"],note,["取消","卸载"]) == 1
@@ -150,6 +152,7 @@ def toggle(app, pid, ctl):
             return
         if ((key == "touchstage" and active.job) or (key == "touchport" and active.task)
                 or (key == "touchink" and active.exporting)
+                or (key == "touchproof" and getattr(active,"review_job",None) is not None)
                 or (key in ("touchtrace","touchview","touchproof") and active.choosing)):
             app._warn("插件正在处理", "请等当前操作结束，再切换屏幕插件。")
             return

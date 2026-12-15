@@ -172,6 +172,7 @@ def reviewing(c,m,root,out,tag):
     render(v,out,"touchproof-ready"+tag)
     click(b["rspot"])
     first = book.current
+    assert c.unsaved
     assert first.area==c.session.found.regions[0] and not c.review.candidate
     type_comment(c,v,"查")
     type_comment(c,v,"查日期，周日开市")
@@ -229,7 +230,7 @@ def reviewing(c,m,root,out,tag):
         type_comment(c,v,"存盘后可恢复")
         assert v.comment.toolTip()=="存盘后可恢复"
         click(b["rsave"])
-        assert not book.dirty and m.Rv.read(path,book.identity)==book.snapshot()
+        assert not c.unsaved and not book.dirty and m.Rv.read(path,book.identity)==book.snapshot()
         choose.return_value = None
         click(b["rpdf"])
         assert not c.review_job
@@ -237,7 +238,7 @@ def reviewing(c,m,root,out,tag):
         pdf.write_bytes(b"preserve")
         with patch.object(c,"win",Mock()):
             click(b["rpdf"])
-            assert c.review_job and not b["rback"].isEnabled() and not v.comment.isEnabled()
+            assert c.review_job and c.unsaved and not b["rback"].isEnabled() and not v.comment.isEnabled()
             prior = c.review_timer
             c.reviewFrame_(prior)
             assert c.review_job.index==1
@@ -259,7 +260,7 @@ def reviewing(c,m,root,out,tag):
         click(b["clear"])
         assert c.session is before and c.review
         c.hide()
-        assert not c.session and not c.review and c.pending.items==book.items
+        assert not c.session and not c.review and c.pending.items==book.items and c.unsaved
         assert not v.comment.stringValue() and not v.comment.toolTip()
         c.session = m.P.Session(m.S.practice_pair())
         c.refresh()
@@ -270,7 +271,7 @@ def reviewing(c,m,root,out,tag):
         assert c.review.book.items==book.items and c.review.book.dirty and not c.pending
         click(b["rback"])
         click(b["practice"])
-        assert not c.review and not c.pending
+        assert not c.review and not c.pending and not c.unsaved
     print("PASS review",tag,"· auto and manual regions, comments, matching drafts, PDF cancel, parked records")
 
 

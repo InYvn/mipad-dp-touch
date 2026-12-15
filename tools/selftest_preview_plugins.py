@@ -303,6 +303,25 @@ class PreviewTests(unittest.TestCase):
             X.toggle(self.app,"touchstage",stage)
             stage.toggle.assert_called_once()
 
+    def test_parked_reviews_and_pending_report(self):
+        meta = {"id":"touchproof","name":"双屏校对"}
+        with patch.object(P,"PREVIEWS",[meta,{"id":"touchink","name":"屏幕批注"}]):
+            proof = Mock(is_visible=False,unsaved=True,choosing=False,review_job=None)
+            ink = Mock(is_visible=False,unsaved=False)
+            self.app._plug_ctls = dict(touchproof=proof,touchink=ink)
+            self.app._ask.return_value = 0
+            self.assertFalse(X.may_quit(self.app))
+            self.assertIn("双屏校对",self.app._ask.call_args.args[1])
+            self.assertFalse(X.may_uninstall(self.app,meta))
+            self.assertIn("暂存",self.app._ask.call_args.args[1])
+            proof.is_visible,proof.review_job = True,object()
+            X.toggle(self.app,"touchink",ink)
+            ink.toggle.assert_not_called()
+            proof.hide.assert_not_called()
+            proof.review_job = None
+            X.toggle(self.app,"touchink",ink)
+            ink.toggle.assert_called_once()
+
     def test_digitizer_allows_only_the_passive_light_table(self):
         with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchtrace","touchink")]):
             trace = Mock(is_visible=False,choosing=False)

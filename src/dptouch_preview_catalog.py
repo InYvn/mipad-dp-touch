@@ -145,7 +145,7 @@ PREVIEWS = [
         "entry": "touchproof_plugin",
         "files": {
             "plugin.json": "46863a53cff742a0cdb0b50d9d2cc1f930daadfe79e5690fe68ccc1d091d5ffe",
-            "touchproof_plugin/__init__.py": "b70bc5e5184ee1da36cb2ea01550609e46f814723ea04f0f7324fb10b0189776",
+            "touchproof_plugin/__init__.py": "ea0593ec0e7251955cb2c7f591f30ab806288e28959a445bab8cf4852934b4d0",
             "touchproof_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchproof_plugin/_raster.py": "fb73fe452ae8d28254f6e180ef4e8039212e62cc62b29ee0877f6d69afe4b1bc",
             "touchproof_plugin/art.py": "c3831604296d6b47a38f45eabcb90226a0f747f1c8cbf4bb5fd6984cf7f4d123",
@@ -163,8 +163,8 @@ PREVIEWS = [
         "id": "touchproof",
         "min_host": "2.4.1",
         "name": "双屏校对",
-        "sha256": "b00e8922d3a278e5342fc4948313ca91dc26d8e88934355bedace34ca2df4583",
-        "size": 115193,
+        "sha256": "48263722c3bf480eaf2cbe9ce16ad6fe5e6e20bd550ea4c68d724bfc5748222e",
+        "size": 115375,
         "source": "preview",
         "symbol": "square.split.2x1",
         "version": "0.2.0"
