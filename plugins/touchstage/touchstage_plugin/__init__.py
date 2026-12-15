@@ -1,4 +1,5 @@
 """TouchStage · dual-screen PDF presenter with an offline rehearsal mode."""
+import math
 import time
 import AppKit as A
 import objc
@@ -8,11 +9,12 @@ from . import _ink as I
 from . import _paint as Paint
 from . import _toolbar as T
 from . import document as D
+from . import focus as F
 from . import notebook as N
 from . import session as S
 from . import views as V
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class MDPTouchStage(A.NSObject):
@@ -23,6 +25,7 @@ class MDPTouchStage(A.NSObject):
         self.other = self.board_choice = None
         self.layout = self.live = self.held = None
         self.clock = S.Timer()
+        self.focus = F.Focus()
         self.blank = self.modal = self.observing = self.reverse = False
         self.previous_frame = None
         self.job = self.writer = self.timer = None
@@ -61,6 +64,9 @@ class MDPTouchStage(A.NSObject):
         self.controls["blank"].setToolTip_("将观众画面暂时切到纯黑")
         self.controls["pages"].setToolTip_("跳至指定页，有批注的页面以圆点标记")
         self.controls["marked"].setToolTip_("只列出有笔迹的页面，点选后跳至对应页")
+        for key,tip in (("smaller","缩小精写区域的倍率"),("larger","放大精写区域的倍率")):
+            self.controls[key].setToolTip_(tip)
+            self.controls[key].setAccessibilityLabel_(tip)
         self.bar = T.Toolbar(V.MDPStageButton,self.view,self,T.MARKS,accent=V.ACCENT)
         self.bar.buttons["clear"].setToolTip_("清空当前页批注，可撤回")
         self.win.setDelegate_(self)
@@ -77,13 +83,14 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def arrange(self):
-        g = self.geometry = V.layout(*self.view.bounds().size)
+        g = self.geometry = V.layout(*self.view.bounds().size,zoom=self.focus.active)
         self.controls["marked"].setHidden_("marked" not in g["controls"])
         for key,frame in g["controls"].items():
             self.controls[key].setFrame_(C.R(*frame))
         self.bar.place(*g["toolbar"])
         self.stage.setFrame_(A.NSInsetRect(C.R(*g["canvas"]),8,8))
         self.thumb.setFrame_(C.R(*g["thumb"]))
+        self.thumb.setNeedsDisplay_(True)
         self.view.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -109,6 +116,10 @@ class MDPTouchStage(A.NSObject):
         if not self.win:
             return
         b, d = self.controls, self.deck
+        self.focus.sync(d)
+        zoom = self.focus.active
+        if self.geometry and ("factor" in self.geometry["text"])!=zoom:
+            self.arrange()
         ready = self.job is None
         local = ready and not self.live
         board = d.whiteboard
@@ -158,9 +169,18 @@ class MDPTouchStage(A.NSObject):
         if not ready:
             for button in self.bar.buttons.values():
                 C.state(button,enabled=False)
-        self.thumb.setHidden_(d.index==len(d)-1 and not self.can_append())
-        self.thumb.setToolTip_(b["next"].toolTip())
-        self.thumb.setAccessibilityLabel_(b["next"].toolTip())
+        C.state(b["focus"],enabled=ready,active=zoom,caption="回到整页" if zoom else "局部精写")
+        b["focus"].setToolTip_("结束局部精写，恢复下一页预览" if zoom else
+                               "只在控场屏放大当前页，拖动小图选择书写区域")
+        for key in ("smaller","larger"):
+            b[key].setHidden_(not zoom)
+            C.state(b[key],enabled=ready and zoom and (key=="smaller" or self.focus.level<F.LEVELS[-1]))
+        self.thumb.setHidden_(not zoom and d.index==len(d)-1 and not self.can_append())
+        tip = ("拖动小图定位，只有控场屏放大" if zoom else b["next"].toolTip())
+        self.thumb.setToolTip_(tip)
+        self.thumb.setAccessibilityLabel_(tip)
+        self.stage.setAccessibilityLabel_(f"局部精写，放大 {self.focus.level} 倍" if zoom else
+                                          "当前页，按住并移动来批注")
         self.view.setToolTip_(d.title+"  ·  "+self.status())
         self.thumb.setNeedsDisplay_(True)
         self.view.setNeedsDisplay_(True)
@@ -277,6 +297,7 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def hide(self):
         if self.win:
+            self.focus.reset()
             self.bar.selection.close()
             self.win.orderOut_(None)
             self.cancel_export()
@@ -300,6 +321,7 @@ class MDPTouchStage(A.NSObject):
             self.screen.close()
             self.win.close()
             self.deck = self.other = self.screen = self.win = None
+            self.focus = F.Focus()
 
     @objc.python_method
     def suspend(self, reason):
@@ -343,6 +365,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def stop_draw(self):
+        self.focus.tracking = False
         if self.deck:
             self.deck.board.cancel()
         if hasattr(self,"bar"):
@@ -350,6 +373,21 @@ class MDPTouchStage(A.NSObject):
         if self.timer:
             self.timer.invalidate()
             self.timer = None
+
+    @objc.python_method
+    def navigate(self,kind,event):
+        if self.job or self.modal or not self.focus.active:
+            return
+        if kind=="begin":
+            if self.live and (self.live!=SDK.dp_layout() or not self.located()):
+                self.hide()
+                return
+            self.stop_draw()
+            self.redraw()
+        point = self.thumb.convertPoint_fromView_(event.locationInWindow(),None)
+        if self.focus.move(kind,tuple(point),self.thumb.paper()) or kind=="end":
+            self.thumb.setNeedsDisplay_(True)
+            self.stage.setNeedsDisplay_(True)
 
     @objc.python_method
     def input(self, kind, event):
@@ -361,6 +399,18 @@ class MDPTouchStage(A.NSObject):
             return
         x,y,w,h = self.stage.paper()
         u,v = self.stage.convertPoint_fromView_(event.locationInWindow(),None)
+        if self.focus.active:
+            # A drag beyond the visible crop must not draw, erase, or move
+            # selections in the part of the paper the presenter can't see.
+            if not math.isfinite(u) or not math.isfinite(v):
+                self.stop_draw()
+                self.redraw()
+                return
+            canvas = tuple(self.stage.bounds().size)
+            safe = F.clamp((u,v),F.intersect((x,y,w,h),canvas))
+            if kind=="begin" and safe!=(u,v):
+                return
+            u,v = safe
         pt = (u-x,v-y)
         now = time.monotonic()
         board = self.deck.board
@@ -452,6 +502,9 @@ class MDPTouchStage(A.NSObject):
             elif self.deck.board.tool:
                 self.stop_draw()
                 self.redraw()
+            elif self.focus.active:
+                self.focus.reset()
+                self.refresh()
             return True
         if code not in (49,116,121,123,124) or self.job:
             return False
@@ -477,7 +530,9 @@ class MDPTouchStage(A.NSObject):
         self.note = ""
         self.modal = True
         try:
-            if key=="board":
+            if key in ("focus","larger","smaller"):
+                self.focus.change(key)
+            elif key=="board":
                 self.switch_board()
             elif key=="demo" and self.deck.whiteboard:
                 self.paper_menu(sender)

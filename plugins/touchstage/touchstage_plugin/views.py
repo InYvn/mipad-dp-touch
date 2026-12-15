@@ -2,10 +2,12 @@
 drawing primitive, never the presenter view hierarchy or its controls.
 """
 import AppKit as A
+import Quartz as Q
 import objc
 from . import _chrome as C
 from . import _toolbar as T
 from . import document as D
+from . import focus as F
 
 ACCENT = 0x6654CF
 MIN_SIZE = (650,490)
@@ -18,10 +20,12 @@ ACTIONS = {
     "pages": ("跳至页面", "ghost"), "marked": ("批注索引", "plain"),
     "blank": ("暂黑", "plain"), "hold": ("定格", "plain"),
     "time": ("开始计时", "plain"), "reset": ("归零", "ghost"),
+    "focus": ("局部精写", "plain"),
+    "smaller": ("−", "plain"), "larger": ("＋", "plain"),
 }
 
 
-def layout(w,h):
+def layout(w,h,zoom=False):
     top = h-68
     compact = w<790
     r = {}
@@ -42,8 +46,8 @@ def layout(w,h):
         mw = int((w-76)*.34)
         last = mid+mw+16
         rw = w-last-28
-        text["peek"] = (28,sh-11,pw,22)
-        thumb = 28,27,pw,sh-41
+        header = 28,sh-20,pw
+        thumb = 28,27,pw,sh-51
         text["timer"] = (last,sh-19,rw,30)
         text["hint"] = None
         r.update(pages=(mid,sh-19,mw,32),
@@ -58,7 +62,7 @@ def layout(w,h):
         shelf = 16,16,sx-30,73
         canvas = 16,101,sx-30,top-101
         ax,aw = sx+13,sw-26
-        text["peek"] = ax,top-33,aw,26
+        header = ax,top-37,aw
         th = max(62,min(round(aw*.68),top-353))
         ty = top-39-th
         thumb = ax,ty,aw,th
@@ -70,6 +74,14 @@ def layout(w,h):
         text["hint"] = (ax,173,aw,32) if ty-87 > 212 else None
         if ty-87 > 262:
             r["marked"] = ax,ty-135,aw,36
+    x,y,row = header
+    r["focus"] = x+row-77,y,77,32
+    if zoom:
+        r["smaller"] = x,y,31,32
+        r["larger"] = x+65,y,31,32
+        text["factor"] = x+31,y,34,32
+    else:
+        text["peek"] = x,y,row-80,32
     x,y,bw,bh = r["blank"]
     r["hold"] = x,y,(bw-6)//2,bh
     r["blank"] = x+(bw-6)//2+6,y,(bw-6)//2,bh
@@ -131,18 +143,20 @@ class MDPStageWorkspace(A.NSView):
                color=accent if ctl.live and not night else quiet)
         text = g["text"]
         upcoming = ctl.deck.index+1 < len(ctl.deck)
-        caption = "下一页预览" if upcoming else "加一页" if ctl.can_append() else "已到最后一页"
-        C.text(caption,C.R(*text["peek"]),12,bold=True)
-        if upcoming:
-            C.text(str(ctl.deck.index+2).zfill(2),C.R(*text["peek"]),12,
-                   align="right",mono=True,color=quiet)
+        caption = (f"下一页  {ctl.deck.index+2:02d}" if upcoming else
+                   "加一页" if ctl.can_append() else "已到最后一页")
+        if ctl.focus.active:
+            C.text(f"{ctl.focus.level}×",C.R(*text["factor"]),13,bold=True,mono=True,align="center")
         else:
+            C.text(caption,C.R(*text["peek"]),12,bold=True)
+        if not upcoming and not ctl.focus.active:
             C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
             C.symbol("plus.rectangle" if ctl.can_append() else "checkmark.circle",
                      C.R(*g["thumb"]),28,quiet)
         C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
         if text["hint"]:
-            C.text("← → 翻页    Esc 结束放映",C.R(*text["hint"]),11,color=quiet,align="center")
+            tip = "拖动小图定位  ·  观众看整页" if ctl.focus.active else "← → 翻页    Esc 结束放映"
+            C.text(tip,C.R(*text["hint"]),11,color=quiet,align="center")
         if "marked" in g["controls"]:
             x,y,w,_ = g["controls"]["marked"]
             C.box(C.R(x+3,y-13,w-6,4),2,C.rgb(0x8D8FA8,.18))
@@ -159,12 +173,21 @@ class MDPStagePage(A.NSView):
         return self
 
     @objc.python_method
+    def page_index(self,deck):
+        return deck.index+int(self.role=="thumb" and not self.owner.focus.active)
+
+    @objc.python_method
     def paper(self):
         deck = self.owner.output() if self.role == "audience" else self.owner.deck
-        index = deck.index + int(self.role == "thumb")
+        index = self.page_index(deck)
         if index >= len(deck):
             return None
-        return D.fit(deck.sizes[index], (0,0,*self.bounds().size))
+        size = tuple(self.bounds().size)
+        base = D.fit(deck.sizes[index],(0,0,*size))
+        if self.role!="stage":
+            return base
+        focus = self.owner.focus
+        return F.projection(base,size,focus.level,focus.center)
 
     def drawRect_(self, dirty):
         ctl = getattr(self,"owner",None)
@@ -181,11 +204,23 @@ class MDPStagePage(A.NSView):
             return
         scale = self.window().backingScaleFactor() if self.window() else 1.
         deck = ctl.output() if output else ctl.deck
-        index = deck.index + int(self.role == "thumb")
+        index = self.page_index(deck)
         ctx = A.NSGraphicsContext.currentContext().CGContext()
-        self.cache.draw(ctx,deck,index,area,scale,live=self.role != "thumb" and deck is ctl.deck)
-        if self.role=="stage":
-            ctl.bar.selection.draw(ctx,self.cache.renderer,area)
+        zoom = self.role=="stage" and ctl.focus.active
+        Q.CGContextSaveGState(ctx)
+        try:
+            Q.CGContextClipToRect(ctx,self.bounds())
+            self.cache.draw(ctx,deck,index,area,scale,live=self.role!="thumb" and deck is ctl.deck,
+                            viewport=tuple(self.bounds().size) if zoom else None,
+                            navigating=zoom and ctl.focus.tracking)
+            if self.role=="stage":
+                ctl.bar.selection.draw(ctx,self.cache.renderer,area)
+            if self.role=="thumb" and ctl.focus.active:
+                stage = ctl.stage
+                viewport = F.locator(stage.paper(),tuple(stage.bounds().size),area)
+                _outline(ctx,area,viewport)
+        finally:
+            Q.CGContextRestoreGState(ctx)
         if self.role == "stage" and ctl.deck.board.notice:
             w,h = self.bounds().size
             width = min(w-10,330)
@@ -199,6 +234,8 @@ class MDPStagePage(A.NSView):
     def mouseDown_(self, event):
         if self.role == "stage" and self.owner:
             self.owner.input("begin", event)
+        elif self.role=="thumb" and self.owner and self.owner.focus.active:
+            self.owner.navigate("begin",event)
         elif self.role=="thumb" and self.owner and event.clickCount()==1:
             self.owner.performAction_(self.owner.controls["next"])
         elif self.role == "audience" and self.owner and event.clickCount() == 2:
@@ -207,6 +244,8 @@ class MDPStagePage(A.NSView):
     def mouseDragged_(self, event):
         if self.role == "stage" and self.owner:
             self.owner.input("move", event)
+        elif self.role=="thumb" and self.owner and self.owner.focus.active:
+            self.owner.navigate("move",event)
 
     def tabletPoint_(self, event):
         if self.role == "stage" and self.owner:
@@ -215,6 +254,22 @@ class MDPStagePage(A.NSView):
     def mouseUp_(self, event):
         if self.role == "stage" and self.owner:
             self.owner.input("end", event)
+        elif self.role=="thumb" and self.owner and self.owner.focus.active:
+            self.owner.navigate("end",event)
+
+
+def _outline(ctx,paper,frame):
+    """The translucent guide exists only on the presenter's navigation tile."""
+    Q.CGContextClipToRect(ctx,Q.CGRectMake(*paper))
+    Q.CGContextSetRGBFillColor(ctx,.018,.023,.078,.5)
+    Q.CGContextBeginPath(ctx)
+    Q.CGContextAddRect(ctx,Q.CGRectMake(*paper))
+    Q.CGContextAddRect(ctx,Q.CGRectMake(*frame))
+    Q.CGContextEOFillPath(ctx)
+    for width,rgb in ((3.8,(1.,1.,1.)),(2.,(.34,.25,.87))):
+        Q.CGContextSetRGBStrokeColor(ctx,*rgb,1.)
+        Q.CGContextSetLineWidth(ctx,width)
+        Q.CGContextStrokeRect(ctx,Q.CGRectMake(*frame))
 
 
 def presenter():

@@ -16,6 +16,7 @@ import Quartz as Q
 from . import _ink as I
 from . import _draft as Draft
 from . import _paint as Paint
+from . import focus as F
 
 MAX_BYTES = 96 * 1024 * 1024
 MAX_OUTPUT = 384 * 1024 * 1024
@@ -176,7 +177,15 @@ class Deck:
             Q.CGContextClipToRect(ctx,rect)
             Q.CGContextSetRGBFillColor(ctx,1,1,1,1)
             Q.CGContextFillRect(ctx,rect)
-            transform = Q.CGPDFPageGetDrawingTransform(page, Q.kCGPDFCropBox, rect, 0, True)
+            # A preserve-aspect transform can leave a small source at native
+            # size inside a larger target. Ask Quartz for the upright crop,
+            # then use the very same explicit mapping as the ink layer.
+            x,y,w,h = area
+            width,height = self.sizes[index]
+            Q.CGContextTranslateCTM(ctx,x,y)
+            Q.CGContextScaleCTM(ctx,w/width,h/height)
+            native = Q.CGRectMake(0,0,width,height)
+            transform = Q.CGPDFPageGetDrawingTransform(page,Q.kCGPDFCropBox,native,0,True)
             Q.CGContextConcatCTM(ctx,transform)
             Q.CGContextDrawPDFPage(ctx,page)
         finally:
@@ -207,26 +216,36 @@ class PageCache:
         self.key = self.image = None
         self.renderer = Paint.Renderer()
 
-    def draw(self, ctx, deck, index, area, scale, *, live=True):
-        _, _, w, h = area
-        if min(w,h) <= 0:
+    def draw(self, ctx, deck, index, area, scale, *, live=True, viewport=None, navigating=False):
+        # During map dragging, pan a single modest full-page image. On release
+        # redraw only the visible crop from the vector source, at Retina scale.
+        # Never allocate an offscreen surface the size of a 4x enlarged PDF.
+        x,y,w,h = area
+        destination = F.intersect(area,viewport) if viewport and not navigating else area
+        u,v,cw,ch = destination
+        if min(cw,ch,w,h) <= 0:
             return
-        factor = min(max(1,scale), 4096/max(w,h), math.sqrt(4_000_000/(w*h)))
-        iw, ih = max(1,round(w*factor)), max(1,round(h*factor))
-        key = deck, getattr(deck,"revision",0), index, iw, ih
+        limit = 1536 if navigating else 4096
+        factor = min(max(1,scale), limit/max(cw,ch), math.sqrt(4_000_000/(cw*ch)))
+        iw, ih = max(1,round(cw*factor)), max(1,round(ch*factor))
+        paper = x-u,y-v,w,h
+        key = deck, getattr(deck,"revision",0), index, iw, ih, paper
         if self.key != key:
-            self.reset()
+            if not self.key or self.key[:3]!=key[:3]:
+                self.reset()
+            else:
+                self.image = self.key = None
             raster = Q.CGBitmapContextCreate(None,iw,ih,8,iw*4,
                      Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),Q.kCGImageAlphaNoneSkipLast)
             if raster:
                 # Use the exact same transform as vector export, even when
                 # pixel dimensions have to be rounded to a whole number.
-                Q.CGContextScaleCTM(raster,iw/w,ih/h)
-                deck.paper(raster,index,(0,0,w,h))
+                Q.CGContextScaleCTM(raster,iw/cw,ih/ch)
+                deck.paper(raster,index,paper)
                 self.image = Q.CGBitmapContextCreateImage(raster)
                 self.key = key
         if self.image is not None:
-            Q.CGContextDrawImage(ctx,Q.CGRectMake(*area),self.image)
+            Q.CGContextDrawImage(ctx,Q.CGRectMake(*destination),self.image)
         else:
             deck.paper(ctx,index,area)
         self.renderer.draw(ctx,deck.boards[index],area,live=live)

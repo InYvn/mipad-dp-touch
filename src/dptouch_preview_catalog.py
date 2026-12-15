@@ -53,32 +53,33 @@ PREVIEWS = [
     },
     {
         "access": "读取你选择的 PDF、白板、笔迹和内置练习稿。确认后放映。可手动保存白板、笔迹或 PDF 副本。点「复制」才将选中笔迹写入本机剪贴板。",
-        "asset": "touchstage-plugin-0.2.0.zip",
-        "blurb": "用平板或 Mac 控场，放映 PDF、讲解白板和实时笔迹。支持单屏预演。",
+        "asset": "touchstage-plugin-0.3.0.zip",
+        "blurb": "用平板或 Mac 控场，放映 PDF 和白板。局部放大精写，观众仍看整页。",
         "brand": "TouchStage",
         "entry": "touchstage_plugin",
         "files": {
-            "plugin.json": "ea15094fbe52f7ba6e02308b3f620d9f7c510e4dafa03aa31a0879b6129c9e29",
-            "touchstage_plugin/__init__.py": "91435c0b234d05acb83c213761b71879d566c9f80ef929ab4ec1f925d5c11e4a",
+            "plugin.json": "41f4bd5d125991b0b0a726e1644bd7db8e6c8c31c62019c6c1c4bfeff204cab5",
+            "touchstage_plugin/__init__.py": "0f31fd309268dfbe9cb86b98ca3229136a83e62616d9c64f26e9843bd84799e9",
             "touchstage_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchstage_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchstage_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
             "touchstage_plugin/_paint.py": "4cba25c717374b2eec7e6917d202f4a475831651103657a668cecb49cf01aa15",
             "touchstage_plugin/_selection.py": "11faccced38f0b1061ff4add1afc85e380a3aa0807d4669764e60550b590263d",
             "touchstage_plugin/_toolbar.py": "5de8462e577b8e3e066c86173302f99d814797d705a4b3ca517eb0aae676f9e8",
-            "touchstage_plugin/document.py": "de0d983da8144b92a87521eeea9a97b0cbdc128fb3f728abf9644ce9d3662024",
+            "touchstage_plugin/document.py": "6247d96cc2dd70809079ee6b9fd9cdf64a5c3e7453a6dcd11a67ebde5a99bef1",
+            "touchstage_plugin/focus.py": "f12c4e0ff0df9c2a960d6120e732a8913b72aa0049115633fc988090c5cd8233",
             "touchstage_plugin/notebook.py": "433179dbc0d7cc2d11c814f5156246da673c06f9841c1c88749dfa8e5b6b9083",
             "touchstage_plugin/practice.pdf": "0287205899ce589a9ce2291f0b25b71f4f4237960d9429341e8953b7b7bf5a8c",
             "touchstage_plugin/session.py": "e97d9ee66d3b5183f6a51684f9e7908d7c9d3165e4478306e82555048d4abddb",
-            "touchstage_plugin/views.py": "509f832ef0261cbba800124886ed5ae64f34efcb7a9ba03048253c4e739f9232"
+            "touchstage_plugin/views.py": "7f43f4ee6433f7af23ffd03a9a73e7243d99c8d3107ab7473ae1c76db65ba6c9"
         },
         "id": "touchstage",
         "min_host": "2.4.1",
         "name": "双屏演示",
-        "sha256": "ba49bbe4f3e8715214d7663f6b5f8b2fab6637f777416ccbcf1846eff6c71834",
-        "size": 157470,
+        "sha256": "776dfef95c2459c2b24d01a1c1320898080db5cec54ad67cc117bf0e728d6c96",
+        "size": 166697,
         "source": "preview",
         "symbol": "play.rectangle",
-        "version": "0.2.0"
+        "version": "0.3.0"
     }
 ]

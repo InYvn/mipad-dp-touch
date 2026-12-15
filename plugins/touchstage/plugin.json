@@ -3,11 +3,11 @@
   "name": "双屏演示",
   "brand": "TouchStage",
   "entry": "touchstage_plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api": 1,
   "min_host": "2.4.1",
   "symbol": "play.rectangle",
-  "blurb": "用平板或 Mac 控场，放映 PDF、讲解白板和实时笔迹。支持单屏预演。",
+  "blurb": "用平板或 Mac 控场，放映 PDF 和白板。局部放大精写，观众仍看整页。",
   "access": "读取你选择的 PDF、白板、笔迹和内置练习稿。确认后放映。可手动保存白板、笔迹或 PDF 副本。点「复制」才将选中笔迹写入本机剪贴板。",
   "shared": [
     "_chrome.py",

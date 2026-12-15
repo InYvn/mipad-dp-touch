@@ -539,6 +539,88 @@ def board_on_air(mod,ctl,b,out,suffix):
     assert ctl.output() is original and ctl.deck is original and ctl.unsaved
 
 
+def focus_on_air(mod,ctl,b,event,out,suffix):
+    """A zoom and a map drag must not change a single audience pixel."""
+    def audience():
+        rep = render(ctl.audience,None,"whole")
+        return bytes(rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{}))
+
+    def overview(x,y):
+        u,v,w,h = ctl.thumb.paper()
+        pt = A.NSMakePoint(u+w*x,v+h*y)
+        return Mock(locationInWindow=lambda:ctl.thumb.convertPoint_toView_(pt,None))
+
+    initial = audience()
+    original = ctl.deck.board.strokes
+    before = ctl.stage.paper()
+    size = ctl.audience.paper()
+    click(b["focus"])
+    assert ctl.stage.paper()[2]==before[2]*2 and not b["larger"].isHidden()
+    for width,height in (mod.V.MIN_SIZE,(744,1080),(830,490),mod.V.SIZE):
+        ctl.win.setContentSize_(A.NSMakeSize(width,height))
+        ctl.arrange()
+        validate_buttons(b,ctl.view)
+        if width==650:
+            render(ctl.view,out,"touchstageZoomSmall"+suffix)
+    click(b["larger"])
+    click(b["larger"])
+    assert ctl.focus.level==4 and not b["larger"].isEnabled()
+    ctl.thumb.mouseDown_(overview(.35,.6))
+    assert ctl.focus.tracking
+    ctl.thumb.mouseDragged_(overview(.66,.53))
+    render(ctl.view,None,"moving")
+    cache = ctl.stage.cache.image
+    ctl.thumb.mouseDragged_(overview(.82,.58))
+    render(ctl.view,None,"moved")
+    assert ctl.stage.cache.image is cache
+    ctl.thumb.mouseUp_(overview(.82,.58))
+    render(ctl.view,out,"touchstageLighthouse"+suffix)
+    assert not ctl.focus.tracking and ctl.stage.cache.image is not cache
+    assert ctl.deck.board.strokes is original and audience()==initial and ctl.audience.paper()==size
+    click(b["smaller"])
+    ctl.thumb.mouseDown_(overview(.46,.30))
+    ctl.thumb.mouseUp_(overview(.46,.30))
+    click(b["pen"])
+    ctl.input("begin",event(.49,.265))
+    ctl.input("move",event(.495,.255))
+    ctl.input("move",event(.51,.28))
+    ctl.input("end",event(.51,.28))
+    x,y,p = ctl.deck.board.strokes[-1].points[0]
+    assert abs(x-.49)<1e-6 and abs(y-.265)<1e-6 and audience()!=initial
+    render(ctl.view,out,"touchstageZoom"+suffix)
+    edited = audience()
+    click(b["hold"])
+    click(b["undo"])
+    assert audience()==edited and ctl.deck.board.strokes is original
+    click(b["hold"])
+    assert audience()==initial and ctl.focus.level==3
+    # Edge guard: dragging into the controls must not mark the hidden paper.
+    ctl.input("begin",event(.44,.28))
+    ctl.input("move",event(5.,5.))
+    ctl.input("end",event(5.,5.))
+    x,y,_ = ctl.deck.board.strokes[-1].points[-1]
+    u,v,w,h = ctl.stage.paper()
+    assert abs(u+w*x-ctl.stage.bounds().size.width)<1e-5
+    assert abs(v+h*y-ctl.stage.bounds().size.height)<1e-5
+    click(b["undo"])
+    click(b["focus"])
+    assert ctl.stage.paper()==before and b["larger"].isHidden() and audience()==initial
+    click(b["focus"])
+    click(b["next"])
+    assert not ctl.focus.active and ctl.deck.index==1
+    click(b["prev"])
+    click(b["focus"])
+    click(b["board"])
+    assert ctl.deck.whiteboard and not ctl.focus.active
+    click(b["focus"])
+    assert not ctl.thumb.isHidden()
+    ctl.thumb.mouseDown_(overview(.35,.7))
+    ctl.thumb.mouseUp_(overview(.35,.7))
+    render(ctl.view,out,"touchstageZoomBoard"+suffix)
+    click(b["board"])
+    assert not ctl.focus.active and audience()==initial and ctl.deck.board.strokes is original
+
+
 def stage(base, out, suffix):
     mod = plugin("touchstage",base)
     ctl = mod.create()
@@ -637,6 +719,7 @@ def stage(base, out, suffix):
                 ctl.live = LAYOUT
                 ctl.refresh()
                 assert not any(b[k].isEnabled() for k in ("open","save","draft"))
+                focus_on_air(mod,ctl,b,event,out,suffix)
                 selection_on_air(mod,ctl,b,event,out,suffix)
                 click(b["hold"])
                 click(b["next"])

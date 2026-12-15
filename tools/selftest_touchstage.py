@@ -1,5 +1,6 @@
 """Synthetic PDF fixtures, rendering and session logic. No real screens or files."""
 import copy
+import random
 from pathlib import Path
 import tempfile
 import unittest
@@ -79,6 +80,50 @@ class Document(unittest.TestCase):
         self.dst = self.root/"copy.pdf"
         self.src.write_bytes(fixture())
         self.deck = D.Deck(self.src)
+
+    def test_enlarged_pdf_pixels_match_full_page_and_native_ink_for_all_rotations(self):
+        def pixels(w,h,area,cache):
+            data = bytearray(w*h*4)
+            ctx = Q.CGBitmapContextCreate(data,w,h,8,w*4,
+                    Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),
+                    Q.kCGImageAlphaPremultipliedLast)
+            cache.draw(ctx,self.deck,self.deck.index,area,1,viewport=(w,h))
+            Q.CGContextFlush(ctx)
+            return bytes(data)
+        red = ((20,20),(20,220),(220,100),(100,20))
+        cache = D.PageCache()
+        for index,(rx,ry) in enumerate(red):
+            self.deck.goto(index)
+            w,h = map(int,self.deck.sizes[index])
+            draw(self.deck,(22,51),(w-22,51))
+            for zoom in (2,3,4):
+                W,H = w*zoom,h*zoom
+                full = pixels(W,H,(0,0,W,H),cache)
+                pos = ((H-ry*zoom-1)*W+rx*zoom)*4
+                self.assertEqual(full[pos:pos+3],b"\xff\x00\x00")
+                for u in (0,(W-w)//2,W-w):
+                    for v in (0,(H-h)//2,H-h):
+                        cropped = pixels(w,h,(-u,-v,W,H),cache)
+                        self.assertEqual((Q.CGImageGetWidth(cache.image),Q.CGImageGetHeight(cache.image)),(w,h))
+                        expected = b"".join(full[o:o+w*4] for o in
+                                            ((row*W+u)*4 for row in range(H-v-h,H-v)))
+                        self.assertTrue(cropped==expected,(index,zoom,u,v))
+
+    def test_dynamic_viewport_bounded_and_thumbnail_drag_cache_reused(self):
+        deck = self.deck
+        cache = D.PageCache()
+        ctx = Q.CGBitmapContextCreate(None,160,80,8,160*4,
+                Q.CGColorSpaceCreateWithName(Q.kCGColorSpaceSRGB),
+                Q.kCGImageAlphaPremultipliedLast)
+        for moving in (False,True):
+            with patch.object(deck,"paper",wraps=deck.paper) as raster:
+                for u in (3500,3100,2800,2800):
+                    cache.draw(ctx,deck,0,(-u,-500,12000,6000),3,
+                               viewport=(160,80),navigating=moving)
+                self.assertEqual(raster.call_count,1 if moving else 3)
+                self.assertEqual(Q.CGImageGetWidth(cache.image),1536 if moving else 480)
+                self.assertEqual(Q.CGImageGetHeight(cache.image),768 if moving else 240)
+        self.assertFalse(deck.dirty)
 
     def test_cache_crop_rotation_and_export_preserve_geometry_and_ink(self):
         d = self.deck
@@ -411,6 +456,49 @@ class NotebookTests(unittest.TestCase):
 
 
 class Policy(unittest.TestCase):
+    def test_focus_map_covers_only_visible_pixels_and_preserves_aspect(self):
+        rng = random.Random(24172)
+        F = mod.F
+        for i in range(3000):
+            size = rng.randrange(90,4200),rng.randrange(70,2800)
+            sheet = rng.randrange(10,1500),rng.randrange(10,1500)
+            base = D.fit(sheet,(0,0,*size))
+            tile = D.fit(sheet,(20,30,183,110))
+            point = (rng.random(),rng.random()) if i%2 else (i%3/2,i%5/4)
+            z = rng.choice(F.LEVELS)
+            area = F.projection(base,size,z,point)
+            frame = F.locator(area,size,tile)
+            self.assertAlmostEqual(area[2]/area[3],sheet[0]/sheet[1])
+            for k in range(2):
+                n = min(size[k],area[k+2])
+                self.assertAlmostEqual(frame[k+2]/tile[k+2],n/area[k+2])
+                self.assertGreaterEqual(frame[k],tile[k]-1e-6)
+                self.assertLessEqual(frame[k]+frame[k+2],tile[k]+tile[k+2]+1e-6)
+                local = tile[k]+tile[k+2]*point[k]
+                self.assertTrue(frame[k]-1e-6<=local<=frame[k]+frame[k+2]+1e-6)
+
+    def test_focus_rejects_letterbox_clicks_and_stale_drags(self):
+        f = mod.F.Focus()
+        d = mod.N.Notebook()
+        tile = (40,30,80,90)
+        f.sync(d)
+        f.change("focus")
+        self.assertFalse(f.move("begin",(8,83),tile))
+        self.assertFalse(f.move("move",(82,90),tile))
+        self.assertTrue(f.move("begin",(100,75),tile))
+        self.assertEqual(f.center,(.75,.5))
+        self.assertTrue(f.move("move",(200,-15),tile))
+        self.assertEqual(f.center,(1,0))
+        self.assertFalse(f.move("end",(float("nan"),0),tile))
+        self.assertFalse(f.tracking)
+        self.assertTrue(f.move("begin",(60,75),tile))
+        d.insert()
+        f.sync(d)
+        self.assertFalse(f.active or f.tracking)
+        self.assertFalse(f.move("end",(60,72),tile))
+        self.assertEqual(f.center,mod.F.CENTER)
+        self.assertFalse(any(b.strokes for b in d.boards))
+
     def test_guard(self):
         a,b = S.pair(LAYOUT)
         self.assertEqual(a["id"],20)
@@ -496,9 +584,10 @@ class Policy(unittest.TestCase):
     def test_presenter_geometry(self):
         self.assertEqual(D.fit((20,40),(50,40,200,180)),(105,40,90,180))
         self.assertEqual(D.fit((120,30),(50,40,200,180)),(50,105,200,50))
-        for w in (650,729,759,760,880,960,1200,1600,2200):
-            for h in (490,501,601,690,812,1024,1470,1700):
-                g = mod.V.layout(w,h)
+        from itertools import product
+        for w in (650,729,759,760,790,829,830,880,960,1200,1600,2200):
+            for h,zoom in product((490,501,601,690,812,1024,1470,1700),(False,True)):
+                g = mod.V.layout(w,h,zoom=zoom)
                 boxes = [g["canvas"],g["thumb"],g["shelf"],*g["controls"].values(),
                          *(v for v in g["text"].values() if v)]
                 for i,(x,y,bw,bh) in enumerate(boxes):
