@@ -1,10 +1,12 @@
 # 原生组件
 
-## 单窗显示
+## 单窗显示与画布返显
 
 在 macOS 和 SDK 均为 15.2 或更新版本的环境中，运行 `bash tools/native/build-window-feed.sh`。脚本构建 `build/native/libDPTWindowFeed.dylib`，并用模拟选择器、模拟流和内存中的合成帧自检。低版本构建环境跳过这个组件，其他功能和插件的离线示例仍可用。
 
-组件由正式打包脚本签入 App，仅在单窗镜像插件请求选择窗口时加载。[系统窗口选择器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)限制为[单个窗口](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode/singlewindow)，并再次检查[选中的窗口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows)。不枚举其他窗口，不向插件返回标题或图像帧。插件负责核对 DP-in 身份、设置显示区域并停止会话。显示层只在独立副屏按指定区域绘制，停止时移除。自检不会唤起系统选择器或采集桌面。
+组件由打包脚本签入 App，在用户请求单窗镜像或画布返显时按需加载。单窗镜像的[系统窗口选择器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)限制为[单个窗口](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode/singlewindow)，并再次检查[选中的窗口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows)。不枚举其他窗口，不向插件返回标题或图像帧。插件负责核对 DP-in 身份、设置显示区域并停止会话。显示层只在独立副屏按指定区域绘制，停止时移除。自检不会唤起系统选择器或采集桌面。
+
+画布返显用独立的一次性会话，选择范围是[一块显示器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode/singledisplay)。只有[选中显示器](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includeddisplays)与已绑定主屏的标识、尺寸和位置都匹配时，才会创建流。始终显式填写[采集区域](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/sourcerect)，只在本地改变精绘范围。根据笔坐标的首尾端点和旋转角投影到平板，不能定格或分区。原生自检覆盖模拟选择器、坐标渐变帧、四向旋转裁切与停止时的清理。
 
 双区对照仍使用一条流。两个裁切层只挂在同一块已验证的副屏上。手动定格时，组件把 A 区可见范围绘制到独立的位图上下文并生成[内存图像](https://developer.apple.com/documentation/coregraphics/cgcontext/makeimage%28%29)，不额外保留采集缓冲区。B 区继续接收同一窗口的新帧。恢复 A、切换排列和停止都会丢弃定格。原生自检使用带坐标渐变的合成帧，核对裁切后的像素、两区同步、定格、恢复和中途停止。
 

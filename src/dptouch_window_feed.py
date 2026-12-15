@@ -1,4 +1,4 @@
-"""Optional native local output for the pinned single-window preview.
+"""Optional native output for one window or a digitizer canvas, never both.
 
 Importing this module does not load ScreenCaptureKit. No lookup in the working
 directory, a downloaded plugin directory or an environment-provided path.
@@ -30,7 +30,7 @@ def create():
     import ctypes
     import objc
     if not available():
-        raise RuntimeError("此版本未提供系统单窗选择器。")
+        raise RuntimeError("此版本未提供系统共享选择器。")
     if _handle is None:
         _handle = ctypes.CDLL(str(library()))
     return objc.lookUpClass("DPTSingleWindowFeed").alloc().init()

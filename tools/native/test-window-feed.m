@@ -10,6 +10,8 @@
 @property float pointPixelScale;
 @property BOOL selfWindow;
 @property NSInteger windowLayer;
+@property CGDirectDisplayID displayID;
+@property CGRect frame;
 @end
 @implementation Choice
 - (instancetype)init {
@@ -25,6 +27,7 @@
     if (!_count) return @[];
     return _count == 1 ? @[self] : @[self,self];
 }
+- (NSArray *)includedDisplays { return self.includedWindows; }
 - (Choice *)owningApplication { return self; }
 - (NSString *)bundleIdentifier { return @"example.fixture"; }
 - (pid_t)processID { return getpid() + !_selfWindow; }
@@ -37,13 +40,16 @@
 @property (strong) NSNumber *maximumStreamCount;
 @property (weak) id<SCContentSharingPickerObserver> delegate;
 @property NSInteger shown;
+@property BOOL canvas;
 @end
 @implementation Picker
 - (void)presentPickerUsingContentStyle:(SCShareableContentStyle)style {
-    assert(self.active && self.delegate && style == SCShareableContentStyleWindow);
-    assert(self.defaultConfiguration.allowedPickerModes == SCContentSharingPickerModeSingleWindow);
+    assert(self.active && self.delegate);
+    assert(style==(self.canvas ? SCShareableContentStyleDisplay : SCShareableContentStyleWindow));
+    assert(self.defaultConfiguration.allowedPickerModes ==
+           (self.canvas ? SCContentSharingPickerModeSingleDisplay : SCContentSharingPickerModeSingleWindow));
     assert(!self.defaultConfiguration.allowsChangingSelectedContent);
-    assert(self.defaultConfiguration.excludedBundleIDs.count == 1);
+    assert(self.defaultConfiguration.excludedBundleIDs.count == (self.canvas ? 0 : 1));
     assert(self.maximumStreamCount.intValue == 1);
     self.shown++;
 }
@@ -98,12 +104,20 @@
 }
 - (SCContentSharingPicker *)systemPicker { return (id)self.testPicker; }
 - (BOOL)targetIsCurrent { return self.safe; }
+- (BOOL)sourceIsCurrent { return self.safe; }
 - (void)watch {} // Never subscribe to the actual workspace.
 - (SCStream *)makeStream:(SCStreamConfiguration *)cfg {
-    assert(cfg.width == 192 && cfg.height == 128 && cfg.queueDepth == 3);
+    if (self.testPicker.canvas) {
+        assert(cfg.width == 240 && cfg.height == 192);
+        assert(CGRectEqualToRect(cfg.sourceRect,CGRectMake(60,32,120,96)));
+        assert(!cfg.preservesAspectRatio && CMTimeCompare(cfg.minimumFrameInterval,CMTimeMake(1,60))==0);
+    } else {
+        assert(cfg.width == 192 && cfg.height == 128 && cfg.preservesAspectRatio);
+        assert(CMTimeCompare(cfg.minimumFrameInterval,CMTimeMake(1,30))==0);
+    }
+    assert(cfg.queueDepth == 3 && cfg.scalesToFit);
     assert(!cfg.showsCursor && !cfg.capturesAudio && !cfg.captureMicrophone);
     assert(!cfg.includeChildWindows && cfg.ignoreShadowsSingleWindow);
-    assert(cfg.scalesToFit && cfg.preservesAspectRatio);
     return (id)self.testStream;
 }
 - (void)confirm:(Choice *)source {
@@ -380,9 +394,142 @@ static void tests(void) {
     CFRelease(sample);
 }
 
+static Choice *canvasChoice(Fixture *f) {
+    f.testPicker.canvas = YES;
+    [f selectCanvasOnDisplay:19 bounds:CGRectMake(0,0,1920,1080) region:CGRectMake(60,32,120,96)];
+    assert([f.state isEqual:@"choosing"] && f.testPicker.shown==1);
+    Choice *c = [Choice new];
+    c.style = SCShareableContentStyleDisplay;
+    c.displayID = 19;
+    c.frame = c.contentRect = CGRectMake(0,0,1920,1080);
+    return c;
+}
+
+static void testCanvasColors(Fixture *f, CGRect crop, NSInteger turn) {
+    // Red encodes source column, green encodes row. Render the complete layer
+    // tree so clipping and actual image direction, not just affine math, count.
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL,360,240,8,360*4,space,
+        kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    [f.layer renderInContext:ctx];
+    const uint8_t *rgba = CGBitmapContextGetData(ctx);
+    assert(rgba[3]==0 && rgba[4*(359+239*360)+3]==0);
+    for (int v=1; v<=3; v++) for (int u=1; u<=3; u++) {
+        double a = u*.25,b = v*.25;
+        double x = a, y = b;
+        if (turn==90) { x = 1-b; y = a; }
+        if (turn==180) { x = 1-a; y = 1-b; }
+        if (turn==270) { x = b; y = 1-a; }
+        size_t col = 18+324*x,row = 12+216*y;
+        const uint8_t *p = rgba+4*(col+row*360);
+        double red = 238*(crop.origin.x+crop.size.width*a);
+        double green = 190*(crop.origin.y+crop.size.height*b);
+        assert(abs(p[0]-(int)red)<4 && abs(p[1]-(int)green)<4 && p[3]==255);
+    }
+    CGContextRelease(ctx);
+}
+
+
+static void testCanvas(void) {
+    CGRect bounds = CGRectMake(0,0,1920,1080);
+    CGRect region = CGRectMake(60,32,120,96);
+    CGRect area = CGRectMake(18,12,324,216);
+    CGRect whole = CGRectMake(0,0,1,1);
+    for (int bad=0; bad<8; bad++) {
+        Fixture *f = [Fixture new];
+        CGRect rect = region;
+        if (bad==0) rect = CGRectZero;
+        if (bad==1) rect.origin.x = -1;
+        if (bad==2) rect.size.width = 95;
+        if (bad==3) rect.origin.x = 10.5;
+        if (bad==4) rect.size.height = NAN;
+        if (bad==5) rect.origin.x = 1801;
+        if (bad==6) f.safe = NO;
+        [f selectCanvasOnDisplay:bad==7 ? 0 : 19 bounds:bounds region:rect];
+        assert([f.state isEqual:@"rejected"] && !f.testPicker.shown && !f.testStream.starts);
+    }
+    for (int bad=0; bad<12; bad++) {
+        Fixture *f = [Fixture new];
+        Choice *c = canvasChoice(f);
+        if (bad==0) c.style = SCShareableContentStyleWindow;
+        if (bad==1) c.displayID = 7;
+        if (bad==2) c.frame = CGRectMake(0,0,1800,1080);
+        if (bad==3) c.contentRect = CGRectMake(0,25,1920,1055);
+        if (bad==4) c.count = 0;
+        if (bad==5) c.count = 2;
+        if (bad==6) f.safe = NO;
+        if (bad==7) [f contentSharingPicker:(id)f.testPicker didCancelForStream:nil];
+        if (bad==8) c.pointPixelScale = 0;
+        if (bad==9) [f stop];
+        [f confirm:c];
+        if (bad==10) c.displayID = 20;
+        if (bad==11) assert(![f startInView:(id)f displayNumber:19]);
+        assert(![f begin] && !f.testStream.starts);
+        [f checkStopped];
+    }
+    CMSampleBufferRef sample = sampleBuffer(240,192);
+    for (int loss=0; loss<8; loss++) {
+        @autoreleasepool {
+            Fixture *f = [Fixture new];
+            [f confirm:canvasChoice(f)];
+            assert([f begin]);
+            f.testStream.started(nil);
+            frame(f,sample,SCFrameStatusComplete);
+            assert([f.state isEqual:@"live"] && f.testStream.starts==1);
+            CALayer *pane = f.layer.sublayers[0], *picture = pane.sublayers.firstObject;
+            assert(pane.masksToBounds && pane.hidden && picture.contents);
+            assert(![f setPictureHeld:YES]);
+            assert(![f showFirstPane:area frame:bounds secondPane:area frame:bounds]);
+            for (int turn=0; turn<360; turn+=90) {
+                for (int z=1; z<=4; z*=2) {
+                    double span = 1./z;
+                    for (int k=0; k<=4; k++) {
+                        double a = k*(1-span)/4, b = (4-k)*(1-span)/4;
+                        CGRect crop = CGRectMake(a,b,span,span);
+                        assert([f showCanvasIn:area crop:crop clockwise:turn]);
+                        assert(!pane.hidden && CGRectEqualToRect(pane.frame,area));
+                        if (loss==0) testCanvasColors(f,crop,turn);
+                        for (int i=0; i<=4; i++) for (int j=0; j<=4; j++) {
+                            double u = i*.25,v = j*.25;
+                            CGPoint from = CGPointMake((a+u*span)*(119./120.)*picture.bounds.size.width,
+                                (1-(b+v*span)*(95./96.))*picture.bounds.size.height);
+                            CGPoint result = [picture convertPoint:from toLayer:f.layer];
+                            double x = u, y = v;
+                            if (turn==90) { x = 1-v; y = u; }
+                            if (turn==180) { x = 1-u; y = 1-v; }
+                            if (turn==270) { x = v; y = 1-u; }
+                            assert(fabs(result.x-(18+324*x))<.002 && fabs(result.y-(12+216*(1-y)))<.002);
+                        }
+                    }
+                }
+            }
+            assert(f.testStream.starts==1);
+            if (loss==0) [f stop];
+            if (loss==1) [f confirm:[Choice new]];
+            if (loss==2) assert(![f showCanvasIn:area crop:CGRectMake(.76,.1,.25,.25) clockwise:0]);
+            if (loss==3) assert(![f showCanvasIn:area crop:whole clockwise:45]);
+            if (loss==4) assert(![f showCanvasIn:bounds crop:whole clockwise:0]);
+            if (loss==5) { f.safe = NO; frame(f,sample,SCFrameStatusComplete); }
+            if (loss==6) [f interrupted:nil];
+            if (loss==7) frame(f,sample,SCFrameStatusBlank);
+            frame(f,sample,SCFrameStatusComplete);
+            assert(!picture.contents && !picture.superlayer && !pane.superlayer);
+            assert(![f showCanvasIn:area crop:whole clockwise:0]);
+            assert(f.testStream.stops==1 && f.testStream.removals==1);
+            [f checkStopped];
+        }
+    }
+    CFRelease(sample);
+}
+
+
 int main(void) {
     @autoreleasepool {
         tests();
+        testCanvas();
+        puts("PASS canvas feed: cropped source, 12000 projections, 540 pixel checks and 8 fail-closed exits");
         puts("PASS window feed: single & dual holds, cropped reference pixels, latest frame, privacy and stale callbacks");
     }
     return 0;

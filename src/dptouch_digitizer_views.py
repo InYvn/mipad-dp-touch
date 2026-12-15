@@ -3,6 +3,7 @@ import AppKit as A
 import objc
 
 import dptouch_digitizer as DIG
+import dptouch_window_feed as Feed
 from dptouch_surface_ui import _box,_color,_text,R,action
 
 
@@ -129,7 +130,9 @@ class MDPDigitizerDiagram(A.NSView):
         _text("书写范围",R(22,112,94,36))
         _box(R(21,101,W-42,1),0,_color(0x8693A7,.21))
         _text(self.tip,R(17,77,W-34,23),12,fg=dim,align="center")
-        _text("只改变专业笔的落点，手指仍按原设置工作。",R(17,54,W-34,23),11.5,fg=dim,align="center")
+        subtitle = ("默认只映射专业笔。需要看画布时，在平板底栏另开「画布返显」。"
+                    if Feed.available() else "只改变专业笔的落点，手指仍按原设置工作。")
+        _text(subtitle,R(17,54,W-34,23),11.5,fg=dim,align="center")
 
 
 class MDPDigitizerOutline(A.NSView):
@@ -250,8 +253,22 @@ class MDPDigitizerBar(A.NSView):
     def update_plan(self,plan):
         if self.navigation:
             detail = f" · {plan.level}×" if plan.level!=1 else ""
-            self.navigation.update_label("画布导航"+detail,True,plan.level!=1)
+            self.navigation.update_label("画布导航"+detail,self.preview_phase in ("off","live"),plan.level!=1)
             self.navigation.setToolTip_("在平板上定位主屏的精绘区域，手指或鼠标可操作")
+
+    @objc.python_method
+    def update_preview(self,plan,phase):
+        self.preview_phase = phase
+        if self.preview:
+            name,tip = {
+                "off":("画布返显…","手动选择主屏，在平板书写区显示画布。只看画面，不转发手指。"),
+                "choosing":("取消选屏","请在系统选择器中选择主屏，或点这里取消。"),
+                "starting":("停止连接","正在等待画布画面，点击可取消。"),
+                "live":("停止返显","停止画布共享，保留当前数位板映射。"),
+            }[phase]
+            self.preview.update_label(name,True,phase!="off")
+            self.preview.setToolTip_(tip)
+        self.update_plan(plan)
 
 
 def guides(owner,frame,visible,plan):
@@ -262,7 +279,9 @@ def guides(owner,frame,visible,plan):
     area.plan = plan
     outline.setContentView_(area)
     can_navigate = visible.size.width>=360 and visible.size.height>=408
-    width = 294 if can_navigate else 160
+    can_show = can_navigate and visible.size.width>=462 and Feed.available()
+    can_move = can_navigate and visible.size.width>=548 and visible.size.height>=474
+    width = (438 if can_show else 294 if can_navigate else 160)+(83 if can_move else 0)
     badge = transparent(R(round(A.NSMidX(visible)-width/2),A.NSMinY(visible)+9,width,44))
     badge.setLevel_(A.NSFloatingWindowLevel+3)
     badge.setTitle_("结束数位板模式")
@@ -273,5 +292,12 @@ def guides(owner,frame,visible,plan):
     button.setToolTip_("将专业笔恢复到原有的光标基准屏")
     bar.navigation = (action(bar,owner,R(3,3,135,38),"navigate","toggleFocus:")
                       if can_navigate else None)
-    bar.update_plan(plan)
+    bar.preview = (action(bar,owner,R(144,3,136,38),"canvas","toggleCanvas:")
+                   if can_show else None)
+    bar.move = (action(bar,owner,R(width-235,3,77,38),"edge","moveBar:")
+                if can_move else None)
+    if bar.move:
+        bar.move.update_label("移到上方",True)
+        bar.move.setToolTip_("移开控制栏，查看被遮住的画布边缘")
+    bar.update_preview(plan,"off")
     return outline,badge

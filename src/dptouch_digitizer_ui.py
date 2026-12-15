@@ -3,6 +3,7 @@ import AppKit as A
 import objc
 
 import dptouch_arrangement as ARR
+import dptouch_canvas_preview as Canvas
 import dptouch_digitizer as DIG
 import dptouch_digitizer_nav as NAV
 import dptouch_digitizer_views as V
@@ -68,6 +69,8 @@ class MDPDigitizerPanel(A.NSObject):
         self.hidden_settings = None
         self.session = 0
         self.focus = self.practice = None
+        self.canvas = None
+        self.asking_canvas = False
         self.plan = DIG.Plan(EXAMPLE,EXAMPLE.full)
         self.message = ""
         self.observing = False
@@ -106,7 +109,10 @@ class MDPDigitizerPanel(A.NSObject):
         self.stop()
 
     def spaceChanged_(self,notification):
-        self.close_focus()
+        if self.canvas or self.asking_canvas:
+            self.stop()
+        else:
+            self.close_focus()
 
     @objc.python_method
     def uncover(self,frame):
@@ -306,8 +312,55 @@ class MDPDigitizerPanel(A.NSObject):
             for window in old:
                 _drop(window)
 
+    def moveBar_(self,sender):
+        if (not self.windows or not sender or sender!=self.windows[1].contentView().move
+                or not sender.isEnabled() or self.asking_canvas):
+            return
+        pair = _screens(self.source)
+        if not pair or not self.located():
+            self.stop()
+            return
+        badge = self.windows[1]
+        work,old = pair[1].visibleFrame(),badge.frame()
+        top = A.NSMidY(old)<A.NSMidY(work)
+        y = A.NSMaxY(work)-9-old.size.height if top else A.NSMinY(work)+9
+        badge.setFrame_display_(R(old.origin.x,y,*old.size),True)
+        if not self.located():
+            self.stop()
+            return
+        sender.update_label("移到下方" if top else "移到上方",True)
+
+    def toggleCanvas_(self,sender):
+        if (self.asking_canvas or not self.windows or not sender or
+                sender!=self.windows[1].contentView().preview or not sender.isEnabled()):
+            return
+        if self.canvas:
+            self.canvas.dismiss()
+            return
+        self.close_focus()
+        plan,session = self.plan,self.session
+        if (not self.located() or _blocker(self.app) or self.probe()!=plan.source
+                or self.app.engine.active_digitizer() is not plan):
+            self.stop()
+            return
+        self.asking_canvas = True
+        try:
+            answer = self.app._ask("把主屏画布显示在平板上？",Canvas.consent(plan),
+                                   ["取消","选择主屏…"])
+        finally:
+            self.asking_canvas = False
+        if (answer!=1 or not self.windows or self.session!=session or self.plan is not plan or
+                self.canvas or self.focus or sender!=self.windows[1].contentView().preview):
+            return
+        if (not self.located() or _blocker(self.app) or self.probe()!=plan.source
+                or self.app.engine.active_digitizer() is not plan):
+            self.stop()
+            return
+        self.canvas = Canvas.MDPCanvasPreview.alloc().init().configure(self)
+        self.canvas.begin()
+
     def toggleFocus_(self,sender):
-        if not self.windows:
+        if not self.windows or self.asking_canvas or (self.canvas and self.canvas.phase!="live"):
             return
         if self.focus:
             self.close_focus()
@@ -360,6 +413,9 @@ class MDPDigitizerPanel(A.NSObject):
                 card.refresh()
                 return
             self.plan = card.draft
+            if self.canvas and not self.canvas.focus(self.plan):
+                self.stop()
+                return
             self.windows[1].contentView().update_plan(self.plan)
             self.close_focus()
             self.sync_trace()
@@ -401,7 +457,11 @@ class MDPDigitizerPanel(A.NSObject):
     def stop(self):
         routed = self.routing
         try:
-            self.app.engine.stop_digitizer()
+            try:
+                if self.canvas:
+                    self.canvas.dismiss()
+            finally:
+                self.app.engine.stop_digitizer()
         finally:
             self.close_focus()
             self.end_practice()

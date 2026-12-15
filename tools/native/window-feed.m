@@ -1,4 +1,4 @@
-// A one-shot macOS window picker and a local display layer. No window enumeration,
+// A one-shot macOS window or display picker and a local display layer. No enumeration,
 // stream reuse, audio, microphone, recording, remote control or frame callbacks to Python.
 #import <AppKit/AppKit.h>
 #import <CoreMedia/CoreMedia.h>
@@ -75,7 +75,9 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 @property(nonatomic, readonly) NSString *state;
 @property(nonatomic, readonly) CGSize imageSize;
 - (void)selectWindow;
+- (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region;
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display;
+- (BOOL)showCanvasIn:(CGRect)area crop:(CGRect)crop clockwise:(NSInteger)turn;
 - (void)setPictureFrame:(CGRect)frame;
 - (BOOL)setPictureHeld:(BOOL)held;
 - (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second;
@@ -95,6 +97,8 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     BOOL _held;
     __weak NSView *_surface;
     CGDirectDisplayID _display;
+    CGDirectDisplayID _source;
+    CGRect _sourceBounds, _region;
     BOOL _finished;
     BOOL _watching;
 }
@@ -127,6 +131,8 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     _state = result;
     _choice = nil;
     _imageSize = CGSizeZero;
+    _source = 0;
+    _sourceBounds = _region = CGRectZero;
     _held = NO;
     _liveFirst = CGRectZero;
     _surface = nil;
@@ -169,7 +175,22 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     onMain(^{ [self finish:@"stopped"]; });
 }
 
-- (void)selectWindow {
+- (BOOL)sourceIsCurrent {
+    return _source && _source == CGMainDisplayID() &&
+        CGDisplayIsActive(_source) && !CGDisplayIsAsleep(_source) &&
+        !CGDisplayIsInMirrorSet(_source) && CGRectEqualToRect(CGDisplayBounds(_source),_sourceBounds);
+}
+
+- (BOOL)accepts:(SCContentFilter *)filter {
+    if (!_source) return validChoice(filter);
+    if (![self sourceIsCurrent] || filter.style != SCShareableContentStyleDisplay ||
+        filter.includedDisplays.count != 1) return NO;
+    SCDisplay *selected = filter.includedDisplays.firstObject;
+    return selected.displayID == _source && CGRectEqualToRect(selected.frame,_sourceBounds) &&
+           CGRectEqualToRect(filter.contentRect,_sourceBounds);
+}
+
+- (void)present {
     if (!NSThread.isMainThread || ![_state isEqualToString:@"idle"]) return;
     SCContentSharingPicker *picker = self.systemPicker;
     if (!picker || picker.isActive) {
@@ -181,15 +202,18 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     _oldConfig = picker.defaultConfiguration;
     _oldCount = picker.maximumStreamCount;
     SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
-    config.allowedPickerModes = SCContentSharingPickerModeSingleWindow;
+    config.allowedPickerModes = _source ? SCContentSharingPickerModeSingleDisplay
+                                        : SCContentSharingPickerModeSingleWindow;
     config.allowsChangingSelectedContent = NO;
-    config.excludedBundleIDs = @[NSBundle.mainBundle.bundleIdentifier ?: @"io.github.inyvn.xiaomi-dptouch"];
+    if (!_source)
+        config.excludedBundleIDs = @[NSBundle.mainBundle.bundleIdentifier ?: @"io.github.inyvn.xiaomi-dptouch"];
     [self watch];
     [picker addObserver:self];
     picker.defaultConfiguration = config;
     picker.maximumStreamCount = @1;
     picker.active = YES;
-    [picker presentPickerUsingContentStyle:SCShareableContentStyleWindow];
+    [picker presentPickerUsingContentStyle:_source ? SCShareableContentStyleDisplay
+                                                   : SCShareableContentStyleWindow];
 
     __weak DPTSingleWindowFeed *weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -197,6 +221,26 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
         if ([feed.state isEqualToString:@"choosing"] || [feed.state isEqualToString:@"ready"])
             [feed finish:@"timeout"];
     });
+}
+
+- (void)selectWindow {
+    [self present];
+}
+
+- (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region {
+    if (!NSThread.isMainThread || ![_state isEqualToString:@"idle"]) return;
+    _source = source;
+    _sourceBounds = bounds;
+    _region = region;
+    // No implicit "everything" when the requested source is empty or invalid.
+    if (!source || !usableRect(bounds) || !usableRect(region) ||
+        !CGPointEqualToPoint(bounds.origin,CGPointZero) ||
+        !CGRectEqualToRect(region,CGRectIntegral(region)) || !CGRectContainsRect(bounds,region) ||
+        MIN(region.size.width,region.size.height)<96 || ![self sourceIsCurrent]) {
+        [self finish:@"rejected"];
+        return;
+    }
+    [self present];
 }
 
 - (void)contentSharingPicker:(SCContentSharingPicker *)picker didCancelForStream:(SCStream *)stream {
@@ -211,11 +255,12 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
         didUpdateWithFilter:(SCContentFilter *)filter forStream:(SCStream *)stream {
     onMain(^{
         if (self->_finished || picker != self->_picker) return;
-        if (stream || ![self.state isEqualToString:@"choosing"] || !validChoice(filter)) {
+        if (stream || ![self.state isEqualToString:@"choosing"] || ![self accepts:filter]) {
             [self finish:@"rejected"];
             return;
         }
-        CGSize size = outputSize(filter.contentRect.size, filter.pointPixelScale);
+        CGSize size = outputSize(self->_source ? self->_region.size : filter.contentRect.size,
+                                 filter.pointPixelScale);
         if (size.width < 16 || size.height < 16) {
             [self finish:@"rejected"];
             return;
@@ -231,7 +276,10 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     NSScreen *screen = panel.screen;
     return panel.isVisible && panel.isOnActiveSpace && screen && _display != 0 &&
            [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == _display &&
-           NSEqualRects(panel.frame, screen.visibleFrame) && CGDisplayIsActive(_display) &&
+           (_source ? ([self sourceIsCurrent] && _source != _display && !panel.ignoresMouseEvents &&
+                       NSEqualRects(panel.frame,screen.frame))
+                    : NSEqualRects(panel.frame,screen.visibleFrame)) &&
+           CGDisplayIsActive(_display) &&
            !CGDisplayIsAsleep(_display) && !CGDisplayIsMain(_display) &&
            !CGDisplayIsInMirrorSet(_display) && !NSApp.isHidden;
 }
@@ -244,7 +292,8 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     if (!NSThread.isMainThread || ![_state isEqualToString:@"ready"]) return NO;
     _surface = surface;
     _display = display;
-    if (![self targetIsCurrent] || !surface.layer || !validChoice(_choice)) {
+    if (![self targetIsCurrent] || !surface.layer || ![self accepts:_choice] ||
+        (_source && _source==display)) {
         [self finish:@"changed"];
         return NO;
     }
@@ -264,7 +313,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = (size_t)_imageSize.width;
     config.height = (size_t)_imageSize.height;
-    config.minimumFrameInterval = CMTimeMake(1, 30);
+    config.minimumFrameInterval = CMTimeMake(1, _source ? 60 : 30);
     config.pixelFormat = kCVPixelFormatType_32BGRA;
     config.queueDepth = 3;
     config.showsCursor = NO;
@@ -273,8 +322,17 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     config.includeChildWindows = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.scalesToFit = YES;
-    config.preservesAspectRatio = YES;
-    config.streamName = @"Mipad DP Touch · 单窗镜像";
+    config.preservesAspectRatio = !_source;
+    if (_source) {
+        // Set the source once. Focus changes are local layer projections within
+        // these same bounds. Never rebuild the filter or expand the shared area.
+        config.sourceRect = _region;
+        if (!CGRectEqualToRect(config.sourceRect,_region)) {
+            [self finish:@"failed"];
+            return NO;
+        }
+    }
+    config.streamName = _source ? @"Mipad DP Touch · 画布返显" : @"Mipad DP Touch · 单窗镜像";
     SCStream *stream = [self makeStream:config];
     _choice = nil;
     if (![stream addStreamOutput:self type:SCStreamOutputTypeScreen
@@ -303,8 +361,41 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     return !_finished;
 }
 
+- (BOOL)showCanvasIn:(CGRect)area crop:(CGRect)crop clockwise:(NSInteger)turn {
+    if (!NSThread.isMainThread || !_source || !_pictures[0]) return NO;
+    double span = crop.size.width;
+    if (![self targetIsCurrent] || !usableRect(area) ||
+        !CGRectContainsRect(_surface.layer.bounds,area) ||
+        !CGRectContainsRect(CGRectMake(0,0,1,1),crop) ||
+        !isfinite(crop.origin.x) || !isfinite(crop.origin.y) ||
+        !(span==1. || span==.5 || span==.25) || crop.size.height!=span ||
+        turn<0 || turn>270 || turn%90!=0) {
+        [self finish:@"changed"];
+        return NO;
+    }
+    // Plan.position uses inclusive screen coordinates, so a width W has
+    // addressable range [0,W-1]. Reflect that same range in the image transform.
+    double sw = _region.size.width, sh = _region.size.height;
+    double fx = (sw-1)/sw, fy = (sh-1)/sh;
+    BOOL sideways = turn%180!=0;
+    double w = (sideways ? area.size.height : area.size.width)/(span*fx);
+    double h = (sideways ? area.size.width : area.size.height)/(span*fy);
+    CGAffineTransform rotation = CGAffineTransformMakeRotation(-turn*M_PI/180.);
+    CGPoint delta = CGPointApplyAffineTransform(CGPointMake(
+        (.5-CGRectGetMidX(crop)*fx)*w,(CGRectGetMidY(crop)*fy-.5)*h),rotation);
+    withoutActions(^{
+        CALayer *pane = self->_panes[0], *picture = self->_pictures[0];
+        pane.frame = area;
+        picture.bounds = CGRectMake(0,0,w,h);
+        picture.position = CGPointMake(area.size.width*.5+delta.x,area.size.height*.5+delta.y);
+        picture.affineTransform = rotation;
+        pane.hidden = NO;
+    });
+    return YES;
+}
+
 - (void)setPictureFrame:(CGRect)frame {
-    if (!NSThread.isMainThread || !_pictures[0]) return;
+    if (!NSThread.isMainThread || _source || !_pictures[0]) return;
     CGRect bounds = _surface.layer.bounds;
     if (![self targetIsCurrent] || !usablePane(bounds,bounds,frame)) {
         [self finish:@"changed"];
@@ -328,7 +419,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 }
 
 - (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second {
-    if (!NSThread.isMainThread || !_pictures[0]) return NO;
+    if (!NSThread.isMainThread || _source || !_pictures[0]) return NO;
     CGRect bounds = _surface.layer.bounds;
     if (![self targetIsCurrent] || !usablePane(bounds,a,first) || !usablePane(bounds,b,second) ||
         CGRectIntersectsRect(a,b) || (_held && (_panes[1].hidden || !CGRectEqualToRect(_panes[0].frame,a) ||
@@ -352,7 +443,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 }
 
 - (BOOL)holdVisibleArea:(BOOL)held single:(BOOL)single {
-    if (!NSThread.isMainThread || ![_state isEqualToString:@"live"] || _panes[0].hidden ||
+    if (!NSThread.isMainThread || _source || ![_state isEqualToString:@"live"] || _panes[0].hidden ||
         _panes[1].hidden != single || !_pictures[0].contents ||
         ((!single || _held) && !_pictures[1].contents)) return NO;
     if (![self targetIsCurrent]) {
