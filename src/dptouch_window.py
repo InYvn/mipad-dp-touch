@@ -2320,6 +2320,7 @@ class SettingsWindow(_Pane):
         "touchport": ((0.18, 0.46, 0.83), "rectangle.on.rectangle"),
         "touchink": ((0.87, 0.30, 0.20), "pencil.tip"),
         "touchstage": ((0.37, 0.32, 0.78), "rectangle.on.rectangle"),
+        "touchtrace": ((0.03, 0.49, 0.47), "square.on.square"),
         "touchcanvas": ((0.93, 0.42, 0.35), "note.text"),
         "touchkeys": ((0.30, 0.45, 0.80), "keyboard"),
         "touchbar": ((0.45, 0.35, 0.70), "slider.horizontal.3"),

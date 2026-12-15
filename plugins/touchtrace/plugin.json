@@ -1,0 +1,15 @@
+{
+  "id": "touchtrace",
+  "name": "透写台",
+  "brand": "TouchTrace",
+  "entry": "touchtrace_plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.4.1",
+  "symbol": "square.on.square",
+  "blurb": "叠一张半透明参考图，直接在下方软件里描画。可随数位板书写区对齐。",
+  "access": "只读取你选的 PNG、JPEG 或内置线稿。手动显示在平板上，底图不接收操作。不会截屏或保存副本，屏幕共享时可能看见底图。",
+  "shared": [
+    "_chrome.py"
+  ]
+}

@@ -11,6 +11,28 @@ def verify_preview_files(pid, mod, ctl):
     """Exercise the frozen interpreter, PyObjC bridges and one disposable export."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
+    if pid == "touchtrace":
+        from Foundation import NSMutableData
+        import Quartz as Q
+        assert not ctl.live and ctl.overlay.ignoresMouseEvents()
+        assert not ctl.win.isVisible() and not ctl.overlay.isVisible()
+        ctx = Q.CGBitmapContextCreate(None,660,440,8,2640,Q.CGColorSpaceCreateDeviceRGB(),
+                                      Q.kCGImageAlphaPremultipliedLast)
+        sheet = mod.G.Surface((0,0,660,440),(0,0,660,440),(660,440))
+        mod.Paint.render(ctx,sheet,mod.I.DEMO,mod.G.Pose(),True,.7)
+        data = NSMutableData.data()
+        dest = Q.CGImageDestinationCreateWithData(data,"public.png",1,None)
+        Q.CGImageDestinationAddImage(dest,Q.CGBitmapContextCreateImage(ctx),{})
+        assert Q.CGImageDestinationFinalize(dest)
+        with TemporaryDirectory(prefix="mipad-trace-") as tmp:
+            path = Path(tmp)/"study.png"
+            path.write_bytes(bytes(data))
+            ctl.replace_image(mod.I.read(path))
+            assert ctl.image.size==(660,440) and ctl.image.pixels
+            ctl.performAction_(ctl.buttons["rotate"])
+            assert ctl.pose.angle==90 and not ctl.live
+            mod.Paint.render(ctx,sheet,ctl.image,ctl.pose)
+        return "passive layer + vector study + bounded PNG round trip"
     if pid == "touchport":
         work = (-1024,35,1024,701)
         first,second = mod.L.split(work,vertical=True)
