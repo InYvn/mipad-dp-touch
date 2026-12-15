@@ -25,6 +25,7 @@ ACTIONS = {
     "blank": ("暂黑", "plain"), "hold": ("定格", "plain"),
     "time": ("开始计时", "plain"), "reset": ("归零", "ghost"),
     "focus": ("局部精写", "plain"),
+    "hands": ("双指控页", "plain"),
     "smaller": ("−", "plain"), "larger": ("＋", "plain"),
 }
 
@@ -33,6 +34,7 @@ def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None,steps=False):
     top = h-68
     compact = w<790
     r = {}
+    r["hands"] = 16,h-51,76 if w>=720 else 61,36
     cursor = w-16
     widths = (88,84,84,78,68,57) if compact else (110,100,100,88,79,65)
     for key,width in zip(("start","save","open","notes","board","demo"),widths):
@@ -151,15 +153,12 @@ class MDPStageWorkspace(A.NSView):
         x,y,cw,ch = g["canvas"]
         C.box(C.R(x,y,cw,ch),14,C.rgb(0x15171C if night else 0x222632))
         accent = C.rgb(0xF45E4A if ctl.live else ACCENT)
-        C.box(C.R(17,h-51,36,36),11,accent)
-        C.symbol("book" if ctl.deck.personal else
-                 "pencil.and.outline" if ctl.deck.whiteboard else "play.rectangle",
-                 C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
+        edge_x = g["controls"]["hands"][2]+27
         title_end = min(g["controls"][k][0] for k in ("demo","board","notes","open")
                         if k in g["controls"] and not ctl.controls[k].isHidden())-6
         title = ("•  " if ctl.deck.dirty or ctl.public_page().steps.dirty else "")+ctl.deck.title
-        C.text(title,C.R(64,h-34,title_end-64,23),16,bold=True)
-        C.text(ctl.status(),C.R(64,h-54,title_end-64,20),11.5,
+        C.text(title,C.R(edge_x,h-34,title_end-edge_x,23),16,bold=True)
+        C.text(ctl.status(),C.R(edge_x,h-54,title_end-edge_x,20),11.5,
                color=accent if ctl.live and not night else quiet)
         text = g["text"]
         upcoming = ctl.deck.index+1 < len(ctl.deck)
@@ -182,7 +181,8 @@ class MDPStageWorkspace(A.NSView):
                      C.R(*g["thumb"]),28,quiet)
         C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
         if text["hint"]:
-            tip = ("← → 分步    翻页键换页" if ctl.cues.active else
+            tip = (("双指移动  ·  捏合缩小" if ctl.focus.active else "双指翻页  ·  张开放大")
+                   if ctl.hands.active else "← → 分步    翻页键换页" if ctl.cues.active else
                    "个人笔记不投屏" if ctl.deck.personal else
                    "拖动小图定位  ·  观众看整页" if ctl.focus.active else "← → 翻页    Esc 结束放映")
             C.text(tip,C.R(*text["hint"]),11,color=quiet,align="center")
@@ -272,7 +272,9 @@ class MDPStagePage(A.NSView):
                 _outline(ctx,area,viewport)
         finally:
             Q.CGContextRestoreGState(ctx)
-        if self.role == "stage" and ctl.deck.board.notice:
+        if self.role=="stage" and ctl.hands.hint:
+            ctl.hands.draw_hint(self.bounds())
+        elif self.role == "stage" and ctl.deck.board.notice:
             w,h = self.bounds().size
             width = min(w-10,330)
             box = C.R((w-width)/2,h/2-21,width,42)

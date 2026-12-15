@@ -208,7 +208,15 @@ def verify_preview_files(pid, mod, ctl):
             assert mod.D.Deck(exercise).sizes==source.sizes
             ctl.performAction_(ctl.controls["steps"])
             assert not ctl.unsaved
-            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet"
+            with patch.object(mod.SDK._PLUG,"host",return_value=None):
+                ctl.performAction_(ctl.controls["hands"])
+                guide = ctl.hands.guide
+                assert guide and not guide.ready and not guide.buttons["enable"].isEnabled()
+                ctl.guideHands_(guide.buttons["zoom"])
+                assert guide.key=="zoom"
+                ctl.guideHands_(guide.buttons["exit"])
+                assert not ctl.hands.guide and not ctl.hands.active
+            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet + hand guide"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

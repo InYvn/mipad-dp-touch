@@ -127,6 +127,12 @@ def pen_pressure(event):
     return None
 
 
+def page_navigation(controller,action):
+    """仅限当前配套双屏演示。只给出纸面上的控页动作，不提供设备、触点流或全局坐标。"""
+    from dptouch_paper_session import request
+    return request(_PLUG.host(),controller,action)
+
+
 # ---------------------------------------------------------------- 自己的目录
 def data_dir(plugin_id):
     """插件自己的数据目录（会创建）；只允许 ASCII 和数字下划线。"""

@@ -15,9 +15,10 @@ from . import notes as Notes
 from . import session as S
 from . import steps as Steps
 from . import views as V
+from .hands import Hands
 from .worksheet import Worksheet
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 class MDPTouchStage(A.NSObject):
@@ -29,6 +30,7 @@ class MDPTouchStage(A.NSObject):
         self.layout = self.live = self.held = None
         self.clock = S.Timer()
         self.focus = F.Focus()
+        self.hands = Hands(self)
         self.cues = Steps.Editor()
         self.blank = self.modal = self.observing = self.reverse = False
         self.previous_frame = None
@@ -118,6 +120,8 @@ class MDPTouchStage(A.NSObject):
             for button in self.bar.buttons.values():
                 button.setHidden_(True)
         self.stage.setFrame_(A.NSInsetRect(C.R(*g["ink"]),8,8))
+        if self.hands.guide:
+            self.hands.guide.fit()
         self.reference.setHidden_(not g["reference"])
         if g["reference"]:
             rect = C.R(*g["reference"])
@@ -244,6 +248,7 @@ class MDPTouchStage(A.NSObject):
         self.thumb.setToolTip_(tip)
         self.thumb.setAccessibilityLabel_(tip)
         V.SV.sync(self,ready)
+        self.hands.sync()
         self.stage.setAccessibilityLabel_("分步讲解，按顺序拖框盖住答案" if self.cues.active else
                                           f"局部精写，放大 {self.focus.level} 倍" if zoom else
                                           "个人笔记，仅在控场屏书写" if personal else
@@ -352,6 +357,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def stop(self):
+        self.hands.stop()
         layout,reverse = self.live,self.reverse
         previous,self.previous_frame = self.previous_frame,None
         self.live = self.held = None
@@ -433,8 +439,23 @@ class MDPTouchStage(A.NSObject):
         self.stop()
 
     def windowDidMove_(self, notice):
+        if self.hands.active:
+            self.hands.stop()
+            self.refresh()
         if self.live and not self.located():
             self.hide()
+
+    def windowDidResignKey_(self, notice):
+        if self.hands.active:
+            self.hands.stop()
+            self.stop_draw()
+            self.refresh()
+
+    def pollHands_(self,timer):
+        self.hands.poll(timer)
+
+    def guideHands_(self,sender):
+        self.hands.select(sender)
 
     def windowDidResize_(self, notice):
         self.stop_draw()
@@ -447,6 +468,10 @@ class MDPTouchStage(A.NSObject):
     @objc.python_method
     def tick(self):
         layout = SDK.dp_layout()
+        if self.hands.guide:
+            self.hands.check()
+        if self.layout!=layout and self.hands.active:
+            self.hands.stop()
         if self.live and (self.live != layout or not self.located()):
             self.hide()
         elif self.layout != layout:
@@ -458,6 +483,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def stop_draw(self):
+        self.hands.interrupt()
         self.focus.tracking = False
         self.cues.abort()
         if self.deck:
@@ -470,7 +496,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def navigate(self,kind,event):
-        if self.job or self.modal or not self.focus.active:
+        if self.job or self.modal or not self.focus.active or self.hands.guide:
             return
         if kind=="begin":
             if self.live and (self.live!=SDK.dp_layout() or not self.located()):
@@ -485,7 +511,10 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def input(self, kind, event):
-        if self.job or self.modal:
+        if self.job or self.modal or self.hands.guide:
+            return
+        pressure = SDK.pen_pressure(event)
+        if self.hands.active and pressure is None:
             return
         if self.cues.active:
             if self.live or kind=="pressure":
@@ -501,7 +530,7 @@ class MDPTouchStage(A.NSObject):
                 self.stage.setNeedsDisplay_(True)
             return
         if kind=="pressure":
-            if self.deck.board.stationary(SDK.pen_pressure(event)):
+            if self.deck.board.stationary(pressure):
                 self.redraw()
             return
         x,y,w,h = self.stage.paper()
@@ -539,9 +568,9 @@ class MDPTouchStage(A.NSObject):
                 self.stage.setNeedsDisplay_(True)
             return
         if kind=="begin":
-            self.deck.begin(self.bar.pen,(w,h),pt,SDK.pen_pressure(event),now)
+            self.deck.begin(self.bar.pen,(w,h),pt,pressure,now)
         elif kind == "move":
-            board.move(pt,SDK.pen_pressure(event),now)
+            board.move(pt,pressure,now)
         elif kind == "end":
             if board.tool in I.SHAPES or board.tool == "erase":
                 board.move(pt,None,now)
@@ -601,6 +630,11 @@ class MDPTouchStage(A.NSObject):
     def key(self, code, repeated):
         if self.modal:
             return False
+        if self.hands.guide:
+            if code==53:
+                self.hands.dismiss()
+                self.refresh()
+            return code in (53,49,116,121,123,124)
         if code == 53:
             if self.job:
                 self.cancel_export()
@@ -633,7 +667,7 @@ class MDPTouchStage(A.NSObject):
         return True
 
     def performAction_(self, sender):
-        if self.modal or not sender.isEnabled() or sender.isHidden():
+        if self.modal or self.hands.guide or not sender.isEnabled() or sender.isHidden():
             return
         key = str(sender.identifier())
         if self.job:
@@ -647,7 +681,9 @@ class MDPTouchStage(A.NSObject):
         self.note = ""
         self.modal = True
         try:
-            if key in V.SV.ACTIONS:
+            if key=="hands":
+                self.hands.open()
+            elif key in V.SV.ACTIONS:
                 self.step_action(key,sender)
             elif key in ("focus","larger","smaller"):
                 self.focus.change(key)
@@ -673,6 +709,7 @@ class MDPTouchStage(A.NSObject):
                 else:
                     self.draft()
             elif key == "start":
+                self.hands.stop()
                 self.stop() if self.live else self.start()
             elif key == "blank" and self.live:
                 self.blank = not self.blank

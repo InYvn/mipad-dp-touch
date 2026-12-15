@@ -445,7 +445,7 @@ class Engine(object):
         self._pointer_device = None   # 触发本次按下的 IOHIDDeviceRef
         self._touch_cookies = set()   # 「触摸+笔」接口里第 1 根手指的元素 cookie
         self._finger_map = []         # 全部触点的 cookie 表 (双指滚动用)
-        self._input_check = None      # 仅在用户打开平板检查窗口时存在
+        self._input_check = None      # 前台触控检查或显式开启的讲稿双指控页，两者互斥
         self._cookie2finger = {}      # cookie -> (手指序号, 类型)
         self._fstate = []             # 每根手指: down / x / y
         # 触控可视化: 只读快照, 面板打开时才更新, 不参与任何合成。
@@ -674,6 +674,8 @@ class Engine(object):
 
     def start_input_check(self,source,task):
         with self._lk:
+            if self._input_check and self._input_check[1].expires<=time.monotonic():
+                self._input_check = None
             if (self._input_check is not None or task not in CHECK.FINGERS
                     or not isinstance(source,CHECK.Source) or source.blocker(task)
                     or source!=self.input_check_source(source.screen)):
@@ -697,6 +699,29 @@ class Engine(object):
         with self._lk:
             if self._input_check is not None and token is self._input_check[0]:
                 self._input_check = None
+
+    def observe_paper(self,source):
+        """Lease the existing independent observer. Never change touch routing or targets."""
+        with self._lk:
+            if (not isinstance(source,CHECK.Source) or source.mode!="native"
+                    or source.blocker(CHECK.PEN) or self._pro_pen.last and self._pro_pen.last.down):
+                return None
+            token = self.start_input_check(source,CHECK.SPREAD)
+            if token is not None:
+                observer = self._input_check[1]
+                observer.paper = True
+                observer.expires = time.monotonic()+.65
+            return token
+
+    def read_paper(self,token):
+        with self._lk:
+            if (not self._input_check or token is not self._input_check[0]
+                    or not getattr(self._input_check[1],"paper",False)):
+                return None
+            snapshot = self.read_input_check(token)
+            if snapshot is not None:
+                self._input_check[1].expires = time.monotonic()+.65
+                return snapshot,bool(self._pro_pen.last and self._pro_pen.last.down)
 
     def start_digitizer(self,plan):
         """Explicit opt-in only. Recheck the whole snapshot after selection."""

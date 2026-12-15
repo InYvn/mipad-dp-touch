@@ -44,6 +44,12 @@ def locator(area,size,map_area):
     return sx+(u-x)*sw/w,sy+(v-y)*sh/h,cw*sw/w,ch*sh/h
 
 
+def carry(origin,target,area,before,after,extent):
+    """Keep the same paper point under the pair when a private pane also resizes."""
+    return tuple(max(0.,min(1.,(origin[i]-area[i])/area[i+2] +
+                    (.5-target[i]/before[i])*after[i]/extent[i])) for i in (0,1))
+
+
 class Focus:
     def __init__(self):
         self.source = None

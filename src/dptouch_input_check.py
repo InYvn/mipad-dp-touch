@@ -129,6 +129,7 @@ class Observer:
     def __init__(self,source,now,task=GRID):
         self.source = source
         self.motion = M.Frames() if task in M.TASKS else None
+        self.paper = False
         self.expires = now+LIMIT
         self.cookies = dict(source.cookies)
         self.slots = {n:_Slot() for n,_ in self.cookies.values()}
