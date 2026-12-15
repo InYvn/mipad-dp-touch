@@ -204,6 +204,31 @@ class BridgeMappingTests(unittest.TestCase):
         self.pen()
         self.assertEqual(self.types().count(1), 2)
 
+    def test_measured_mirror_does_not_apply_stored_pen_offsets(self):
+        self.infos[0].update(mirrored=True, mirror_of=9)
+        self.eng.running, self.eng._stop_flag = True, False
+        self.eng.update(mirror_viewports={'0': [1920, 1080, .8, .9]},
+                        pen_alignment={'0': [1920, 1080, 1., 1., .006, .005]})
+        session = self.eng.alignment_context(mirror=True)
+        self.assertEqual((session[0].display, session[0].tablet), (9, 5))
+        self.assertEqual(session[1][2:], (.8, .9))
+        self.assertIsNone(self.eng.alignment_context())
+        self.pen(x=.06, y=.64)
+        self.assertFalse(self.events)
+        self.pen(flags=8, x=.3, y=.5)
+        self.pen(x=.3, y=.5)
+        point = Q.CGEventGetLocation(self.events[-1])
+        self.assertAlmostEqual(point.x, 1919 * .25, delta=.08)
+        self.assertAlmostEqual(point.y, 1079 * .5, delta=.08)
+        self.eng.update(panel_fit='full')
+        self.assertIsNone(self.eng.alignment_context(mirror=True))
+        self.assertEqual(self.types()[-2:], [2,24])
+        self.pen(x=.06, y=.64)
+        self.assertEqual(self.types().count(1), 1)
+        self.pen(flags=8)
+        self.pen(x=.06, y=.64)
+        self.assertEqual(self.types().count(1), 2)
+
     def test_rotation_while_down_finishes_original_stroke_only(self):
         self.pen()
         self.infos[0]["rotation"] = 180

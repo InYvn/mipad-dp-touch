@@ -7,21 +7,34 @@ import objc
 
 import dptouch_pen_alignment as PA
 import dptouch_pro_pen as PP
+import dptouch_mirror as MIRROR
+import dptouch_viewport as VP
 from dptouch_preferences import _fill, _line, _text
 
 
-def context(app):
+def context(app, *, mirror=False):
     if app.enabled and app.cfg.get('pro_pen') is True and not getattr(app, '_quitting', False):
+        if mirror:
+            if app.mirror_preview.phase not in ("idle", "kept"):
+                return None
+            ctx = app.engine.alignment_context(mirror=True)
+            if ctx and isinstance(ctx[0], VP.Mirror) and MIRROR.current() == MIRROR.Pair(
+                    ctx[0].display, ctx[0].tablet, True):
+                return ctx
+            return None
         return app.engine.alignment_context()
     return None
 
 
 def active_screen(app, expected):
     # Recheck the explicit device, display, size, angle and current profile.
-    if expected is None or context(app) != expected:
+    if expected is None:
         return None
     surface = expected[0]
-    if app.function_keys.panel_display_id() != surface.display:
+    mirror = isinstance(surface, VP.Mirror)
+    if context(app, mirror=mirror) != expected:
+        return None
+    if not mirror and app.function_keys.panel_display_id() != surface.display:
         return None
     for screen in A.NSScreen.screens():
         if (screen.deviceDescription().get('NSScreenNumber') == surface.display
@@ -46,8 +59,7 @@ def tick(app):
     panel = getattr(app, '_pen_guide_window', None)
     if panel is not None:
         view = panel.contentView()
-        if (time.monotonic() >= view.deadline or context(app) != view.expected
-                or not panel.isKeyWindow()):
+        if not view.is_current():
             discard(app)
 
 
@@ -64,7 +76,8 @@ class PenGuideView(A.NSView):
     def configure(self, app, expected):
         from dptouch_window import _button
         self.app, self.expected = app, expected
-        self.guide = PA.Guide(*expected[:2])
+        self.mirror = isinstance(expected[0], VP.Mirror)
+        self.guide = (VP.Guide if self.mirror else PA.Guide)(*expected[:2])
         self.deadline = time.monotonic() + 120
         w, h = self.bounds().size
         self.cancel_button = _button("取消", A.NSMakeRect(w/2-161, 34, 94, 32), self, "cancel:")
@@ -113,6 +126,11 @@ class PenGuideView(A.NSView):
         if not self.is_current():
             discard(app)
             return
+        if self.mirror:
+            records = VP.store(app.cfg.get("mirror_viewports"), self.expected[0], result)
+            discard(app)
+            app._apply(mirror_viewports=records)
+            return
         records = PA.store(app.cfg.get("pen_alignment"), self.expected[0], result)
         discard(app)
         app._apply(pen_alignment=records)
@@ -152,7 +170,7 @@ class PenGuideView(A.NSView):
         accent = brand_color()
         _fill(A.NSColor.windowBackgroundColor(), 0, 0, w, h)
         guide = self.guide
-        heading = "笔尖对齐  ·  %d°" % self.expected[0].angle
+        heading = ("实测镜像黑边" if self.mirror else "笔尖对齐") + "  ·  %d°" % self.expected[0].angle
         _text(heading, A.NSMakeRect(0, h/2+82, w, 34), 25, bold=True)
         for idx in range(len(PA.ANCHORS)):
             dot = accent if idx < len(guide.samples) else A.NSColor.separatorColor()
@@ -166,15 +184,16 @@ class PenGuideView(A.NSView):
             _fill(A.NSColor.labelColor(), x-2.5, y-2.5, 5, 5, 2.5)
             prompt = "第 %d / 5 点   请用笔轻点十字中心" % (len(guide.samples)+1)
         else:
-            prompt = "仅应用于当前方向和分辨率" if guide.result else "尚未更改设置"
+            prompt = ("用于此方向和分辨率的镜像画面" if self.mirror else
+                      "仅应用于当前方向和分辨率") if guide.result else "尚未更改设置"
         if guide.message:
             _text(guide.message, A.NSMakeRect(0, h/2-76, w, 24), 16, bold=True)
         _text(prompt, A.NSMakeRect(0, h/2-104, w, 24), 15)
 
 
-def start(app):
+def start(app, *, mirror=False):
     discard(app)
-    expected = context(app)
+    expected = context(app, mirror=mirror)
     screen = active_screen(app, expected)
     if screen is None:
         return False
@@ -184,7 +203,7 @@ def start(app):
     panel.setReleasedWhenClosed_(False)
     panel.setHasShadow_(False)
     panel.setLevel_(A.NSFloatingWindowLevel)
-    panel.setTitle_("笔尖对齐")
+    panel.setTitle_("实测镜像黑边" if mirror else "笔尖对齐")
     panel.setFrame_display_(frame, False)
     view = PenGuideView.alloc().initWithFrame_(A.NSMakeRect(0, 0, *frame.size))
     view.configure(app, expected)

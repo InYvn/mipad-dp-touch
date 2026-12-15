@@ -25,6 +25,7 @@ import time
 
 import dptouch_display as DP
 import dptouch_mapping as MAP
+import dptouch_viewport as VP
 import dptouch_canvas_touch as CT
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
@@ -590,12 +591,18 @@ class Engine(object):
                                     r.get('kind') in ('tablet', 'display') and rect)
         return r
 
-    def alignment_context(self):
+    def alignment_context(self, *, mirror=False):
         """Bind a guide to the current exclusive device and display session."""
         with self._lk:
             if (not self.running or self.cfg.get("pro_pen") is not True or self._stop_flag
                     or len(self._pro_devices) != 1):
                 return None
+            if mirror:
+                screen = VP.surface(self.target, self.panel_map.angle)
+                if (not screen or not self.panel_map.mirrored or
+                        MAP.fit(self.cfg.get("panel_fit")) != "auto"):
+                    return None
+                return (screen, self.panel_map.viewport, self.started_at, next(iter(self._pro_devices)))
             screen = ALIGN.surface(self.target, self.panel_map)
             if screen:
                 return (screen, self._pen_correction or ALIGN.IDENTITY,

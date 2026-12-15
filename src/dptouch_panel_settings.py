@@ -5,6 +5,8 @@ import AppKit as A
 import dptouch_mapping as M
 import dptouch_mirror as MIRROR
 import dptouch_audio as AUDIO
+import dptouch_pen_guide as GUIDE
+import dptouch_viewport as VP
 from dptouch_preferences import _add, _fill, _line
 
 
@@ -61,8 +63,14 @@ def build_mapping(owner, v, x, w, y):
                                                     size=13, bold=True))
         _add(owner, parent, "panel_detail", _label("", owner._r(x+190, top+36, w-210, 17),
                                                     size=11.5, dim=True))
-        parent.addSubview_(_label("画面旋转请在系统设置中调整。", owner._r(x+190, top+72, w-384, 17),
-                                  size=11.5, dim=True))
+        strip = A.NSView.alloc().initWithFrame_(owner._r(x+190, top+65, w-366, 28))
+        parent.addSubview_(strip)
+        _add(owner, strip, "panel_help", _label("", A.NSMakeRect(0, 5, w-366, 18),
+                                               size=11.5, dim=True))
+        _add(owner, strip, "mirror_measure", _button(
+            "实测黑边…", A.NSMakeRect(0, 0, 106, 28), owner, "onMirrorMeasure:", small=True))
+        _add(owner, strip, "mirror_reset", _button(
+            "恢复估算", A.NSMakeRect(114, 0, 102, 28), owner, "onMirrorReset:", small=True))
         _add(owner, parent, "panel_settings", _button("打开显示器设置…",
              owner._r(x+w-165, top+65, 145, 28), owner.app, "actOpenDisplaySettings:", small=True))
 
@@ -106,11 +114,29 @@ def refresh_mapping(owner):
         example = dict(rect=(0, 0, 1920, 1080), panel=True, takeover=True, mirrored=True)
         panel = M.for_target(example, cfg)
         caption = "16∶9 镜像示例 · %d°" % panel.angle
-    left, top, _, _ = panel.viewport
-    if panel.bars:
-        detail = ("左右" if left else "上下") + "各忽略 %.1f%% 黑边" % (100 * max(left, top))
-    else:
-        detail = "整块屏幕均可落笔"
+    detail = "黑边" + VP.describe(*panel.viewport[2:]) if panel.bars else "整块屏幕均可落笔"
+    screen = VP.surface(target, panel.angle) if live and fit == "auto" else None
+    records = cfg.get("mirror_viewports")
+    measured = VP.lookup(records, screen)
+    owner._mirror_measurement = (screen, measured)
+    if measured:
+        detail = "实测 · " + detail
+    note = "画面旋转请在系统设置中调整。"
+    if live and panel.mirrored:
+        if fit != "auto":
+            note = "将画面范围设为自动，可用笔实测黑边。"
+        elif owner.app.mirror_preview.phase not in ("idle", "kept"):
+            note = "保留镜像后，可用笔实测黑边。"
+        else:
+            note = "专业笔就绪后，可在双屏镜像中实测黑边。"
+    ctx = GUIDE.context(owner.app, mirror=True) if screen else None
+    ready = bool(ctx and ctx[0] == screen and ctx[1] == panel.viewport)
+    c["panel_help"].setHidden_(ready or measured is not None)
+    c["panel_help"].setStringValue_(note)
+    c["mirror_measure"].setHidden_(not ready and measured is None)
+    c["mirror_measure"].setEnabled_(ready)
+    c["mirror_reset"].setHidden_(measured is None)
+    c["mirror_reset"].setEnabled_(bool(measured and owner.app.enabled))
     if not live:
         detail += " · 以已识别的平板为目标时生效"
     elif angle != "auto" and angle != M.system_angle(target.get("rotation")):
@@ -122,6 +148,24 @@ def refresh_mapping(owner):
     if getattr(preview, "panel", None) != panel:
         preview.panel = panel
         preview.setNeedsDisplay_(True)
+
+
+def measure(owner, *, reset=False):
+    app = owner.app
+    screen, previous = owner._mirror_measurement
+    target = app.engine.target
+    panel = M.for_target(target, app.cfg)
+    records = app.cfg.get("mirror_viewports")
+    if (app.enabled and not app._quitting and screen and M.fit(app.cfg.get('panel_fit')) == 'auto'
+            and VP.surface(target, panel.angle) == screen and VP.lookup(records, screen) == previous):
+        if reset and previous is not None:
+            GUIDE.discard(app)
+            app._apply(mirror_viewports=VP.store(records, screen, None))
+        elif not reset:
+            if not GUIDE.start(app, mirror=True):
+                owner.c['panel_detail'].setStringValue_("请确认镜像画面和专业笔均已就绪")
+                return
+    refresh_mapping(owner)
 
 
 def refresh_mirror(owner):

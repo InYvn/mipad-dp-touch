@@ -126,6 +126,17 @@ class GuideLifecycle(unittest.TestCase):
         self.view.expected = (A.Surface(14, 0, 1704, 1136), A.IDENTITY, 127., 44)
         self.app.engine.alignment_context.return_value = self.view.expected
         self.panel.isKeyWindow.return_value = True
+        self.view.window.return_value = self.panel
+        self.app.function_keys.panel_display_id.return_value = 14
+        self.screen = Mock()
+        self.screen.deviceDescription.return_value = {"NSScreenNumber": 14}
+        self.screen.frame.return_value.size = (1704, 1136)
+        self.panel.frame.return_value = self.screen.frame.return_value
+        def check():
+            with patch.object(PG, "A") as kit:
+                kit.NSScreen.screens.return_value = [self.screen]
+                return PG.PenGuideView.is_current(self.view)
+        self.view.is_current.side_effect = check
 
     def test_expiry_releases_samples_and_panel(self):
         with patch.object(PG.time, 'monotonic', side_effect=[109., 110.]):
@@ -139,7 +150,7 @@ class GuideLifecycle(unittest.TestCase):
         self.app._apply.assert_not_called()
 
     def test_changed_device_or_mode_discard_instead_of_saving(self):
-        for cause in ('pause', 'nav', 'other_pen', 'other_window', 'unplug', 'quit'):
+        for cause in ('pause', 'nav', 'other_pen', 'other_window', 'unplug', 'frame', 'quit'):
             with self.subTest(cause=cause), patch.object(PG.time, 'monotonic', return_value=100.):
                 self.setUp()
                 if cause == 'pause':
@@ -152,6 +163,8 @@ class GuideLifecycle(unittest.TestCase):
                     self.panel.isKeyWindow.return_value = False
                 elif cause == 'unplug':
                     self.app.engine.alignment_context.return_value = None
+                elif cause == 'frame':
+                    self.panel.frame.return_value = Mock()
                 else:
                     self.app._quitting = True
                 PG.tick(self.app)

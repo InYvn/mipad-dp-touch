@@ -80,6 +80,74 @@ def _verify_pen_guide(app, module, fire):
         app.enabled = initial
 
 
+def _verify_mirror_guide(app, module, fire):
+    import AppKit as A
+    import Quartz as Q
+    import dptouch_mapping as MAP
+    import dptouch_pen_guide as PG
+    import dptouch_pro_pen as PP
+    import dptouch_viewport as VP
+    win, enabled = app.win, app.enabled
+    target = dict(kind='tablet', panel=True, takeover=True, id=721, mirrored=True,
+                  mirror_of=301, rect=(0, 0, 1280, 800))
+    pair = module.MIRROR.Pair(301, 721, True)
+    screen = VP.surface(target, 0)
+    initial = MAP.for_target(target, {}).viewport
+    expected = (screen, initial, 55., 42)
+    rect = A.NSMakeRect(0, 0, 1280, 800)
+    panel = PG.PenGuideWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        rect, A.NSWindowStyleMaskBorderless, A.NSBackingStoreBuffered, False)
+    panel.setReleasedWhenClosed_(False)
+    view = PG.PenGuideView.alloc().initWithFrame_(rect)
+    try:
+        app.enabled = True
+        with (patch.dict(app.cfg, pro_pen=True, mirror_viewports={}, panel_rotation='auto', panel_fit='auto'),
+              patch.object(app.engine, 'target', target),
+              patch.object(app.engine, 'update'),
+              patch.object(module.MIRROR, 'current', return_value=pair),
+              patch.object(app.engine, 'alignment_context', return_value=expected) as current):
+            UI.PANEL.refresh_mapping(win)
+            button, reset = win.c['mirror_measure'], win.c['mirror_reset']
+            assert not button.isHidden() and button.isEnabled() and reset.isHidden()
+            with patch.object(PG, 'start', return_value=True) as opening:
+                fire(button)
+                opening.assert_called_once_with(app, mirror=True)
+            view.configure(app, expected)
+            panel.setContentView_(view)
+            app._pen_guide_window = panel
+            assert view.mirror and not panel.isVisible() and not view.is_current()
+            view.is_current = lambda: True
+            for x, y in view.guide.anchors:
+                event = Q.CGEventCreateMouseEvent(None, Q.kCGEventLeftMouseDown, (3, 4), 0)
+                for field, value in ((Q.kCGMouseEventSubtype, Q.kCGEventMouseSubtypeTabletPoint),
+                                     (Q.kCGTabletEventDeviceID, PP.DEVICE_ID),
+                                     (Q.kCGTabletEventPointX, round(x*PP.XY_MAX)),
+                                     (Q.kCGTabletEventPointY, round((.5+(y-.5)*.8/initial[3])*PP.XY_MAX))):
+                    Q.CGEventSetIntegerValueField(event, field, value)
+                view.mouseDown_(A.NSEvent.eventWithCGEvent_(event))
+            assert view.guide.result and not view.apply_button.isHidden()
+            assert not app.cfg.get("mirror_viewports")
+            fire(view.apply_button)
+            cfg = module.load_cfg()
+            assert not cfg.get("pen_alignment")
+            viewport = VP.lookup(cfg['mirror_viewports'], screen)
+            assert abs(viewport[3]-.8) < .0001
+            current.return_value = (screen, viewport, 55., 42)
+            UI.PANEL.refresh_mapping(win)
+            assert "实测" in win.c['panel_detail'].stringValue() and not reset.isHidden()
+            assert not UI.check_layout(win.c['settings_scroll'].documentView())
+            current.return_value = None
+            UI.PANEL.refresh_mapping(win)
+            assert reset.isEnabled() and not button.isEnabled()
+            fire(reset)
+            assert not module.load_cfg()['mirror_viewports'] and reset.isHidden()
+    finally:
+        PG.discard(app)
+        app.enabled = enabled
+        module.save_cfg(app.cfg)
+        UI.PANEL.refresh_mapping(win)
+
+
 def verify_native_controls(app, report):
     win = app.win
     saved_cfg = dict(app.cfg)
@@ -182,6 +250,8 @@ def verify_native_controls(app, report):
         finally:
             app.enabled, app._disp_tick = original_enabled, original_tick
         report('临时镜像 AppKit 试用、确认、恢复与档位互斥通过 · 进程及显示写入已拦截')
+        _verify_mirror_guide(app, module, fire)
+        report('镜像黑边 AppKit 五点测量、显式保存及独立重置通过 · 显示器与笔均为模拟')
         speaker = audio.Output(10, 'a' * 64, '系统扬声器', b'bltn')
         screen = audio.Output(11, 'b' * 64, 'MI DISPLAY', b'dprt')
         tablet = dict(id=721, vendor=25001, model=4, name='MI DISPLAY', builtin=False)

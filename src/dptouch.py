@@ -51,6 +51,7 @@ import dptouch_audio as AUDIO
 from dptouch_brightness import BrightnessProbe
 import dptouch_display as DP
 import dptouch_mapping as MAP
+import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
@@ -143,6 +144,7 @@ DEFAULTS = {
     "display_saved": None,
     "panel_rotation": "auto",
     "panel_fit": "auto",
+    "mirror_viewports": {},
     "dp_audio_follow": False,
     "dp_audio_output": AUDIO.AUTO,
     # 输入模式: auto(两种接口都认, 默认) | pen(只认笔接口, 老行为) | touch(只认触摸+笔接口)
@@ -268,6 +270,7 @@ def load_cfg():
     cfg["pen_alignment"] = ALIGN.clean(cfg.get("pen_alignment"))
     cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
+    cfg["mirror_viewports"] = VIEWPORT.clean(cfg.get("mirror_viewports"))
     output = AUDIO.binding(cfg.get("dp_audio_output"))
     cfg["dp_audio_output"] = output or AUDIO.AUTO
     cfg["dp_audio_follow"] = cfg.get("dp_audio_follow") is True and output is not None

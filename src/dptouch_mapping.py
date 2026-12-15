@@ -5,6 +5,7 @@ centered bars. This module never reconfigures a display or applies an EDID.
 """
 from dataclasses import dataclass
 import math
+import dptouch_viewport as VP
 
 
 ROTATIONS = ('auto', 0, 90, 180, 270)
@@ -129,6 +130,10 @@ def for_target(target, cfg):
         angle = system_angle(target.get('rotation'))
     policy = fit(cfg.get('panel_fit'))
     mirrored = target.get('mirrored') is True
+    if policy == 'auto' and mirrored:
+        measured = VP.lookup(cfg.get('mirror_viewports'), VP.surface(target, angle))
+        if measured is not None:
+            return PanelMap(angle, measured, True)
     view = FULL
     if policy == 'fit' or (policy == 'auto' and mirrored):
         # A verified MI DISPLAY has a 3408 x 2272 panel. Desktop bounds,

@@ -3029,6 +3029,12 @@ class SettingsWindow(_Pane):
     def onPanelMap_(self, sender):
         PANEL.on_mapping(self)
 
+    def onMirrorMeasure_(self, sender):
+        PANEL.measure(self)
+
+    def onMirrorReset_(self, sender):
+        PANEL.measure(self, reset=True)
+
     def onMirrorAction_(self, sender):
         PANEL.mirror_action(self)
 
