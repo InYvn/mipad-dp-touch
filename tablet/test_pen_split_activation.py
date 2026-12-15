@@ -133,6 +133,7 @@ class ActivationTests(unittest.TestCase):
             ('old', '7aeec2a0fa149894e64271192e023c033d6608a74d7ad889a6cdbe99e7e30f36', 0, '仍挂载旧版 2.4.0'),
             ('old', 'ebf4f2345e5d8397afdad65fad75b5ba428a61651bcbe3d90f1077ec1a88b2aa', 0, '5f87fcf'),
             ('old', '640611aea891fd69f595334b291accfdff662e8b8f2892e0315c256c37f1721d', 0, 'bc02b2a'),
+            ('old', '034b11a3aa82c95d8aafc3c0fdb246201c522e00960cd8da50f33e5ea0e07f13', 0, '2.4.2-test1'),
             ('current', 'new', 0, '当前版本的双接口模块已加载'),
             ('unknown', release[:-1] + '5', 3, '未确认模块已加载'),
             ('unpaired', release, 3, '未确认模块已加载'),

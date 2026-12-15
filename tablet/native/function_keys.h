@@ -7,10 +7,46 @@
 #define MIPAD_FUNCTION_KEYS_H
 
 #include <stdint.h>
+#include <string.h>
 
 #ifndef KEY_DO_NOT_DISTURB
 #define KEY_DO_NOT_DISTURB 0x24f
 #endif
+
+/* Pad 9 Pro Max IIC keyboard, firmware 0024. Bare F3..F6 are *not*
+ * the standard F3..F6 keys. Do not apply these aliases to other keyboards,
+ * the consumer collection, or to the F13/F16..F18 gesture transport. */
+static int tg_is_pogo_keyboard(const char *name, unsigned bus, unsigned vendor, unsigned product) {
+    return bus == 0x06 && vendor == 0x15d9 && product == 0x00a3 &&
+           strcmp(name, "Xiaomi Keyboard") == 0;
+}
+
+static uint16_t tg_pogo_icon(unsigned code, int value) {
+    if (value != 1) return 0; /* Ignore releases and hardware repeats. */
+    switch (code) {
+        case KEY_F20:   return 0x0f5b; /* F3: microphone */
+        case KEY_SYSRQ: return 0x0f5c; /* F4: screenshot */
+        case KEY_F24:   return 0x0f5d; /* F5: assistant */
+        case KEY_F23:   return 0x0f5e; /* F6: Do Not Disturb */
+        default:        return 0;
+    }
+}
+
+struct tg_icon_press {
+    int64_t event_us, seen_ms;
+    int source;
+};
+
+/* The HAL and the passive reader may see the same kernel event. A different
+ * EVIOCSCLOCKID can give the two copies different timestamps. Only apply the
+ * short arrival-time fallback across readers, never across different keys. */
+static int tg_claim_icon(struct tg_icon_press *last, int source, int64_t event_us, int64_t now_ms) {
+    if (last->source && last->source != source &&
+        ((event_us && last->event_us == event_us) || now_ms - last->seen_ms < 50))
+        return 0;
+    *last = (struct tg_icon_press){event_us, now_ms, source};
+    return 1;
+}
 
 static uint16_t tg_function_action(unsigned code, int value, int consumer, uint8_t mods) {
     if (value != 1 && value != 2) return 0;

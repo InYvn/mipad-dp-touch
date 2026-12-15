@@ -26,6 +26,7 @@ act_previous_split() {
   ebf4f2345e5d8397afdad65fad75b5ba428a61651bcbe3d90f1077ec1a88b2aa) echo '2.4.1 (5f87fcf)';;
   1c124937e8315228c8dfb96f01485a29266838aa38d78285c2c1ef3d22ec8ae4) echo '2.4.1';;
   640611aea891fd69f595334b291accfdff662e8b8f2892e0315c256c37f1721d) echo '2.4.1 (bc02b2a)';;
+  034b11a3aa82c95d8aafc3c0fdb246201c522e00960cd8da50f33e5ea0e07f13) echo '2.4.2-test1 / 2.4.1 (874c6cf)';;
   *) return 1;;
  esac
 }

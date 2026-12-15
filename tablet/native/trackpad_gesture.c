@@ -31,6 +31,7 @@
 #include <sys/ioctl.h>
 #include <pthread.h>
 #include <errno.h>
+#include "function_keys.h"
 
 #define TG_MAX_FD 8
 #define TG_MAX_SLOT 16
@@ -451,6 +452,31 @@ static void tg_eval(int64_t now) {
     }
 }
 
+enum { TG_HAL_READER = 1, TG_SHARED_READER = 2 };
+
+/* The factory HAL can exclusively grab the keyboard. In that case a second
+ * open sees no EV_KEYs, but the HAL's existing read() hook sees them. Its
+ * native HID table already forwards Fn+Fx and has holes at these four codes.
+ * Leave the read buffer untouched. Only inspect identity on icon presses. */
+static int tg_pogo_press(int fd, const struct input_event *ev, int source) {
+    if (ev->type != EV_KEY) return 0;
+    uint16_t act = tg_pogo_icon(ev->code, ev->value);
+    if (!act) return 0;
+    struct input_id id;
+    char name[64] = {0};
+    if (ioctl(fd, EVIOCGID, &id) < 0 || ioctl(fd, EVIOCGNAME(sizeof(name)-1), name) < 0 ||
+        !tg_is_pogo_keyboard(name, id.bustype, id.vendor, id.product)) return 0;
+
+    static struct tg_icon_press recent[4];
+    static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
+    int64_t event_us = (int64_t)ev->input_event_sec * 1000000 + ev->input_event_usec;
+    pthread_mutex_lock(&guard);
+    int send = tg_claim_icon(&recent[act - 0x0f5b], source, event_us, tg_now_ms());
+    pthread_mutex_unlock(&guard);
+    if (send) tg_emit_action(act);
+    return 1;
+}
+
 static void tg_scan(int fd, const void *buf, ssize_t len) {
     if (!buf || len < (ssize_t)sizeof(struct input_event)) return;
     if (len % (ssize_t)sizeof(struct input_event) != 0) return;
@@ -466,7 +492,13 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
                                 "keyboard-evdev fd=%d (detected)", fd);
         }
     }
-    if (fd == tg_kbd_evfd) return;
+    if (fd == tg_kbd_evfd) {
+        int saved = errno;
+        for (size_t i = 0; i < cnt; ++i)
+            tg_pogo_press(fd, &ev[i], TG_HAL_READER);
+        errno = saved;
+        return;
+    }
     if (!tg_is_evdev(fd)) return;
     for (size_t i = 0; i < cnt; i++) {
         if (ev[i].type == EV_ABS) {
@@ -519,7 +551,6 @@ static int tg_open_keys(const char *name, int grab) {
 }
 
 #include "trackpad_reader.h"
-#include "function_keys.h"
 
 /* The keyboard stays shared with Android. Only the consumer node is grabbed. */
 static void *tg_keyboard_thread(void *arg) {
@@ -530,6 +561,7 @@ static void *tg_keyboard_thread(void *arg) {
     for (;;) {
         if (tg_next_event(&fd, "Xiaomi Keyboard", 0, &ev)) {
             if (ev.type != EV_KEY) continue;
+            if (tg_pogo_press(fd, &ev, TG_SHARED_READER)) continue;
             int bit = -1;
             switch (ev.code) {
                 case KEY_LEFTCTRL: case KEY_RIGHTCTRL: bit = 0; break;

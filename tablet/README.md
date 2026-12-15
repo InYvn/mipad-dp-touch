@@ -13,15 +13,25 @@
 
 ## 悬浮键盘功能键（未发布）
 
-**从 2.4.0 或 2.4.1 升级测试版**时，请选 `mipad-dp-touch-module-v2.4.2-test1.zip`。KernelSU 热安装会更新文件，DP-in 仍可能使用此前加载的库。请拔掉 USB-C 线，打开模块页并点「启用双接口」。看到「请接回 Mac」后再插线，进入 DP-in 并点「检查状态」。显示「当前版本的双接口模块已加载」才表示切换成功。
+**单按 F1–F6** 请使用 `mipad-dp-touch-module-v2.4.2-test2.zip` 和配套源码版 Mac App。可以从已验证的 2.4.0、2.4.1 或 2.4.2-test1 直接升级。KernelSU 热安装会更新文件，DP-in 仍可能使用此前加载的库。请拔掉 USB-C 线，打开模块页并点「启用双接口」。看到「请接回 Mac」后再插线，进入 DP-in 并点「检查状态」。显示「当前版本的双接口模块已加载」才表示切换成功。
 
-如果仍提示旧版，请确认已安装的版本为 `2.4.2-test1`，且没有待更新项。此版本只接管项目已核对的旧版挂载。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
+如果仍提示旧版，请确认已安装的版本为 `2.4.2-test2`，且没有待更新项。此版本只接管项目已核对的旧版挂载。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
 
-单按 F1–F6 时，当前源码版模块会转发固件明确上报的亮度、麦克风静音、截图、语音助手和勿扰事件。Mac 端须同时使用配套源码版 App。映射和使用条件见[悬浮键盘说明](../README.md#悬浮键盘)。
+小米平板 9 Pro Max 的官方悬浮键盘（IIC 固件 0024）在 DP-in 下实测有两条按键通道。
+
+| 单按 | 平板输入设备 | Linux 键码 | Mac 功能 |
+| --- | --- | --- | --- |
+| F1 / F2 | Xiaomi Consumer | BRIGHTNESSDOWN / BRIGHTNESSUP（224 / 225） | 降低 / 提高亮度 |
+| F3 | Xiaomi Keyboard | F20（190） | 切换麦克风静音 |
+| F4 | Xiaomi Keyboard | SYSRQ（99） | 打开截屏工具 |
+| F5 | Xiaomi Keyboard | F24（194） | 打开 Siri |
+| F6 | Xiaomi Keyboard | F23（193） | 切换勿扰模式 |
+
+模块只对核实过的 IIC 键盘（总线 0006，设备 15D9:00A3）启用这组扩展键映射。DP-in 服务独占键盘时，模块从服务已读取的输入中识别这四个特殊键，并保留原始输入。两个通道都收到同一按键时只转发一次。使用条件见[悬浮键盘说明](../README.md#悬浮键盘)。
 
 模块复用原有键盘 HID 报告。图标键使用 Ctrl + Shift + Option + Command 加数字小键盘 1–6，与标准 F 键和原来的媒体快捷键分开。Mac 端按来源和按下、松开配对处理。模块不根据未知扫描码猜测操作，不修改 Android 的亮度，也不改变触控板、笔和手指的识别逻辑。
 
-部分固件在 DP-in 下不会上报普通 F3–F6。若 Fn + F1–F12 能正常发送标准功能键，可在新版 App「设置 → 悬浮键盘 → 查看功能键」打开 Fn 备用开关。默认关闭，保留已有快捷键。
+单按图标键无需开启 Fn 备用开关。若其他固件上单按没有反应，且 Fn + F1–F12 能发送标准功能键，可在新版 App「设置 → 悬浮键盘 → 查看功能键」开启备用方式。关闭备用开关即可恢复标准 Fn + F1–F6。
 
 ## 回退与卸载
 
@@ -36,7 +46,7 @@
 ```sh
 export ANDROID_NDK_HOME="$HOME/android-ndk-r27c"
 ./tablet/build_module.sh "$HOME/Downloads/mipad-dp-touch-module-v2.2.5.zip"
-python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test1.zip
+python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test2.zip
 ```
 
 默认输出到 `tablet/dist/`，也可通过第二个参数指定目录。版本号来自 `module_svid/module.prop`，支持 `X.Y.Z` 和 `X.Y.Z-testN`。本地构建可能包含尚未发布的修改，文件名相同不代表与 GitHub 附件的字节一致。
