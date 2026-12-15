@@ -1,406 +1,163 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" href="favicon.ico?v=2.4.1-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.4.1-site1">
-<meta name="theme-color" content="#0b0d10">
-<title>操作教程 — Mipad DP Touch Enhanced</title>
-<meta name="description" content="Mipad DP Touch Enhanced 操作教程：笔的四个手势（轻点、快速划动翻页、停住再划拖拽、停住不动右键）动画演示。">
-<style>
-  :root {
-    --bg: #0d0f12;
-    --bg-raised: #14171c;
-    --ink: #e8eaee;
-    --muted: #9aa1ad;
-    --border: #262b33;
-    --accent: #ff6900;
-    --accent-soft: rgba(255, 105, 0, .12);
-    --mono: "SF Mono", ui-monospace, Menlo, monospace;
-    --sans: -apple-system, "PingFang SC", "Segoe UI", "Noto Sans SC", sans-serif;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body { background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.7; font-size: 15.5px; -webkit-font-smoothing: antialiased; }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
-
-  nav { position: sticky; top: 0; z-index: 10; background: rgba(13,15,18,.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
-  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); text-decoration: none; }
-  nav .brand img { width: 26px; height: 26px; }
-  nav .links { display: flex; gap: 22px; font-size: 14px; }
-  nav .links a { color: var(--muted); text-decoration: none; transition: color .15s; }
-  nav .links a:hover { color: var(--ink); }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 640px) { nav .links { display: none; } }
-
-  header.page { padding: 52px 0 26px; }
-  .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
-  h1 { font-size: clamp(26px, 5vw, 36px); font-weight: 700; letter-spacing: -.01em; }
-  .lead { color: var(--muted); margin-top: 10px; max-width: 680px; }
-
-  section { padding: 30px 0; }
-  .tut {
-    display: grid; grid-template-columns: 240px 1fr 28px; align-items: center; gap: 26px;
-    padding: 26px; border-radius: 16px; border: 1px solid var(--border);
-    background: var(--bg-raised); margin-bottom: 18px; text-decoration: none;
-    transition: border-color .15s, transform .15s;
-  }
-  .tut:hover { border-color: rgba(255,105,0,.4); transform: translateY(-1px); }
-  .tut:hover .chev { color: var(--accent); }
-  @media (max-width: 680px) { .tut { grid-template-columns: 1fr; } .chev { display: none; } }
-  .tut .chev { color: #4a515c; font-size: 22px; justify-self: end; transition: color .15s; }
-  .tut h2 { font-size: 19px; font-weight: 700; margin-bottom: 4px; color: var(--ink); }
-  .tut .desc { color: var(--muted); font-size: 14.5px; }
-  .tut .desc .hi { color: var(--accent); }
-
-  /* --- demo stage --- */
-  .stage {
-    position: relative; height: 140px; border-radius: 12px;
-    border: 1px solid var(--border); overflow: hidden;
-    background: linear-gradient(180deg, #10131a 0%, #0b0d11 100%);
-  }
-  .stage .caption {
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 6;
-    padding: 5px 0; text-align: center; font-size: 12.5px; font-weight: 600;
-    color: var(--accent); background: rgba(13,15,18,.8); border-top: 1px solid rgba(255,105,0,.25);
-    opacity: 0;
-  }
-  .pen {
-    position: absolute; width: 20px; height: 20px; z-index: 5;
-    will-change: transform, opacity;
-  }
-  .pen::before {
-    content: ""; position: absolute; inset: -7px; border-radius: 50%;
-    border: 2px solid var(--accent); opacity: .85;
-  }
-  .pen::after {
-    content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
-    margin: -2.5px; border-radius: 50%; background: var(--accent);
-  }
-
-  /* ===== 1. tap: click an icon, it opens ===== */
-  .appicon {
-    position: absolute; left: 128px; top: 50px; width: 34px; height: 34px; border-radius: 9px;
-    background: #232a33; border: 1px solid #2e343d; z-index: 1;
-  }
-  .appicon::after {
-    content: ""; position: absolute; inset: 9px; border-radius: 3px; background: #39424e;
-  }
-  .appwindow {
-    position: absolute; left: 88px; top: 24px; width: 112px; height: 86px;
-    background: #171b21; border: 1px solid var(--accent); border-radius: 10px; z-index: 2;
-    opacity: 0; transform: scale(.85);
-  }
-  .appwindow .bar { height: 18px; background: #1f252d; border-bottom: 1px solid #2e343d; border-radius: 9px 9px 0 0; }
-  .appwindow s { display: block; height: 5px; border-radius: 3px; background: #262d36; margin: 9px 12px 0; text-decoration: none; }
-  #s1.x .appicon { animation: iconTap 6s infinite; }
-  #s1.x .appwindow { animation: awOpen 6s infinite; }
-  #s1.x .pen { animation: tapPen 6s infinite; }
-  #s1.x .caption { animation: capShow 6s infinite; }
-  @keyframes tapPen {
-    0% { transform: translate(145px, -14px); opacity: 0; }
-    8% { transform: translate(145px, 66px); opacity: 1; }
-    14% { transform: translate(145px, 66px); }
-    19% { transform: translate(145px, 56px); }
-    24% { transform: translate(145px, 66px); }
-    80% { transform: translate(145px, 66px); opacity: 1; }
-    92%, 100% { transform: translate(145px, 66px); opacity: 0; }
-  }
-  @keyframes iconTap {
-    0%, 22%, 90%, 100% { background: #232a33; border-color: #2e343d; transform: scale(1); }
-    25%, 78% { background: var(--accent); border-color: var(--accent); transform: scale(.9); }
-  }
-  @keyframes awOpen {
-    0%, 30% { opacity: 0; transform: scale(.85); }
-    36%, 68% { opacity: 1; transform: scale(1); }
-    82%, 100% { opacity: 0; transform: scale(.95); }
-  }
-  @keyframes capShow {
-    0%, 22%, 90%, 100% { opacity: 0; }
-    24%, 78% { opacity: 1; }
-  }
-
-  /* ===== 2. swipe: the page itself scrolls ===== */
-  .pagebubble {
-    position: absolute; left: 24px; top: 46px; width: 200px; height: 148px; z-index: 1;
-  }
-  .pagebubble s { display: block; height: 6px; border-radius: 3px; background: #232a33; margin: 0 0 12px; text-decoration: none; }
-  .pagebubble s:nth-child(2) { width: 88%; }
-  .pagebubble s:nth-child(3) { width: 70%; }
-  .pagebubble s:nth-child(4) { width: 92%; }
-  .pagebubble s:nth-child(5) { width: 76%; }
-  #s2.x .pagebubble { animation: pageScroll 6s infinite; }
-  #s2.x .pen { animation: swipePen 6s infinite; }
-  #s2.x .pen::before { animation: holdoff 6s infinite; }
-  #s2.x .caption { animation: capShow2 6s infinite; }
-  @keyframes swipePen {
-    0% { transform: translate(158px, 120px); opacity: 0; }
-    10% { transform: translate(158px, 120px); opacity: 1; }
-    22% { transform: translate(158px, 120px); }
-    42% { transform: translate(158px, 30px); }
-    55% { transform: translate(158px, 30px); opacity: 1; }
-    70% { transform: translate(158px, 120px); opacity: 0; }
-    100% { transform: translate(158px, 120px); opacity: 0; }
-  }
-  @keyframes holdoff { /* show "released": ring softens while swiping */
-    0%, 20%, 44%, 100% { opacity: .85; }
-    24%, 40% { opacity: .35; }
-  }
-  @keyframes pageScroll {
-    0%, 20% { transform: translateY(0); }
-    42% { transform: translateY(-58px); }  /* moved = scrolled */
-    78% { transform: translateY(-58px); }
-    92%, 100% { transform: translateY(0); }
-  }
-  @keyframes capShow2 {
-    0%, 20%, 78%, 100% { opacity: 0; }
-    24%, 44%, 60%, 74% { opacity: 1; }
-  }
-
-  /* ===== 3. pause→move: the window is dragged ===== */
-  .dwin {
-    position: absolute; left: 44px; top: 30px; width: 168px; height: 92px;
-    border-radius: 8px; border: 1px solid #34404d; background: #171b21; z-index: 1;
-    box-shadow: 0 10px 24px rgba(0,0,0,.45);
-  }
-  .dwin .bar { height: 20px; background: #1f252d; border-bottom: 1px solid #2e343d; border-radius: 7px 7px 0 0; }
-  .dwin s { display: block; height: 5px; border-radius: 3px; background: #232a33; margin: 10px 12px 0; text-decoration: none; }
-  #s3.x .dwin { animation: dragWin 6.5s infinite; }
-  #s3.x .pen { animation: dragPen 6.5s infinite; }
-  #s3.x .pen::before { animation: dragRing 6.5s infinite; }
-  #s3.x .caption { animation: capShow3 6.5s infinite; }
-  @keyframes dragPen {
-    0% { transform: translate(128px, 46px); opacity: 0; }
-    8% { transform: translate(128px, 46px); opacity: 1; }
-    14% { transform: translate(128px, 46px); }   /* down */
-    26% { transform: translate(128px, 46px); }   /* paused 0.25s */
-    52% { transform: translate(178px, 84px); }   /* dragging */
-    72% { transform: translate(178px, 84px); opacity: 1; }
-    86%, 100% { transform: translate(178px, 84px); opacity: 0; }
-  }
-  @keyframes dragRing {
-    0%, 13%, 27%, 100% { box-shadow: 0 0 0 0 rgba(255,105,0,0); }
-    16%, 25% { box-shadow: 0 0 0 5px rgba(255,105,0,.35); } /* pause indicator */
-  }
-  @keyframes dragWin {
-    0%, 13%, 27% { transform: translate(0,0); }
-    52% { transform: translate(24px, 16px); }
-    78% { transform: translate(24px, 16px); }
-    92%, 100% { transform: translate(24px, 16px); }
-  }
-  @keyframes capShow3 {
-    0%, 26%, 80%, 100% { opacity: 0; }
-    30%, 52%, 62%, 76% { opacity: 1; }
-  }
-
-  /* ===== 4. hold: right-click menu pops ===== */
-  .ring {
-    position: absolute; left: 106px; top: 66px; width: 30px; height: 30px; margin: -15px;
-    border-radius: 50%; border: 2px solid var(--accent); opacity: 0; z-index: 2;
-  }
-  .ctx {
-    position: absolute; left: 84px; top: 74px; width: 104px;
-    background: #10141a; border: 1px solid var(--accent); border-radius: 9px; padding: 7px 0;
-    opacity: 0; z-index: 4; box-shadow: 0 10px 28px rgba(0,0,0,.55);
-  }
-  .ctx i { display: block; height: 7px; border-radius: 3px; background: #262d36; margin: 7px 11px; font-style: normal; }
-  .ctx i:first-child { background: var(--accent); opacity: .8; }
-  #s1 .appicon { left: 128px; }
-  #s4 .appicon { left: 260px; top: 26px; opacity: .55; }
-  #s4.x .appicon { opacity: .55; animation: none; }
-  #s4.x .pen { animation: holdPen 6s infinite; }
-  #s4.x .ring { animation: holdRing 6s infinite; }
-  #s4.x .ctx { animation: holdCtx 6s infinite; }
-  #s4.x .caption { animation: capShow4 6s infinite; }
-  @keyframes holdPen {
-    0% { transform: translate(106px, 66px); opacity: 0; }
-    8% { transform: translate(106px, 66px); opacity: 1; }
-    56% { transform: translate(106px, 66px); opacity: 1; }
-    72%, 100% { transform: translate(106px, 66px); opacity: 0; }
-  }
-  @keyframes holdRing {
-    0%, 8%, 100% { opacity: 0; transform: scale(.6); }
-    12% { opacity: .8; transform: scale(1); }
-    46% { opacity: .8; transform: scale(1.12); }
-    54%, 56% { opacity: .9; transform: scale(1.3); }
-  }
-  @keyframes holdCtx {
-    0%, 56%, 100% { opacity: 0; transform: translateY(5px) scale(.94); }
-    61%, 78% { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  @keyframes capShow4 {
-    0%, 55%, 82%, 100% { opacity: 0; }
-    58%, 76% { opacity: 1; }
-  }
-
-  .more { border-top: 1px solid var(--border); padding: 34px 0 60px; font-size: 14px; color: var(--muted); }
-  footer { padding: 30px 0 50px; border-top: 1px solid var(--border); text-align: center; font-size: 13.5px; color: #6b7280; }
-
-  @media (prefers-reduced-motion: reduce) {
-    #s1.x .pen, #s1.x .appicon, #s1.x .appwindow, #s1.x .caption,
-    #s2.x .pen, #s2.x .pagebubble, #s2.x .caption,
-    #s3.x .pen, #s3.x .dwin, #s3.x .caption,
-    #s4.x .pen, #s4.x .ring, #s4.x .ctx, #s4.x .caption { animation: none; }
-    #s1 .pen { opacity: 1; transform: translate(145px,66px); }
-    #s1 .appicon { background: var(--accent); }
-    #s1 .appwindow { opacity: 1; transform: none; }
-    #s1 .caption, #s2 .caption, #s3 .caption, #s4 .caption { opacity: 1; }
-    #s2 .pen { opacity: 1; transform: translate(158px,30px); }
-    #s2 .pagebubble { transform: translateY(-58px); }
-    #s3 .pen { opacity: 1; transform: translate(178px,84px); }
-    #s3 .dwin { transform: translate(24px,16px); }
-    #s4 .pen { opacity: 1; transform: translate(106px,66px); }
-    #s4 .ctx { opacity: 1; transform: none; }
-  }
-  section[id] { scroll-margin-top: 120px; }
-  code { overflow-wrap: anywhere; }
-  .flinks { flex-wrap: wrap; }
-  .brand .badge { margin-left: 0; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(255,105,0,.3); white-space: nowrap; }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 900px) {
-    nav .wrap { height: auto; min-height: 58px; flex-wrap: wrap; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
-    nav .links { display: flex; width: 100%; justify-content: space-between; gap: 10px; font-size: 13px; }
-    nav .links a.gh { padding: 0; background: none; border: none; }
-  }
-  @media (max-width: 480px) { nav .brand { font-size: 14px; gap: 6px; } h2 { flex-wrap: wrap; } }
-  /* App 安装三步独立编号，不影响外层三部分。 */
-  ol.app-install-steps { list-style: decimal; margin: 12px 0 18px; padding-left: 24px; }
-  ol.steps ol.app-install-steps > li, ol.app-install-steps > li { counter-increment: none; position: static; padding: 0 0 16px; }
-  ol.steps ol.app-install-steps > li::before, ol.steps ol.app-install-steps > li::after { content: none; }
-  ol.app-install-steps h4 { font-size: 15px; margin-bottom: 5px; }
-</style>
-<link rel="stylesheet" href="site.css?v=site-motion-1">
-<script defer src="site.js?v=site-motion-1"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf9f7">
+<title>操作教程与快速开始 · Mipad DP Touch Enhanced</title>
+<meta name="description" content="从 USB-C 连接、安装 Mac App 到启用原生触控，学习用小米触控笔点击、滚动、拖拽和打开右键菜单。">
+<meta property="og:title" content="操作教程与快速开始 · Mipad DP Touch Enhanced">
+<meta property="og:description" content="从 USB-C 连接、安装 Mac App 到启用原生触控，学习用小米触控笔点击、滚动、拖拽和打开右键菜单。">
+<meta property="og:image" content="https://inyvn.github.io/mipad-dp-touch/assets/studio/share.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css?v=afterglow-2">
+<script defer src="site.js?v=afterglow-2"></script>
 </head>
-<body>
+<body class="tutorial">
 <a class="skip-link" href="#main-content">跳到正文</a>
-
-<nav aria-label="主导航">
-  <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.4.1-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
-    <div class="links">
-      <a href="index.html">首页</a>
-      <a class="now" aria-current="page" href="tutorial.html">操作教程</a>
+<nav class="nav" aria-label="主导航">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+    <button type="button" class="menu-button round" aria-expanded="false" aria-controls="nav-pages" aria-label="展开导航"><svg class="i i-menu" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18M3 16h18"/></svg><svg class="i i-close" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    <div class="pages" id="nav-pages">
+      <a href="index.html">产品介绍</a>
+      <a aria-current="page" href="tutorial.html">操作教程</a>
       <a href="settings.html">配置说明</a>
-      <a href="faq.html">疑难解答</a>
-      <a class="gh" href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+      <a href="faq.html">常见问题</a>
+    </div>
+    <div class="nav-links">
+      <a class="repo" href="https://github.com/InYvn/mipad-dp-touch">GitHub <svg class="i i-out" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      <a class="pill compact" href="tutorial.html#quickstart">快速开始</a>
     </div>
   </div>
 </nav>
-
-<header class="page">
-  <div class="wrap">
-    <div class="kicker">操作教程</div>
-    <h1>笔的四个手势，看一眼就会</h1>
-    <p class="lead">触控笔页的笔手势映射：每张卡演示默认动作。原生模式下，手指输入与手势由 macOS 处理，以下设置只影响笔。</p>
+<main id="main-content">
+<header class="guide-head wrap">
+  <div class="eyebrow">操作教程</div>
+  <h1>用笔操作 Mac，记住这四招。</h1>
+  <div class="head-row">
+    <p>使用导航模式时，停笔的时间决定下一步动作。原生手指手势由 macOS 处理。</p>
+    <a class="text-link" href="settings.html#pen-input">调整手势 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
   </div>
 </header>
 
-<main class="wrap" id="main-content">
-
-<section>
-  <a class="tut" href="settings.html#pen-input">
-    <div class="stage x" id="s1">
-      <div class="appwindow"><div class="bar"></div><s></s><s style="width:62%"></s></div>
-      <div class="appicon"></div>
-      <div class="pen"></div>
-      <div class="caption">轻点 → 图标点开，App 窗口弹出</div>
+<section class="gestures wrap" aria-label="四种默认笔手势">
+  <article class="gesture" id="s1">
+    <div class="stage" aria-hidden="true">
+      <div class="demo"><img class="app-badge" src="apple-touch-icon.png" width="60" height="60" alt=""><div class="mini-window open-window"><i>向晚.pdf</i><div class="print"></div></div>
+        <div class="tip"><div class="stylus"></div></div>
+      </div>
     </div>
-    <div>
-      <h2>轻点 = 鼠标左键</h2>
-      <p class="desc">笔尖碰到屏幕就是一次点击。落点取「<span class="hi">按下瞬间</span>」的位置。</p>
+    <div class="gesture-body">
+      <h2><span>01</span>轻点 <svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> 单击</h2>
+      <p>笔尖轻点图标再抬起，点击位置以落笔的瞬间为准。</p>
     </div>
-    <span class="chev">›</span>
-  </a>
-
-  <a class="tut" href="settings.html#pen-input">
-    <div class="stage x" id="s2">
-      <div class="pagebubble"><s></s><s></s><s></s><s></s><s></s></div>
-      <div class="pen"></div>
-      <div class="caption">快速划动 → 整页向上滚动（不选中文字）</div>
+    <button class="round replay" type="button" aria-label="重播轻点手势" hidden><svg class="i i-replay" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M4.4 10a8 8 0 1 1 1.8 7.3"/></svg></button>
+  </article>
+  <article class="gesture" id="s2">
+    <div class="stage" aria-hidden="true">
+      <div class="demo"><div class="mini-window scroll-window"><i>向晚.pdf</i><div class="page-track"><div class="print"></div><div class="print alt"></div></div></div>
+        <div class="tip"><div class="stylus"></div></div>
+      </div>
     </div>
-    <div>
-      <h2>快速划动 = 翻页滚动</h2>
-      <p class="desc">笔尖快速划动，发送<span class="hi">滚动事件</span>，页面随之滚动。</p>
+    <div class="gesture-body">
+      <h2><span>02</span>快速划动 <svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> 滚动</h2>
+      <p>落笔后直接向上或向下划，翻看长页面。滚动方向和速度都能调。</p>
     </div>
-    <span class="chev">›</span>
-  </a>
-
-  <a class="tut" href="settings.html#pen-input">
-    <div class="stage x" id="s3">
-      <div class="dwin"><div class="bar"></div><s></s><s style="width:55%"></s></div>
-      <div class="pen"></div>
-      <div class="caption">停住 0.25s → 再划 = 拖着窗口走</div>
+    <button class="round replay" type="button" aria-label="重播快速划动手势" hidden><svg class="i i-replay" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M4.4 10a8 8 0 1 1 1.8 7.3"/></svg></button>
+  </article>
+  <article class="gesture" id="s3">
+    <div class="stage" aria-hidden="true">
+      <div class="demo"><div class="mini-window drag-window"><i>向晚.pdf</i><div class="print"></div></div>
+        <div class="tip"><div class="stylus"></div></div>
+      </div>
     </div>
-    <div>
-      <h2>停住再划 = 拖拽</h2>
-      <p class="desc">笔尖<b style="color:var(--ink)">先停住一小会儿（默认 <span class="hi">0.25s</span>，可调可关）</b>，再划动 —— 拖窗口、划选文字、拖滑块都靠它。</p>
+    <div class="gesture-body">
+      <h2><span>03</span>停一下再划 <svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> 拖拽</h2>
+      <p>在标题栏停留约 0.25 秒，再拖动窗口。选文字、拉滑块也是同样的动作。</p>
     </div>
-    <span class="chev">›</span>
-  </a>
-
-  <a class="tut" href="settings.html#pen-input">
-    <div class="stage x" id="s4">
-      <div class="ring"></div>
-      <div class="pen"></div>
-      <div class="ctx"><i style="width:72%"></i><i style="width:55%"></i><i style="width:64%"></i></div>
-      <div class="caption">停住 0.8s → 抬手 = 右键菜单弹出</div>
+    <button class="round replay" type="button" aria-label="重播停一下再划手势" hidden><svg class="i i-replay" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M4.4 10a8 8 0 1 1 1.8 7.3"/></svg></button>
+  </article>
+  <article class="gesture" id="s4">
+    <div class="stage" aria-hidden="true">
+      <div class="demo"><div class="pdf-file"><div class="print"></div>向晚.pdf</div><div class="context-list"><span>打开</span><span>显示简介</span><span>重新命名</span></div>
+        <div class="tip"><div class="stylus"></div></div>
+      </div>
     </div>
-    <div>
-      <h2>停住不动 = 右键菜单</h2>
-      <p class="desc">笔尖<span class="hi">停在原地</span>约 0.8 秒（可改 0.6 / 1.0 秒，可关），抬手即弹右键菜单。停住之后又划走仍算拖拽。</p>
+    <div class="gesture-body">
+      <h2><span>04</span>长按后抬笔 <svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> 右键</h2>
+      <p>笔尖停在原地约 0.8 秒，抬笔打开菜单。如果停住后又划走，仍然算拖拽。</p>
     </div>
-    <span class="chev">›</span>
-  </a>
+    <button class="round replay" type="button" aria-label="重播长按后抬笔手势" hidden><svg class="i i-replay" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6M4.4 10a8 8 0 1 1 1.8 7.3"/></svg></button>
+  </article>
 </section>
-
-<section class="more" id="quickstart">
-  <h2>快速开始</h2>
-    <ol class="steps">
-      <li>
-        <h3>安装 App</h3>
-    <ol class="app-install-steps">
-      <li>
-        <h4>下载安装包</h4>
-        <p>下载 <a href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><code>Mipad-DP-Touch-2.4.1.dmg</code></a>（2.4.1）。</p>
+<section class="guide-install" id="quickstart">
+  <div class="wrap steps-grid">
+    <div>
+      <div class="eyebrow">快速开始</div>
+      <h2>先连线，再选功能。</h2>
+      <p>只用作外接屏，完成第一步即可。<br>搭配触控笔，做到第二步。</p>
+      <a class="text-link" href="index.html#status">对比不同配置 <svg class="i i-arrow" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </div>
+    <ol class="setup-steps">
+      <li id="connect">
+        <h3>用全功能 USB-C 线连接</h3>
+        <p>把小米平板 9 Pro Max 接到 Mac 支持视频输出的 USB-C 端口，平板进入 DP-in。先确认平板能显示 Mac 桌面。</p>
       </li>
-      <li>
-        <h4>拖进「应用程序」并打开</h4>
-        <p>打开 DMG，把 App 拖到「应用程序」，双击打开。装好约占 25 MB；想卸载，退出 App、删掉即可。</p>
+      <li id="mac-app">
+        <h3>安装 Mac App</h3>
+        <p>打开下载的 DMG，把 Mipad DP Touch 拖进「应用程序」，再从那里打开。根据引导，依次授予「辅助功能」和「输入监控」权限，两项就绪后点「立即重启」。</p>
+        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><svg class="i i-download" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版 <span>2.4.1</span></a>
+        <p>用笔点一下图标，确认能正常点击。如需压感和倾斜，请在「设置 → 触控笔」中切换到专业笔模式，并使用支持数位笔的应用和笔刷。</p>
+        <details class="fold"><summary>首次打开时被 macOS 拦下</summary>
+          <p>这个版本使用 ad-hoc 签名。确认安装包来自项目的 <a href="https://github.com/InYvn/mipad-dp-touch/releases">GitHub Releases</a> 后，在「系统设置 → 隐私与安全性 → 安全性」找到本次拦截并选择「仍要打开」。<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">查看图文安装指南</a></p>
+        </details>
       </li>
-      <li>
-        <h4>按提示分两步授权</h4>
-        <p>① 辅助功能 → ② 输入监控。两项都 ✓ 后点「立即重启」。<br>然后用笔点一下图标 —— 能点开就成了。分步图文见 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">INSTALL.md</a>。</p>
+      <li id="module">
+        <h3>需要手指或悬浮键盘时，安装平板模块</h3>
+        <p>模块在平板上分开提供笔和手指触控接口，保留双指缩放修正。只用笔或调显示器，无需 Root。</p>
+        <div class="notice">
+          <strong>先检查平板环境</strong>
+          <p>需要 KernelSU 管理器、Root、SELinux Enforcing、arm64、Android 15（API 35）及以上。仅适用于匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic），并要求固件的 HAL 和 init 配置匹配。</p>
+          <p>使用 v1.0 的用户请先卸载旧模块并热重启。若仍提示旧模块或运行时状态不同，请停止安装。仅同 ID 且运行时字节一致的 2.4.1 可覆盖重装。</p>
+        </div>
+        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip"><svg class="i i-box" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7v10l10 5 10-5V7L12 2Zm0 10l10-5m-10 5L2 7m10 5v10M7 4.5 17 9.6"/></svg>下载平板模块 <span>2.4.1 · ZIP</span></a>
+        <p>把 ZIP 存到平板。在模块管理器里选择「模块 → 从存储安装」，选中 ZIP，确认启用。使用热重启模块完成热重启，再重连 USB-C 或重新进入 DP-in。</p>
+        <a class="text-link" href="https://github.com/InYvn/mipad-dp-touch/blob/main/tablet/README.md">模块说明与兼容条件 <svg class="i i-out" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </li>
+      <li id="native">
+        <h3>在 Mac 上启用触控调节</h3>
+        <p>macOS 27.3 及以上，在「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」完成引导，保持触控调节开启。该步骤和安装 App 的顺序不限。</p>
+        <p>在 App「手指触控」中保留「自动 · 推荐」。连接后到「设备」查看当前模式，已验证设备在原生模式下会自动校正位置。macOS 27.0 至 27.2 使用兼容模式控制指针。</p>
+        <a class="text-link" href="settings.html#touch">查看手指触控设置 <svg class="i i-arrow" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
       </li>
     </ol>
-        <p><b>首次打开被系统拦下（ad-hoc 签名，不是文件坏了）</b><br>推荐：打开「系统设置 → 隐私与安全性 → 安全性」，点被拦那条的「仍要打开」，再确认一次。</p>
-      </li>
-      <li>
-        <h3>安装模块（需要 root）</h3>
-        <p>下载 <a href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip">平板模块 2.4.1 ZIP</a>，保存到平板，在平板的模块管理器 → 模块 → 从存储安装中选择 ZIP → 确认启用 → 使用热重启模块完成热重启 → 重新连接 USB-C 或进入 DP-in。模块拆分笔与触控接口，保留双指缩放修正。</p><p>安装前提：KernelSU 管理器、root、Enforcing、arm64、Android 15（API 35）或以上，以及匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic）硬件与 HAL/init 固件契约。</p><p>已安装 v1.0，请先在管理器卸载旧模块并热重启，再安装 2.4.1。若安装器仍提示旧模块或不同运行时状态，请停止安装；该状态不能直接覆盖。同 ID 且运行时字节一致的 2.4.1 可覆盖重装。</p>
-      </li>
-      <li>
-        <h3>开启触控调节（需要 macOS 27.3+）</h3>
-        <p>打开「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。App 的「手指触控」保持「自动 · 推荐」。</p>
-      </li>
-    </ol>
+  </div>
 </section>
-
-<section class="more">
-  <p><b style="color:var(--ink)">手指触控</b>：安装平板模块 2.4.1，操作见上方快速开始。macOS 27.2 及以下使用模拟鼠标；27.3 及以上自动选择系统原生触控并对已验证设备自动应用位置修正。macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。详见<a href="index.html#touch">原生触控设置</a>。</p>
-  <p><b style="color:var(--ink)">授权只做一次</b>：装好后按设置窗口的分步引导开两项权限（辅助功能 + 输入监控），点「立即重启」生效。手感细节（四类手势各自绑什么、判定时长、滚动方向与速度）都在 <a href="settings.html">配置说明</a> 里逐项解释。</p>
+<section class="wrap next">
+  <h2>没看到预期的效果？</h2>
+  <a class="pill outline" href="faq.html">常见问题 <svg class="i i-arrow" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
 </section>
-
 </main>
-
-<footer>
-  <div>Mipad DP Touch Enhanced · 操作教程 · 遵循 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a> ·
-  在 <a href="https://github.com/InYvn/mipad-dp-touch">GitHub</a> 上报告问题</div>
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot-content">
+      <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+      <div class="foot-links">
+        <a href="tutorial.html#quickstart">安装指南</a>
+        <a href="settings.html">配置说明</a>
+        <a href="faq.html">常见问题</a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/releases">所有版本 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/issues">反馈问题 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </div>
+    </div>
+    <div class="credits">
+      <span>InYvn  ·  <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a>  ·  独立开源项目</span>
+      <a href="#main-content">回到顶部 <svg class="i i-up" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
+    </div>
+  </div>
 </footer>
-
 </body>
 </html>

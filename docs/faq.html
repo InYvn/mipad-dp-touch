@@ -1,259 +1,204 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>疑难解答 — Mipad DP Touch Enhanced</title>
-<meta name="description" content="Mipad DP Touch Enhanced 疑难解答：右键菜单、拖拽、权限、更新失效、显示缩放、日志诊断等常见情形与处理办法。">
-<link rel="icon" href="favicon.ico?v=2.4.1-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.4.1-site1">
-<meta name="theme-color" content="#0b0d10">
-<style>
-  :root {
-    --bg: #0b0d10;
-    --bg-raised: #13161b;
-    --bg-elev: #191d24;
-    --ink: #edeff3;
-    --muted: #999fa9;
-    --faint: #646b76;
-    --border: #242931;
-    --border-hi: #323944;
-    --accent: #ff6900;
-    --accent-hi: #ff8532;
-    --accent-soft: rgba(255, 105, 0, .11);
-    --good: #4cc38a;
-    --bad: #e5534b;
-    --mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace;
-    --sans: -apple-system, "PingFang SC", "Segoe UI", "Noto Sans SC", sans-serif;
-    --radius: 16px;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body { background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.7; font-size: 15.5px; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-  ::selection { background: rgba(255,105,0,.3); }
-  a { color: var(--accent-hi); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  h1, h2, h3 { text-wrap: balance; }
-  p { text-wrap: pretty; }
-  code { font-family: var(--mono); font-size: .88em; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px; color: var(--ink); }
-  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
-
-  nav { position: sticky; top: 0; z-index: 10; background: rgba(11,13,16,.78); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
-  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 58px; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; text-decoration: none; color: var(--ink); letter-spacing: -.01em; }
-  nav .brand img { width: 27px; height: 27px; }
-  nav .links { display: flex; align-items: center; gap: 20px; font-size: 14px; }
-  nav .links a { color: var(--muted); text-decoration: none; transition: color .15s; }
-  nav .links a:hover { color: var(--ink); }
-  nav .links a.now { color: var(--accent-hi); }
-  nav .links a.gh { display: inline-flex; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border-hi); background: var(--bg-raised); color: var(--ink); font-weight: 550; }
-  nav .links a.gh:hover { border-color: #4a515c; color: var(--ink); }
-  @media (max-width: 760px) { nav .links { display: none; } }
-
-  header.page { padding: 52px 0 26px; }
-  .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-hi); margin-bottom: 10px; }
-  h1 { font-size: clamp(26px, 5vw, 36px); font-weight: 720; letter-spacing: -.015em; }
-  .lead { color: var(--muted); margin-top: 10px; max-width: 700px; font-size: 16px; }
-  .lead a { text-decoration: none; }
-
-  section { padding: 34px 0; }
-  h2 { font-size: 20px; font-weight: 700; margin-bottom: 14px; }
-  .faq-list { max-width: 780px; }
-  details { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; background: var(--bg-raised); overflow: hidden; transition: border-color .15s; }
-  details:hover, details[open] { border-color: var(--border-hi); }
-  details summary { cursor: pointer; padding: 15px 20px; font-size: 15px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center; }
-  details summary::-webkit-details-marker { display: none; }
-  details summary::after { content: "+"; color: var(--muted); font-size: 19px; font-weight: 400; transition: transform .18s; }
-  details[open] summary::after { transform: rotate(45deg); color: var(--accent-hi); }
-  details .body { padding: 0 20px 16px; font-size: 14px; color: var(--muted); }
-  details .body b { color: var(--ink); }
-  details .body code { color: var(--accent-hi); }
-
-  /* symptom table */
-  .table-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); overflow: hidden; max-width: 780px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { padding: 11px 16px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
-  tr:last-child td { border-bottom: none; }
-  th { color: var(--muted); font-size: 12.5px; letter-spacing: .06em; font-weight: 600; }
-  td:first-child b { font-weight: 600; color: var(--ink); }
-  td { color: var(--muted); }
-  td code { color: var(--accent-hi); }
-
-  pre.diag {
-    font-family: var(--mono); font-size: 13px; color: var(--ink);
-    background: #08090c; border: 1px solid var(--border); border-radius: 10px;
-    padding: 16px 18px; overflow-x: auto; margin-top: 14px; max-width: 780px; line-height: 1.8;
-  }
-  pre.diag .c { color: var(--faint); user-select: none; }
-  pre.diag .v { color: var(--accent-hi); }
-
-  .callout {
-    margin-top: 16px; padding: 15px 20px; border-radius: 12px;
-    border: 1px solid rgba(255,105,0,.3); background: var(--accent-soft);
-    max-width: 780px; font-size: 14px;
-  }
-  .callout b { color: var(--accent-hi); }
-  .callout p { color: var(--ink); font-size: 14px; }
-
-  .more { border-top: 1px solid var(--border); padding: 34px 0 60px; font-size: 14px; color: var(--muted); max-width: 780px; }
-  footer { padding: 30px 0 56px; border-top: 1px solid var(--border); text-align: center; font-size: 13.5px; color: var(--faint); }
-  footer .flinks { display: flex; gap: 22px; justify-content: center; margin-bottom: 10px; font-size: 14px; }
-  footer .flinks a { color: var(--muted); text-decoration: none; border: none; }
-  footer .flinks a:hover { color: var(--ink); }
-
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-  section[id] { scroll-margin-top: 120px; }
-  code { overflow-wrap: anywhere; }
-  .flinks { flex-wrap: wrap; }
-  .brand .badge { margin-left: 0; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(255,105,0,.3); white-space: nowrap; }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 900px) {
-    nav .wrap { height: auto; min-height: 58px; flex-wrap: wrap; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
-    nav .links { display: flex; width: 100%; justify-content: space-between; gap: 10px; font-size: 13px; }
-    nav .links a.gh { padding: 0; background: none; border: none; }
-  }
-  @media (max-width: 480px) { nav .brand { font-size: 14px; gap: 6px; } h2 { flex-wrap: wrap; } }
-</style>
-<link rel="stylesheet" href="site.css?v=site-motion-1">
-<script defer src="site.js?v=site-motion-1"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf9f7">
+<title>常见问题与排查 · Mipad DP Touch Enhanced</title>
+<meta name="description" content="搜索触控笔、手指触控、显示缩放、悬浮键盘、位置修正、更新、授权和日志的常见问题。">
+<meta property="og:title" content="常见问题与排查 · Mipad DP Touch Enhanced">
+<meta property="og:description" content="搜索触控笔、手指触控、显示缩放、悬浮键盘、位置修正、更新、授权和日志的常见问题。">
+<meta property="og:image" content="https://inyvn.github.io/mipad-dp-touch/assets/studio/share.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css?v=afterglow-2">
+<script defer src="site.js?v=afterglow-2"></script>
 </head>
-<body>
+<body class="faq">
 <a class="skip-link" href="#main-content">跳到正文</a>
-
-<nav aria-label="主导航">
-  <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.4.1-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
-    <div class="links">
-      <a href="index.html">首页</a>
+<nav class="nav" aria-label="主导航">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+    <button type="button" class="menu-button round" aria-expanded="false" aria-controls="nav-pages" aria-label="展开导航"><svg class="i i-menu" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18M3 16h18"/></svg><svg class="i i-close" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    <div class="pages" id="nav-pages">
+      <a href="index.html">产品介绍</a>
       <a href="tutorial.html">操作教程</a>
       <a href="settings.html">配置说明</a>
-      <a class="now" aria-current="page" href="faq.html">疑难解答</a>
-      <a class="gh" href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+      <a aria-current="page" href="faq.html">常见问题</a>
+    </div>
+    <div class="nav-links">
+      <a class="repo" href="https://github.com/InYvn/mipad-dp-touch">GitHub <svg class="i i-out" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      <a class="pill compact" href="tutorial.html#quickstart">快速开始</a>
     </div>
   </div>
 </nav>
-
-<header class="page">
-  <div class="wrap">
-    <div class="kicker">疑难解答</div>
-    <h1>出了状况？先对症，再动手</h1>
-    <p class="lead">按现象找处理办法。更深的内容见 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">INSTALL.md</a>（安装、授权、显示缩放专节）。</p>
-  </div>
+<main id="main-content">
+<header class="guide-head wrap">
+  <div class="eyebrow">常见问题</div>
+  <h1>遇到了什么问题？</h1>
+  <div class="head-row"><p>可以搜索设备、手势、报错提示或具体设置。点开问题，按步骤检查。</p><a class="text-link" href="tutorial.html#quickstart">查看安装指南 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 </header>
-
-<main class="wrap" id="main-content">
-
-<section>
-  <h2>各种情形</h2><p class="lead">以下设置位置对应最新界面；下载见 <a href="https://github.com/InYvn/mipad-dp-touch/releases">Releases（2.4.1）</a>。</p>
-  <div class="faq-list">
-    <details><summary>原生触控的位置修正在哪里看？</summary><div class="body">App + 模块在 macOS 27.3 及以上的原生模式下，对已验证设备自动应用位置修正（B）。打开「显示器」查看实际状态，退出 App 后恢复。macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</div></details>
-
-    <details>
-      <summary>想弹右键菜单</summary>
-      <div class="body">笔尖停在原地不动，约 <b>0.8 秒</b>后抬手（默认绑在「停住不动」上，判定时长在「高级选项」里可改 0.6 / 1.0 秒，也能把这个手势绑成别的动作）。停住之后又划走的话仍算拖拽。</div>
-    </details>
-    <details>
-      <summary>笔能点、能翻页，就是拖不动窗口 / 划不了选</summary>
-      <div class="body">拖窗口：<b>把笔尖停住约 0.25 秒再划</b>（拖拽默认绑在「停住再滑」上，判定时长在「高级选项」里调）。划选文字：把<b>快速滑动</b>的动作改成<b>「拖拽 · 选中文字」</b>（起手就划，快进快出）—— 默认它绑的是<b>滚动翻页</b>，划动只滚动、一个鼠标按键都不发。改坏了点「恢复默认」。详见 <a href="settings.html#pen-input">配置说明 → 触控笔</a>。</div>
-    </details>
-    <details>
-      <summary>笔点了没反应</summary>
-      <div class="body">先检查权限。打开「设置 → 权限」，分步做完两步（辅助功能 + 输入监控），然后点「重新启动应用」。按 App 提供的入口进入系统设置完成授权。</div>
-    </details>
-    <details>
-      <summary>更新完 App 就失效了</summary>
-      <div class="body">更新 ad-hoc 签名的 App 后，可能需要重新授权。若开关重开无效，按下方「权限重置命令」重置后重新授权。</div>
-    </details>
-    <details>
-      <summary>怎么更新？要重新去 GitHub 下载吗</summary>
-      <div class="body">不用。有新版时<b>菜单栏会自己提示</b>，点「下载并安装」：下载 → 按发版正文里的 <code>SHA256</code> 校验 → 退出 → 替换 App → 自动重新打开，失败会回滚到旧版。也可以点菜单栏<b>「检查更新…」</b>，或「高级选项 → 立即检查更新」手动查一次。设置和日志在 <code>~/Library/</code> 里，更新不动它们。检查版本与下载安装包时会联网，不想让它查就把「高级选项 → 自动检查更新」关掉。</div>
-    </details>
-    <details>
-      <summary>字太小 / 太糊</summary>
-      <div class="body">在「显示器」点「更改…」，选择后点「应用」，可切到 <code>1704×1136</code>（带「像素 1:1 最锐」标注）。别去系统设置里拉低分辨率，那样会糊。原理见 <a href="settings.html#display">配置说明 → 显示缩放</a>。</div>
-    </details>
-    <details>
-      <summary>找不到窗口，只有一个菜单栏图标</summary>
-      <div class="body">这就是菜单栏应用，没有 Dock 窗口。点菜单栏图标 →「打开主界面…」（⌘,），顶部切到「设置」。</div>
-    </details>
-    <details>
-      <summary>光标不跟着笔走</summary>
-      <div class="body">先看<b>菜单 → 光标基准屏</b>是不是「跟随光标」—— 那个模式下笔本来就不移动光标，只在光标所在那块屏上点击/拖拽/滚动（选中「平板那块屏」或某块屏，笔才会推着光标走）。已经是接管模式还不跟：打开「详细日志」，日志会列出笔的坐标、当前基准屏和系统光标的差值。差得明显 = 光标没跟上笔；差值为 0 却点不动 = 事件发出去了、系统没认。</div>
-    </details>
-    <details>
-      <summary>菜单显示「未检测到设备」</summary>
-      <div class="body">平板没接好，或不在 DP-in 模式。重新插线，看平板是否作为外接屏亮起。线必须是<b>全功能</b> USB-C 转 USB-C、直连 Mac 雷雳口。</div>
-    </details>
-    <details>
-      <summary>点击、滚动都正常，手指没反应</summary>
-      <div class="body">先按<a href="index.html#quickstart">安装步骤</a>安装平板模块 <code>mipad-dp-touch-module-v2.4.1.zip</code>、启用并使用热重启模块完成热重启，再重新连接 USB-C 或进入 DP-in。仅 App 无模块时笔映射与显示器设置可用，手指无效果。macOS 27.2 及以下由 App 模拟鼠标；macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。在「设备」查看当前运行方式，「手指触控」保持「自动 · 推荐」。<a href="index.html#touch">查看操作步骤</a>。</div>
-    </details>
-    <details>
-      <summary>滚动方向反了 / 太快太慢</summary>
-      <div class="body">「触控笔」页 →「滚动方向」选另一个；速度在滑条里调，可恢复默认。原生模式下这些选项只影响笔，手指由系统处理。默认「跟随系统」，一般不用动。</div>
-    </details>
-    <details>
-      <summary>接了第二块屏，笔只能在一块屏上用</summary>
-      <div class="body">笔是<b>绝对坐标</b>设备，App 把笔尖位置换算成<b>某一块屏</b>上的点 —— 换算到哪块屏由<b>菜单 → 光标基准屏</b>决定。默认「跟随光标」：笔不移动光标，光标在哪块屏（鼠标移过去）笔就在那块屏上生效；在菜单里选<b>平板那块屏</b>或<b>任意一块在线屏</b>，笔就接管光标、一比一铺到那块屏上，于是笔就能用到别的屏了。改完立即生效，不用重启；指定的屏被拔掉会自动退回「跟随光标」。</div>
-    </details>
-    <details>
-      <summary>多屏时想让笔上按一下换屏</summary>
-      <div class="body">把某一类手势绑成<b>切换屏幕</b>（「触控笔」页，常用「停住不动」——默认它绑的是右键菜单）。笔上按一下 = 光标基准屏换到<b>下一块</b>屏，顺序按桌面排列从左到右、到头绕回第一块，循环。只换笔的落点，不改任何屏的分辨率 / 排列 / 镜像；只接了一块屏时按了不动作。详见 <a href="settings.html#pen-input">配置说明 → 触控笔</a>。</div>
-    </details>
-    <details>
-      <summary>多屏时「显示缩放」整组变灰</summary>
-      <div class="body">未识别到平板屏幕（EDID/名字不匹配）。先确认列出的目标屏是平板，再勾选「允许管理未实测的显示器」操作。</div>
-    </details>
-    <details>
-      <summary>换过分辨率后笔的落点偏了</summary>
-      <div class="body">用<b>菜单里的「显示缩放」</b>切档会自动重算坐标基准，不用重启。如果是在系统设置里改的分辨率，回到 App 菜单随便切一档再看。</div>
-    </details>
-    <details>
-      <summary>什么都不对 / 想全面自检</summary>
-      <div class="body">用 ⌘, 打开设置窗口 →「诊断」，打开「详细日志」复现一次，再点右上「查看日志」看 <code>~/Library/Logs/MipadDPTouch.log</code>；「高级诊断 → 查看选项」里还有光标基准屏与判定时长。</div>
-    </details>
-  </div>
-
-  <div class="callout">
-    <b>权限重置命令</b>（更新后权限失效、且开关重开无效时用）
-    <p style="margin-top:8px"><code>tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch</code><br>
-    <code>tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch</code><br>
-    然后重启 App 重新走一遍分步授权。</p>
-  </div>
-</section>
-
-<section>
-  <h2>无头自检（脚本 / 排障用）</h2>
-  <p style="color:var(--muted);font-size:14.5px;max-width:780px">不进 GUI 交互，输出都在 <code>~/Library/Logs/MipadDPTouch.log</code>：</p>
-  <pre class="diag"><span class="c"># 1) 打印真实菜单树 + 认到哪块屏 + 有哪些 HiDPI 档（不改任何设置）</span>
-DPTOUCH_SELFTEST_MENU=exit "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"
-
-<span class="c"># 2) 真走一遍「显示缩放」菜单动作：切 1280×853 再切回 1704×1136</span>
-DPTOUCH_SELFTEST_DISPLAY=exit DPTOUCH_NO_ALERT=1 "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"
-
-<span class="c"># 3) 设置窗口: 控件树 + 布局质检 + 分步授权/首启引导自检</span>
-DPTOUCH_SELFTEST_WINDOW=exit DPTOUCH_NO_GUIDE=1 "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"</pre>
-  <p style="color:var(--muted);font-size:13.5px;margin-top:10px"><code>DPTOUCH_NO_ALERT=1</code> 让所有弹窗只写日志，脚本/无头跑不会挂住。</p>
-</section>
-
-<section class="more">
-  <p><b style="color:var(--ink)">还没装？</b>先看 <a href="index.html#quickstart">快速开始</a>；想改手感（判定时长、滚动方向、速度）在 <a href="settings.html">配置说明</a> 里逐项都有解释。</p>
-</section>
-
-</main>
-
-<footer>
-  <div class="wrap">
-    <div class="flinks">
-      <a href="index.html">首页</a>
-      <a href="tutorial.html">操作教程</a>
-      <a href="settings.html">配置说明</a>
-      <a href="faq.html">疑难解答</a>
-      <a href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+<div class="wrap reference">
+  <aside class="contents" aria-label="页内目录">
+    <div class="toc-title">本页目录</div>
+    <div class="toc-links">
+      <a href="#setup">安装与连接</a>
+      <a href="#stylus">笔与书写</a>
+      <a href="#fingers">手指与键盘</a>
+      <a href="#monitors">显示与多屏</a>
+      <a href="#maintain">更新与诊断</a>
     </div>
-    <p>Mipad DP Touch Enhanced · 疑难解答 · 遵循 MIT License</p>
+  </aside>
+  <div class="ref-content">
+    <div class="search-area" hidden>
+      <label class="search-bar"><svg class="i i-magnify" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 21l-5.2-5.2M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 0 1 15 0Z"/></svg>
+        <input type="search" id="query" aria-label="搜索常见问题" placeholder="试试「笔点不动」「HiDPI」…" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="round clear-query" aria-label="清空搜索" hidden><svg class="i i-close" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+      </label>
+      <div class="results" role="status" aria-live="polite"></div>
+    </div>
+    <div class="empty" hidden><h2>没找到匹配的问题</h2><p>试试「笔」「权限」或「缩放」等关键词，也可以<a href="settings.html">按设置分类查找</a>。</p></div>
+    <section id="setup" class="ref-section faq-group">
+      <h2>安装与连接</h2>
+      <details class="fold" id="detect" data-terms="连接 USB-C 雷雳 线材 DP-in 黑屏 没信号 连不上 不识别 检测不到设备">
+        <summary>菜单显示「未检测到设备」，先查哪里？</summary>
+        <div class="answer"><p>先确认平板进入 DP-in，并已显示 Mac 桌面。用支持视频和数据传输的全功能 USB-C 线直连 Mac，重新插拔后查看「设备」。如果能显示画面却收不到笔输入，再检查<a href="settings.html#permissions">输入监控权限</a>。</p></div>
+      </details>
+      <details class="fold" id="app-window" data-terms="Dock 找不到窗口 主界面">
+        <summary>为什么只有菜单栏图标，找不到窗口？</summary>
+        <div class="answer"><p>App 常驻菜单栏。点菜单栏图标，再选「打开主界面…」，或用快捷键 <kbd>⌘</kbd> + <kbd>,</kbd>。设置入口在窗口顶部。</p></div>
+      </details>
+      <details class="fold" id="root" data-terms="模块 包 免 Root 免刷机 条件 外接屏">
+        <summary>需要 Root 吗？只用笔要装模块吗？</summary>
+        <div class="answer"><p>只把平板当外接屏，连线并进入 DP-in 就行。只用笔手势、专业笔或显示器设置，安装 Mac App 即可。手指和官方悬浮键盘需要已 Root 的平板、KernelSU 和匹配模块。<a href="tutorial.html#module">核对安装条件</a>。</p></div>
+      </details>
+      <details class="fold" id="blocked" data-terms="打不开 已损坏 开发者 无法验证 签名">
+        <summary>首次打开安装包后被系统拦下怎么办？</summary>
+        <div class="answer"><p>项目使用 ad-hoc 签名。先核实安装包来自<a href="https://github.com/InYvn/mipad-dp-touch/releases">项目发布页</a>。把 App 拖进「应用程序」并尝试打开，再到「系统设置 → 隐私与安全性 → 安全性」找到这次拦截，选择「仍要打开」。详情见<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">安装指南</a>。</p></div>
+      </details>
+    </section>
+    <section id="stylus" class="ref-section faq-group">
+      <h2>笔与书写</h2>
+      <details class="fold" id="pen-click" data-terms="笔点不动 笔点了没反应 笔点不了 权限 左键">
+        <summary>笔能移动光标，为什么点了没反应？</summary>
+        <div class="answer"><p>打开 App 的「设置 → 权限」。按顺序完成「辅助功能」与「输入监控」，两项就绪后按提示重新启动应用。只连 DP-in 而没有运行 App 时，笔只能移动光标。</p></div>
+      </details>
+      <details class="fold" id="right-click" data-terms="右击 长按 右键 第二按键">
+        <summary>怎么用笔调出右键菜单？</summary>
+        <div class="answer"><p>默认在原地按住约 0.8 秒，<strong>抬笔时</strong>弹出右键菜单。按住后移动会变成拖拽。在「诊断 → 高级诊断 → 查看选项」可改为 0.6 秒或 1 秒，也能在「触控笔」里重新绑定动作。</p></div>
+      </details>
+      <details class="fold" id="drag" data-terms="拖拽 拖不动 划选 选中文字 快速滑动 滚动">
+        <summary>能点击、能翻页，为什么拖不动窗口或选不了文字？</summary>
+        <div class="answer"><p>拖窗口时把笔尖落在标题栏，先停约 0.25 秒再移动。要从落笔开始直接划选文字，请把「快速滑动」改为「拖拽 · 选中文字」。默认的快速滑动会滚动页面，点「恢复默认」就能切回。<a href="tutorial.html#s3">查看拖拽手势</a>。</p></div>
+      </details>
+      <details class="fold" id="sensitivity" data-terms="翻页 增益 太慢 跟随系统">
+        <summary>滚动的方向反了，或者速度太快，怎么调？</summary>
+        <div class="answer"><p>在「设置 → 触控笔」中切换滚动方向或调整速度滑条。默认跟随系统的自然滚动，随时可恢复。原生模式下，这两项只调整笔，手指由 macOS 处理。</p></div>
+      </details>
+      <details class="fold" id="pressure" data-terms="倾斜 画画 画笔 笔压 没有压感 没压感 专业笔未接管">
+        <summary>打开了专业笔模式，为什么还没有压感？</summary>
+        <div class="answer"><p>先看设备页的触控笔状态。如果提示「专业笔未接管」，说明还在用导航手势。确认笔接口已连接、输入桥接运行且权限就绪。接管成功后，仍需应用和选中的笔刷支持数位笔压感或倾斜。<a href="settings.html#pen-input">查看笔模式说明</a>。</p></div>
+      </details>
+    </section>
+    <section id="fingers" class="ref-section faq-group">
+      <h2>手指与键盘</h2>
+      <details class="fold" id="no-touch" data-terms="未检测到手指接口 手指没反应 触摸没反应 触屏没反应 手点不动 触摸失灵 触屏不灵 原生 多点 模块 Magisk">
+        <summary>笔能点击，手指触控没反应怎么办？</summary>
+        <div class="answer"><p>仅安装 App 不提供手指接口。先<a href="tutorial.html#module">检查平板模块 2.4.1</a>，确认启用、完成热重启，再重新连接或进入 DP-in。在「设备」查看当前模式，并把「手指触控」保持为「自动 · 推荐」。</p><p>macOS 27.0 至 27.2 使用兼容模式。27.3 及以上需到「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」完成引导，保持触控调节开启。安装 App 和完成系统引导的顺序不限。</p></div>
+      </details>
+      <details class="fold" id="correction" data-terms="手指 坐标偏移 触控偏移 触摸偏移 触控不准 点不准 错位 位置修正 EDID">
+        <summary>原生触控位置偏了，在哪里看 EDID 修正状态？</summary>
+        <div class="answer"><p>使用 App 和匹配模块时，macOS 27.3 及以上的原生模式会对已验证设备自动应用位置修正。到「显示器」查看实际状态和读回尺寸，退出 App 后恢复。请同时确认已完成「触控调节」引导。<a href="settings.html#display">查看显示器设置</a>。</p></div>
+      </details>
+      <details class="fold" id="keys" data-terms="F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Fn 亮度 音量 键盘 打字">
+        <summary>悬浮键盘的功能键怎么用？</summary>
+        <div class="answer"><p>稳定版里，单按 F7 到 F12 控制播放和音量。按住 Fn 再按 F1 到 F12 发送标准功能键。单按 F1 到 F6 的图标功能属于开发分支，稳定版 2.4.1 暂不包含。<a href="settings.html#keyboard">查看按键对照</a>。</p></div>
+      </details>
+      <details class="fold" id="zoom" data-terms="触控板 键盘 缩放控制器 缩放 放大 放大镜">
+        <summary>双指捏合时整个屏幕都放大了怎么办？</summary>
+        <div class="answer"><p>如果出现系统缩放控制器，检查「系统设置 → 无障碍 → 缩放 → 配合修饰键使用滚动手势缩放」。不需要这项功能时可关闭，改动会同时影响其他鼠标和触控板。使用原生触控时请保持「触控调节」开启。</p></div>
+      </details>
+    </section>
+    <section id="monitors" class="ref-section faq-group">
+      <h2>显示与多屏</h2>
+      <details class="fold" id="hidpi" data-terms="分辨率 发虚 模糊 HiDPI 缩放 字体 120Hz">
+        <summary>平板上的字太小，降低分辨率又很糊，怎么选？</summary>
+        <div class="answer"><p>在「显示器 → 更改…」选择 1704 × 1136 的 HiDPI 档，再点「应用」。这个档位按两倍绘制，像素仍与 3408 × 2272 面板对齐。<a href="settings.html#display">对比三个档位</a>。</p></div>
+      </details>
+      <details class="fold" id="cursor" data-terms="鼠标 跟随光标 绝对坐标 基准屏">
+        <summary>光标为什么不跟着笔尖走？</summary>
+        <div class="answer"><p>如果「光标基准屏」设为「跟随光标」，笔在当前鼠标所在的屏幕上操作。想让光标随笔移动，改选「平板那块屏」或指定一块在线屏幕。指定后仍不准，可在详细日志中查看笔尖和光标的坐标差。</p></div>
+      </details>
+      <details class="fold" id="multi" data-terms="基准屏 副屏 第二块屏">
+        <summary>接了多块屏幕，怎么让笔控制另一块屏？</summary>
+        <div class="answer"><p>笔按绝对坐标映射，一次控制一块屏幕。点菜单栏的「光标基准屏」，选目标屏，立即生效。拔掉指定屏幕后会退回「跟随光标」。</p></div>
+      </details>
+      <details class="fold" id="switch-display" data-terms="多屏 切换屏幕 快捷键 绑定">
+        <summary>能用笔尖手势一键换屏吗？</summary>
+        <div class="answer"><p>在「触控笔」中将一个手势绑定为「切换屏幕」。例如用「停住不动」，原先的右键动作就会被替换。每次完成手势，笔按桌面从左往右循环切换目标。只有一块屏时无动作，显示排列、镜像和分辨率保持不变。</p></div>
+      </details>
+      <details class="fold" id="disabled" data-terms="按钮 灰色 未识别 显示设置">
+        <summary>「显示缩放」整组变灰怎么办？</summary>
+        <div class="answer"><p>先确认 macOS 已检测到平板屏。若显示器的 EDID 或名称无法匹配，App 会限制管理。请核对目标屏，确认无误后再到高级诊断中查看「允许管理未实测的显示器」。</p></div>
+      </details>
+      <details class="fold" id="offset" data-terms="笔尖 坐标偏移 笔尖偏移 落点不准 笔不准">
+        <summary>换过分辨率后，笔的落点偏了怎么办？</summary>
+        <div class="answer"><p>从 App 的显示菜单切换档位时会重新计算坐标基准。如果刚在系统设置中修改过分辨率，回到 App 确认平板为目标，重新选择需要的显示档位并应用。</p></div>
+      </details>
+    </section>
+    <section id="maintain" class="ref-section faq-group">
+      <h2>更新与诊断</h2>
+      <details class="fold" id="updater" data-terms="自动检查更新 新版 检测">
+        <summary>怎么更新，需要每次都去 GitHub 下载吗？</summary>
+        <div class="answer"><p>菜单栏可以手动「检查更新…」，也可以启用自动检查。发现新版本后选择「下载并安装」，App 会校验下载、备份旧版本、替换并重新打开。失败时会尝试回滚。更新会访问网络，用户配置和日志保留在资源库中。</p></div>
+      </details>
+      <details class="fold" id="authorize" data-terms="权限重置命令 辅助功能 输入监控 tccutil 签名">
+        <summary>更新后输入失效了，怎样重新授权？</summary>
+        <div class="answer"><p>先退出并重新打开 App，查看「设置 → 权限」。在 macOS 中重新授予对应权限后，再重启 App。如果开关重开仍无效，可以退出 App 后在终端执行下方命令。它们会清除本应用的两项授权记录，之后需要重新走一遍授权引导。</p><div class="command"><pre><code>tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch
+tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch</code></pre><button hidden class="copy" type="button" aria-label="复制命令"><svg class="i i-copy" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h13v13H8zM16 4V3H3v13h1"/></svg><span>复制</span></button></div><p>重新打开 App，按界面提示依次完成辅助功能与输入监控授权。</p></div>
+      </details>
+      <details class="fold" id="log" data-terms="自检 报告 诊断 反馈">
+        <summary>去哪里看详细日志？</summary>
+        <div class="answer"><p>用 <kbd>⌘</kbd> + <kbd>,</kbd> 打开主界面，进「设置 → 诊断」。打开「详细日志」，复现一次，再点「查看日志」。文件路径为 <code>~/Library/Logs/MipadDPTouch.log</code>。分享前请先检查并隐去个人信息，排查结束后可关闭详细日志。</p></div>
+      </details>
+      <details class="fold" id="checks" data-terms="无头自检 脚本 控件树 命令行 调试">
+        <summary>如何在终端运行自检？</summary>
+        <div class="answer"><p>以下命令假定 App 已安装在「应用程序」中。按需逐条执行，查看 <code>~/Library/Logs/MipadDPTouch.log</code>。添加 <code>DPTOUCH_NO_ALERT=1</code> 可将弹窗内容写入日志。</p>
+          <h3>读取菜单、识别到的屏幕与 HiDPI 模式</h3>
+          <div class="command"><pre><code>DPTOUCH_SELFTEST_MENU=exit "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"</code></pre><button hidden class="copy" type="button" aria-label="复制命令"><svg class="i i-copy" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h13v13H8zM16 4V3H3v13h1"/></svg><span>复制</span></button></div>
+          <h3>检查设置窗口布局、权限和首次引导</h3>
+          <div class="command"><pre><code>DPTOUCH_SELFTEST_WINDOW=exit DPTOUCH_NO_GUIDE=1 "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"</code></pre><button hidden class="copy" type="button" aria-label="复制命令"><svg class="i i-copy" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h13v13H8zM16 4V3H3v13h1"/></svg><span>复制</span></button></div>
+          <h3>测试实际显示档位切换</h3>
+          <p><strong>这条命令会改变显示模式。</strong>确认已保存工作并连接目标平板，再执行。它会先切换到 1280 × 853，再尝试切到 1704 × 1136。运行完请核对当前档位。</p>
+          <div class="command"><pre><code>DPTOUCH_SELFTEST_DISPLAY=exit DPTOUCH_NO_ALERT=1 "/Applications/Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"</code></pre><button hidden class="copy" type="button" aria-label="复制命令"><svg class="i i-copy" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h13v13H8zM16 4V3H3v13h1"/></svg><span>复制</span></button></div>
+          <p>若只想查看当前状态，使用第一条命令即可。</p></div>
+      </details>
+    </section>
+  </div>
+</div>
+<section class="wrap next">
+  <h2>还有问题？</h2>
+  <a class="pill outline" href="https://github.com/InYvn/mipad-dp-touch/issues">前往 GitHub 反馈 <svg class="i i-out" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+</section>
+</main>
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot-content">
+      <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+      <div class="foot-links">
+        <a href="tutorial.html#quickstart">安装指南</a>
+        <a href="settings.html">配置说明</a>
+        <a href="faq.html">常见问题</a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/releases">所有版本 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/issues">反馈问题 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </div>
+    </div>
+    <div class="credits">
+      <span>InYvn  ·  <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a>  ·  独立开源项目</span>
+      <a href="#main-content">回到顶部 <svg class="i i-up" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
+    </div>
   </div>
 </footer>
-
 </body>
 </html>

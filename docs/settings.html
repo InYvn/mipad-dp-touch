@@ -1,315 +1,224 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" href="favicon.ico?v=2.4.1-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.4.1-site1">
-<meta name="theme-color" content="#0b0d10">
-<title>配置说明 — Mipad DP Touch Enhanced</title>
-<meta name="description" content="Mipad DP Touch Enhanced 各配置项的作用：按键绑定（轻点 / 快速滑动 / 停住再滑 / 停住不动）、滚动方向与速度、显示缩放、运行与日志、高级选项。">
-<style>
-  :root {
-    --bg: #0d0f12;
-    --bg-raised: #14171c;
-    --ink: #e8eaee;
-    --muted: #9aa1ad;
-    --border: #262b33;
-    --accent: #ff6900;
-    --accent-soft: rgba(255, 105, 0, .12);
-    --good: #4cc38a;
-    --mono: "SF Mono", ui-monospace, Menlo, monospace;
-    --sans: -apple-system, "PingFang SC", "Segoe UI", "Noto Sans SC", sans-serif;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body { background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.7; font-size: 15.5px; -webkit-font-smoothing: antialiased; }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  code { font-family: var(--mono); font-size: .88em; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; }
-  .wrap { max-width: 880px; margin: 0 auto; padding: 0 24px; }
-
-  nav { position: sticky; top: 0; z-index: 10; background: rgba(13,15,18,.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
-  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); }
-  nav .brand img { width: 26px; height: 26px; }
-  nav .links { display: flex; gap: 20px; font-size: 14px; }
-  nav .links a { color: var(--muted); }
-  nav .links a:hover { color: var(--ink); text-decoration: none; }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 640px) { nav .links { display: none; } }
-
-  header.page { padding: 52px 0 30px; }
-  .kicker { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
-  h1 { font-size: clamp(26px, 5vw, 36px); font-weight: 700; letter-spacing: -.01em; }
-  .lead { color: var(--muted); margin-top: 10px; max-width: 680px; }
-
-  section { padding: 34px 0; border-top: 1px solid var(--border); }
-  h2 { font-size: 20px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: baseline; gap: 12px; }
-  h2 .where { font-family: var(--mono); font-size: 12px; color: var(--muted); font-weight: 400; letter-spacing: .05em; }
-  h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; color: var(--ink); }
-  p, li { color: var(--muted); font-size: 14.5px; }
-  p b, li b, .mark { color: var(--ink); }
-  p .hi, li .hi { color: var(--accent); }
-
-  .item { display: grid; grid-template-columns: 220px 1fr; gap: 18px; padding: 16px 0; border-top: 1px solid var(--border); }
-  .item:first-of-type { border-top: none; }
-  @media (max-width: 640px) { .item { grid-template-columns: 1fr; gap: 4px; } }
-  .item .name { font-weight: 600; font-size: 15px; }
-  .item .name small { display: block; font-family: var(--mono); font-size: 11px; color: #6b7280; font-weight: 400; margin-top: 2px; letter-spacing: .04em; }
-  .item .desc { font-size: 14.5px; }
-  .item .desc p { margin-bottom: 6px; }
-  .item .desc .good { color: var(--good); }
-
-  .why { margin-top: 10px; padding: 14px 18px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-raised); font-size: 13.5px; }
-  .why .tag { display: inline-block; font-family: var(--mono); font-size: 11px; color: var(--accent); margin-bottom: 4px; letter-spacing: .1em; }
-  .why p { font-size: 13.5px; }
-
-  .opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .opt { font-size: 12.5px; font-family: var(--mono); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-  .opt.rec { border-color: rgba(255,105,0,.4); color: var(--accent); background: var(--accent-soft); }
-
-  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 14px; }
-  th, td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-size: 12.5px; font-weight: 600; }
-  td b { color: var(--ink); }
-  td.rec { color: var(--accent); }
-
-  .tip { margin-top: 14px; padding: 14px 18px; border-radius: 10px; border: 1px solid rgba(255,105,0,.3); background: var(--accent-soft); font-size: 14px; }
-  .tip b { color: var(--accent); }
-  .tip p { color: var(--ink); font-size: 14px; }
-
-  footer { padding: 40px 0 60px; border-top: 1px solid var(--border); text-align: center; font-size: 13.5px; color: #6b7280; }
-  footer a { color: var(--muted); border-bottom: 1px dotted var(--muted); }
-  section[id] { scroll-margin-top: 120px; }
-  code { overflow-wrap: anywhere; }
-  .flinks { flex-wrap: wrap; }
-  .brand .badge { margin-left: 0; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(255,105,0,.3); white-space: nowrap; }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 900px) {
-    nav .wrap { height: auto; min-height: 58px; flex-wrap: wrap; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
-    nav .links { display: flex; width: 100%; justify-content: space-between; gap: 10px; font-size: 13px; }
-    nav .links a.gh { padding: 0; background: none; border: none; }
-  }
-  @media (max-width: 480px) { nav .brand { font-size: 14px; gap: 6px; } h2 { flex-wrap: wrap; } }
- .shot { margin: 24px 0 0; } .shot img { display:block; width:100%; border:1px solid var(--border); border-radius:16px; } .shot figcaption { margin-top:10px; text-align:center; color:var(--muted); font-size:13px; } .desc { min-width:0; overflow-x:auto; }
-</style>
-<link rel="stylesheet" href="site.css?v=site-motion-1">
-<script defer src="site.js?v=site-motion-1"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#faf9f7">
+<title>配置说明 · Mipad DP Touch Enhanced</title>
+<meta name="description" content="按页浏览设备工作台、扩展、HiDPI 显示缩放、原生触控、触控笔、悬浮键盘、权限和诊断。">
+<meta property="og:title" content="配置说明 · Mipad DP Touch Enhanced">
+<meta property="og:description" content="按页浏览设备工作台、扩展、HiDPI 显示缩放、原生触控、触控笔、悬浮键盘、权限和诊断。">
+<meta property="og:image" content="https://inyvn.github.io/mipad-dp-touch/assets/studio/share.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css?v=afterglow-2">
+<script defer src="site.js?v=afterglow-2"></script>
 </head>
-<body>
+<body class="settings">
 <a class="skip-link" href="#main-content">跳到正文</a>
-
-<nav aria-label="主导航">
-  <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.4.1-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
-    <div class="links">
-      <a href="index.html">首页</a>
+<nav class="nav" aria-label="主导航">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+    <button type="button" class="menu-button round" aria-expanded="false" aria-controls="nav-pages" aria-label="展开导航"><svg class="i i-menu" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18M3 16h18"/></svg><svg class="i i-close" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    <div class="pages" id="nav-pages">
+      <a href="index.html">产品介绍</a>
       <a href="tutorial.html">操作教程</a>
-      <a class="now" aria-current="page" href="settings.html">配置说明</a>
-      <a href="faq.html">疑难解答</a>
-      <a class="gh" href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+      <a aria-current="page" href="settings.html">配置说明</a>
+      <a href="faq.html">常见问题</a>
+    </div>
+    <div class="nav-links">
+      <a class="repo" href="https://github.com/InYvn/mipad-dp-touch">GitHub <svg class="i i-out" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      <a class="pill compact" href="tutorial.html#quickstart">快速开始</a>
     </div>
   </div>
 </nav>
-
-<header class="page">
-  <div class="wrap">
-    <div class="kicker">配置说明</div>
-    <h1>每个设置项是干什么的</h1>
-    <p class="lead">窗口顶部是「设备 / 扩展 / 设置」三个入口；进入设置后，左侧分为通用、外观、显示器、手指触控、触控笔、悬浮键盘、权限、诊断八类。菜单栏与窗口共用配置，自动保存在 <code>~/Library/Application Support/MipadDPTouch/config.json</code>。</p>
-  </div>
+<main id="main-content">
+<header class="guide-head wrap">
+  <div class="eyebrow">配置说明</div>
+  <h1>把设备调到顺手。</h1>
+  <div class="head-row"><p>点菜单栏图标，选择「打开主界面…」。顶部可以切换设备、扩展和设置。下文以稳定版 2.4.1 为主，部分截图与当前版本略有不同。</p><a class="text-link" href="tutorial.html#quickstart">首次安装 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
 </header>
-
-<main class="wrap" id="main-content">
-
-<section id="device">
-  <h2>设备 <span class="where">设备工作台</span></h2>
-  <div class="item">
-    <div class="name">连接关系<small>LINK</small></div>
-    <div class="desc"><p>Mac 与平板的示意图居中显示，上方一行写明「显示连接正常 / 未识别到显示连接」和当前链路（USB-C · DisplayPort）。左侧主机按本机家族绘制：MacBook 是笔记本，iMac 是一体机；Mac mini / Mac Studio / Mac Pro 本身没有内建屏，只画机身，平板可以作为它们唯一的显示器。名称只写家族名。右侧状态点同时反映输入桥接是否在跑。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">三项独立状态<small>DISPLAY · TOUCH · PEN</small></div>
-    <div class="desc"><p>示意图下方并排列出显示器、手指触控、触控笔：显示器给出当前分辨率，手指触控与触控笔各自给出「系统原生处理 / 应用兼容模拟 / 未检测到」。点任意一项直接跳到对应设置页。手指与笔互不依赖，只接一种也能用。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">直达入口<small>SHORTCUTS</small></div>
-    <div class="desc"><p>右上「设备配置」进通用页；底部「系统权限」进权限页；标题下的说明只在需要时提示「可独立使用，无需同时配置」。</p></div>
-  </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-overview.png?v=2.4.1-site1" alt="设备工作台" width="1960" height="1456"><figcaption>设备工作台</figcaption></figure>
-</section>
-
-<section id="extensions">
-  <h2>扩展 <span class="where">插件与第三方工具</span></h2>
-  <div class="item">
-    <div class="name">筛选与分组<small>FILTERS</small></div>
-    <div class="desc"><p>页面上方是「全部 / 已安装 / 第三方工具」三个筛选，下面是「已安装」「可探索的插件」「第三方工具」三组，数量写在标题旁。每行是 54pt 图标 + 名称 + 品牌 + 一句说明 + 状态。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">插件操作<small>PLUGINS</small></div>
-    <div class="desc">
-      <p>已安装的插件给「打开 / 收起」「更新」和行尾「⋯」菜单（项目主页、卸载）；未安装的给「安装」和项目主页入口。插件从 GitHub Release 现场下载并校验发版正文里的 SHA256，卸载会删除插件目录。</p>
-      <p>插件跑在 App 进程内，不额外产生 Dock 图标或菜单栏入口。TouchBar 跟随前台 App，可拖动、吸附侧边、调透明度。</p>
+<div class="wrap reference">
+  <aside class="contents" aria-label="页内目录">
+    <div class="toc-title">本页目录</div>
+    <div class="toc-links">
+      <a href="#device">设备工作台</a>
+      <a href="#extensions">扩展</a>
+      <a href="#general">通用与外观</a>
+      <a href="#display">显示器</a>
+      <a href="#touch">手指触控</a>
+      <a href="#pen-input">触控笔</a>
+      <a href="#keyboard">悬浮键盘</a>
+      <a href="#permissions">权限</a>
+      <a href="#bridge">诊断</a>
+      <a href="#privacy">隐私与卸载</a>
     </div>
-  </div>
-  <div class="item">
-    <div class="name">第三方工具<small>TOOLS</small></div>
-    <div class="desc"><p>只提供官方入口，不打包、不镜像、不静默安装。例如 DpinWindow：平板侧预览 DP-in 画面；小米互联服务：跨端文件互传与桌面共享。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-plugins.png?v=2.4.1-site1" alt="扩展页" width="1960" height="1456"><figcaption>扩展</figcaption></figure>
-</section>
+  </aside>
+  <div class="ref-content">
+    <section id="device" class="ref-section">
+      <h2>设备工作台</h2>
+      <p class="ref-intro">从菜单栏图标打开主界面，点顶部「设备」。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>看连接</dt><dd>工作台按当前 Mac 的机型显示设备。平板能显示画面，说明 DP-in 显示链路已连接。桥接状态显示在右上角，两者可以独立工作。</dd></div>
+          <div><dt>看输入</dt><dd>「显示器」列出当前显示模式。「手指触控」和「触控笔」分别报告各自的接管状态。只有笔或只有手指接口都可以使用。</dd></div>
+          <div><dt>进入设置</dt><dd>点三项状态中的任意一项，直接打开对应设置。右上「设备配置」进入通用页，底部「系统权限」检查授权。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/studio/workbench-light.webp" aria-label="放大设备工作台截图"><img src="assets/studio/workbench-light.webp" width="1960" height="1456" alt="设备工作台" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>新版界面预览 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section id="general">
-  <h2>设置 · 通用与外观 <span class="where">启动、连接行为与界面主题</span></h2>
-  <div class="item">
-    <div class="name">启动与连接<small>STARTUP</small></div>
-    <div class="desc"><p><b>开机启动</b>登录 macOS 后在后台就绪，状态以系统登录项为准；<b>自动启用桥接</b>决定打开 App 时是否直接开始转发；<b>保持唤醒</b>在平板接入期间阻止显示器休眠；<b>断开锁屏</b>在平板拔掉后锁定 Mac。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">软件更新<small>UPDATE</small></div>
-    <div class="desc"><p>可开关自动检查，也可手动「检查更新」。有更新时下载 → 校验 SHA256 → 退出 → 替换 App（旧版先备份，失败回滚）→ 重新打开。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">外观<small>APPEARANCE</small></div>
-    <div class="desc"><p>跟随系统 / 浅色 / 深色三张卡片，选中即时应用到整个窗口，并记住选择。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-general.png?v=2.4.1-site1" alt="通用设置" width="1960" height="1456"><figcaption>通用</figcaption></figure>
-  <figure class="shot"><img loading="lazy" src="assets/settings-appearance.png?v=2.4.1-site1" alt="外观设置" width="1960" height="1456"><figcaption>外观</figcaption></figure>
-</section>
+    </section>
+    <section id="extensions" class="ref-section">
+      <h2>扩展</h2>
+      <p class="ref-intro">管理插件，查找适合平板使用的工具。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>查找和安装</dt><dd>按「全部」「已安装」或「第三方工具」筛选。插件从项目的 GitHub Releases 下载并核对 SHA-256。只安装来源可信的插件，它们会在 App 进程里运行。</dd></div>
+          <div><dt>已安装的插件</dt><dd>用「打开 / 收起」切换面板，「更新」获取新版本，行尾的「⋯」可打开项目主页或卸载。TouchBar 可以跟随前台应用、拖动吸附和调整透明度。卸载前先备份 TouchCanvas 笔记与附件。</dd></div>
+          <div><dt>第三方工具</dt><dd>这里提供官方入口，包括在平板侧预览 DP-in 的 DpinWindow 和用于文件互传、桌面共享的小米互联服务。下载和安装由你决定。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-plugins.png" aria-label="放大扩展截图"><img src="assets/settings-plugins.png" width="1960" height="1456" alt="扩展" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>扩展 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section id="display">
-  <h2>设置 · 显示器 <span class="where">分辨率、笔的光标基准屏与位置修正</span></h2>
-  <div class="item">
-    <div class="name">HiDPI 缩放<small>HIDPI</small></div>
-    <div class="desc">
-      <p>平板面板原生 <b>3408×2272</b>（13.3″、308 ppi）。按 1x 直接送信号时逻辑 PPI ≈ 308，字比 MacBook Air 小 2.4 倍 —— 这就是「字太小」那档。<b>直接拉低分辨率会糊</b>：帧缓冲小于面板原生，平板要自己放大。</p>
-      <p>正确做法是切到系统已经生成好的 <b>HiDPI 档</b>（按 2x 渲染、再 1:1 送面板，保持面板原生像素输出）：</p>
-      <table>
-        <tr><th>档位</th><th>UI 看起来</th><th>帧缓冲（真实信号）</th><th>逻辑 PPI</th><th>锐度</th></tr>
-        <tr><td class="rec"><b>1704×1136</b> @120Hz</td><td>字大了一档，刚好顺手</td><td>3408×2272（= 面板原生，1:1）</td><td>≈154</td><td class="rec">最锐，零放大</td></tr>
-        <tr><td><b>1280×853</b> @120Hz</td><td>字更大</td><td>2560×1706</td><td>≈116</td><td>被平板放大 1.33x，略软</td></tr>
-        <tr><td>3408×2272 1x（原状）</td><td>字极小</td><td>3408×2272</td><td>≈308</td><td>1:1 但几乎没法读</td></tr>
-      </table>
-    </div>
-  </div>
-  <div class="item">
-    <div class="name">更改分辨率<small>DISPLAY MODES</small></div>
-    <div class="desc"><p>「屏幕输出」面板显示当前逻辑分辨率、HiDPI 与刷新率摘要。点「更改…」打开独立模式面板，选择档位后点「应用」才切换；笔坐标基准随之更新。显示设置无需平板模块。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">笔的光标基准屏<small>TARGET SCREEN</small></div>
-    <div class="desc"><p>右侧选择和其它页同款：显示当前目标，点开是分组菜单（自动 / 各在线屏幕）。也可以点下方屏幕排列图里的屏幕，或用菜单栏切换，或把「切换屏幕」绑到笔手势。这里只改变笔的落点。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">位置修正<small>POSITION</small></div>
-    <div class="desc"><p>App + 模块的原生模式下，已验证设备默认自动应用位置修正（B），面板里显示实际状态与读回尺寸；退出 App 后恢复。开关关闭时保留现有手动策略。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-display.png?v=2.4.1-site1" alt="显示器设置" width="1960" height="1456"><figcaption>显示器</figcaption></figure>
-</section>
+    </section>
+    <section id="general" class="ref-section">
+      <h2>通用与外观</h2>
+      <p class="ref-intro">管理后台运行、连接行为和界面主题。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>启动与连接</dt><dd>「开机启动」让 App 随登录启动，是否生效以 macOS 登录项为准。「自动启用桥接」控制打开 App 时是否开始转发输入。</dd></div>
+          <div><dt>唤醒与锁屏</dt><dd>「保持唤醒」在连接平板期间阻止显示器休眠。「断开锁屏」会在拔掉平板时锁定 Mac。</dd></div>
+          <div><dt>软件更新</dt><dd>可开关自动检查，也可以在菜单栏手动检查。更新时下载并校验安装包，备份现有 App，再替换并重新打开。失败时会尝试回滚。</dd></div>
+          <div><dt>外观</dt><dd>可以跟随系统，也可以固定为浅色或深色。选择后立即应用到整个窗口，下次打开时保留。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-general.png" aria-label="放大通用与外观截图"><img src="assets/settings-general.png" width="1960" height="1456" alt="通用与外观" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>通用 · 点按放大</figcaption></figure><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-appearance.png" aria-label="放大外观截图"><img src="assets/settings-appearance.png" width="1960" height="1456" alt="外观" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>外观 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section id="touch">
-  <h2>设置 · 手指触控 <span class="where">触控方式与接口</span></h2>
-  <div class="item">
-    <div class="name">触控方式<small>TOUCH MODE</small></div>
-    <div class="desc"><p>用原生分段控件选择「自动 · 推荐」「原生触控」「兼容模拟」。默认按系统版本与触摸接口选路：macOS 27.2 及以下模拟鼠标，27.3 及以上优先系统原生；笔继续使用 App 映射。下方一行报告当前实际路径与原因。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">接收触摸接口<small>ENHANCED</small></div>
-    <div class="desc"><p>接口接入开关，默认开启。关闭后只认笔接口（与 1.1 行为相同），用于排查或只想要笔的场景；不修改系统手指手势。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">系统触控设置<small>SYSTEM TOUCH</small></div>
-    <div class="desc"><p>macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-touch.png?v=2.4.1-site1" alt="手指触控设置" width="1960" height="1456"><figcaption>手指触控</figcaption></figure>
-</section>
+    </section>
+    <section id="display" class="ref-section">
+      <h2>显示器</h2>
+      <p class="ref-intro">无需平板模块。先确认选中的是平板，再更改显示模式。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>更改分辨率</dt><dd>在「屏幕输出」查看当前的逻辑分辨率、HiDPI 和刷新率。点「更改…」，选好档位再点「应用」，笔的坐标基准随之更新。</dd></div>
+          <div><dt>光标基准屏</dt><dd>默认「跟随光标」沿用鼠标所在屏幕。选择「平板那块屏」或点排列图中的在线屏幕，笔即可按绝对坐标控制该屏。也能用菜单栏或笔手势换屏。</dd></div>
+          <div><dt>位置修正</dt><dd>macOS 27.3 及以上使用 App 和模块的原生模式时，已验证设备默认自动应用位置修正（B）。这里显示实际状态和读回尺寸，退出 App 后恢复。关闭自动修正可沿用手动策略。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-display.png" aria-label="放大显示器截图"><img src="assets/settings-display.png" width="1960" height="1456" alt="显示器" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>显示器 · 点按放大</figcaption></figure></div>
+      </div>
+      <h3>想让字变大，又保持清晰？</h3>
+      <p>这块 13.3 英寸屏的原生分辨率为 3408 × 2272。建议先试 1704 × 1136 的 HiDPI 档，界面按两倍绘制，输出仍能对齐面板像素。以当前系统实际列出的档位为准。</p>
+      <div class="table-rail" tabindex="0" role="region" aria-label="三种显示档位对照">
+        <table><thead><tr><th>显示档位</th><th>帧缓冲</th><th>逻辑 PPI</th><th>阅读感受</th></tr></thead>
+        <tbody>
+          <tr><th>1704 × 1136 · 120 Hz</th><td>3408 × 2272</td><td>约 154</td><td>像素 1:1，清晰易读</td></tr>
+          <tr><th>1280 × 853 · 120 Hz</th><td>2560 × 1706</td><td>约 116</td><td>字更大，放大后略软</td></tr>
+          <tr><th>3408 × 2272 · 1×</th><td>3408 × 2272</td><td>约 308</td><td>像素 1:1，字很小</td></tr>
+        </tbody></table>
+      </div>
+    </section>
+    <section id="touch" class="ref-section">
+      <h2>手指触控</h2>
+      <p class="ref-intro">需要匹配的平板模块。<a href="tutorial.html#module">安装前先确认条件</a>。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>选择触控方式</dt><dd>默认使用「自动 · 推荐」。macOS 27.0 至 27.2 使用「兼容模拟」，可控制指针和双指滚动。27.3 及以上优先「原生触控」，让系统处理多点手势。实际模式和选择原因显示在选项下方。</dd></div>
+          <div><dt>接收触摸接口</dt><dd>默认开启。只想用笔或排查问题时，可以关闭 App 对手指接口的接收。系统里的手势设置会保留。</dd></div>
+          <div><dt>完成系统引导</dt><dd>macOS 27.3 及以上，在「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」完成引导，保持触控调节开启。安装或打开 App 的顺序不影响这一步。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-touch.png" aria-label="放大手指触控截图"><img src="assets/settings-touch.png" width="1960" height="1456" alt="手指触控" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>手指触控 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section id="pen-input">
-  <h2>设置 · 触控笔 <span class="where">导航交互 / 专业笔模式与手势绑定</span></h2>
-  <div class="item">
-    <div class="name">输入模式<small>PEN MODE</small></div>
-    <div class="desc">
-      <p>两张图示卡片二选一：<b>导航交互</b>（点击、拖拽、滚动，适合日常桌面）或<b>专业笔模式</b>（压感、倾斜与精细书写，适合绘画和笔记）。切换即时生效。</p>
-      <p>专业笔需要可独占的受支持笔接口。选了专业笔但引擎还没接管时，会明确显示「<b>专业笔未接管，已回退至导航交互</b>」——此时手势仍可修改；真正接管后，下方手势区变灰停用，避免改了不生效。</p>
-    </div>
-  </div>
-  <div class="item">
-    <div class="name">手势绑定<small>BINDINGS</small></div>
-    <div class="desc">
-      <p>每行右侧显示当前动作和折叠箭头，点开是按语义分组的菜单：<b>指针与点击</b>（左键 / 右键 / 中键 / 双击）、<b>滚动与拖拽</b>、<b>键盘与导航</b>（空格键 / 返回 / 切换屏幕）、<b>停用</b>。当前项带勾选；点右上角「恢复默认」恢复默认绑定。</p>
-      <table>
-        <tr><th>手势</th><th>怎么算</th><th>默认动作</th></tr>
-        <tr><td class="rec"><b>轻点</b></td><td>笔尖点一下就走</td><td>左键单击</td></tr>
-        <tr><td><b>快速滑动</b></td><td>一笔划过去（位移 ≥ 12px）</td><td>滚动翻页</td></tr>
-        <tr><td><b>停住再滑</b></td><td>笔尖先停住一小会儿，然后再划</td><td>拖拽 · 移动窗口</td></tr>
-        <tr><td><b>停住不动</b></td><td>笔尖停住又没划走，抬手时算</td><td>右键菜单</td></tr>
-      </table>
-      <p style="margin-top:10px">同一个「拖拽」在两个手势下叫法不同 —— 绑在<b>快速滑动</b>上叫<b>「拖拽 · 选中文字」</b>（起手就划，快进快出划选一段），绑在<b>停住再滑</b>上叫<b>「拖拽 · 移动窗口」</b>（先按住在挪）。每类手势只列可用动作（轻点没有位移，就绑不了滚动和拖拽）。</p>
-      <p><b>切换屏幕</b> = 把光标基准屏换到<b>下一块</b>在线屏，顺序按桌面排列从左到右、到头绕回第一块；只换笔的落点，不改任何屏的分辨率 / 排列 / 镜像。</p>
-    </div>
-  </div>
-  <div class="item">
-    <div class="name">滚动方向与速度<small>SCROLL</small></div>
-    <div class="desc"><p>方向用原生分段控件切换，默认<b>跟随系统</b>（跟「系统设置 → 鼠标/触控板 → 自然滚动」走）；速度用滑条选择并显示具体倍率，可恢复默认。原生模式下这两项只影响笔。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-gestures.png?v=2.4.1-site1" alt="触控笔设置" width="1960" height="1456"><figcaption>触控笔</figcaption></figure>
-</section>
+    </section>
+    <section id="pen-input" class="ref-section">
+      <h2>触控笔</h2>
+      <p class="ref-intro">切换导航和专业笔模式，按使用习惯分配手势。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>导航交互</dt><dd>用笔点击、滚动和拖拽。展开手势旁的菜单，可选择左键、右键、中键、双击、滚动、拖拽、空格、返回、切换屏幕或停用。各手势只显示适用动作，点「恢复默认」可重置。</dd></div>
+          <div><dt>专业笔模式</dt><dd>需要可独占的受支持笔接口，以及接收压感和倾斜的应用与笔刷。接管成功后，导航手势区停用。如果提示「专业笔未接管，已回退至导航交互」，仍可按原来的手势操作。</dd></div>
+          <div><dt>滚动方向与速度</dt><dd>默认跟随系统的「自然滚动」。在触控笔页选择方向，用滑条调整速度或恢复默认。使用原生手指触控时，这两项只影响笔。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-gestures.png" aria-label="放大触控笔截图"><img src="assets/settings-gestures.png" width="1960" height="1456" alt="触控笔" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>触控笔 · 点按放大</figcaption></figure></div>
+      </div>
+      <h3>默认手势</h3>
+      <div class="table-rail" tabindex="0" role="region" aria-label="笔手势对照">
+        <table><thead><tr><th>手势</th><th>笔尖动作</th><th>默认结果</th></tr></thead>
+          <tbody>
+            <tr><th>轻点</th><td>点一下就抬起</td><td>左键单击</td></tr>
+            <tr><th>快速滑动</th><td>直接划过，位移至少 12 px</td><td>滚动翻页</td></tr>
+            <tr><th>停住再滑</th><td>停留约 0.25 秒再移动</td><td>拖拽窗口</td></tr>
+            <tr><th>停住不动</th><td>停留约 0.8 秒再抬笔</td><td>右键菜单</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>想直接划选文字，可以把「快速滑动」改为「拖拽 · 选中文字」。想移动窗口，保留「停住再滑」的拖拽动作。判定时长在「诊断 → 高级诊断 → 查看选项」里调整。</p>
+      <p>绑定「切换屏幕」后，每次完成对应手势，笔的落点会按桌面从左到右循环换屏。分辨率、排列和镜像保持原样。</p>
+      <a href="tutorial.html#s1" class="text-link">看四个手势的操作过程 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </section>
+    <section id="keyboard" class="ref-section">
+      <h2>悬浮键盘</h2>
+      <p class="ref-intro">官方悬浮键盘通过平板模块接入 Mac。以下按稳定版 2.4.1 说明。</p>
+      <div class="doc-row">
+        <dl><div><dt>触控板</dt><dd>可在「悬浮键盘 → 滚动」开启平滑滚动。和第三方平滑滚动工具同时启用可能造成叠加，请只选一个。</dd></div></dl>
 
-<section id="permissions">
-  <h2>设置 · 权限 <span class="where">只做一次</span></h2>
-  <div class="item">
-    <div class="name">权限授权<small>PERMISSIONS</small></div>
-    <div class="desc">
-      <p>按顺序完成辅助功能与输入监控授权，窗口自动更新状态；两项都完成后出现「重新启动应用」。</p>
-      <p>① <b>辅助功能</b>：允许合成点击与拖拽 —— <span class="hi">不开，笔能移光标但点了没反应</span>。</p>
-      <p>② <b>输入监控</b>：读取平板的原始数据 —— <span class="hi">不开，收不到任何笔事件</span>。</p>
-    </div>
-  </div>
-  <div class="item">
-    <div class="name">授权后重启<small>TCC</small></div>
-    <div class="desc">
-      <p>macOS 的权限判定发生在<b>进程启动时</b>，授权后点「重新启动应用」才生效。</p>
-      <div class="tip"><p><b>更新 App 后权限失效？</b> 本 App 是 ad-hoc 签名，按代码哈希记身份，重新打包哈希必变 —— 关掉开关再开没用。终端重置再重启：<code>tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch</code> + <code>tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch</code>。</p></div>
-    </div>
-  </div>
-<figure class="shot"><img loading="lazy" src="assets/settings-permissions.png?v=2.4.1-site1" alt="权限设置" width="1960" height="1456"><figcaption>权限</figcaption></figure>
-</section>
+      </div>
+      <dl class="keymap">
+      <div><dt>双指滚动</dt><dd>上下翻页</dd></div>
+      <div><dt>双指轻点、左右滑、捏合</dt><dd>右键、上一页或下一页、缩小或放大</dd></div>
+      <div><dt>三指上滑、下滑</dt><dd>调度中心、App Exposé</dd></div>
+      <div><dt>三指左滑、右滑</dt><dd>切换桌面或全屏应用，需要至少两个桌面空间</dd></div>
+      <div><dt>三指轻点、长按后拖动</dt><dd>查询与数据检测、拖移窗口或对象</dd></div>
+      <div><dt>从右边缘双指左滑</dt><dd>通知中心，需要 App 正在运行</dd></div>
+      <div><dt>F7、F8、F9</dt><dd>上一首、播放或暂停、下一首</dd></div>
+      <div><dt>F10、F11、F12</dt><dd>静音、减小音量、增大音量</dd></div>
+      <div><dt>Fn + F1 至 F12</dt><dd>标准功能键 F1 至 F12</dd></div>
+      </dl>
+      <p>稳定版尚不支持单按 F1 至 F6 的图标功能。开发分支配合 2.4.2-test4 或 test5 双接口模块可试用亮度、麦克风、截屏、Siri 和勿扰。请先阅读<a href="https://github.com/InYvn/mipad-dp-touch/blob/36414c2e1c17941a950a00d10c68713cba5b35ec/tablet/README.md">开发版模块说明</a>，拔线安装并按提示热重启，等模块准备好再接线。固件不直接上报时可在源码版「查看功能键」里检查 Fn 备用方式。</p>
+    </section>
+    <section id="permissions" class="ref-section">
+      <h2>权限</h2>
+      <p class="ref-intro">首次使用时，按引导依次完成两项授权。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>辅助功能</dt><dd>用于把点击和拖拽送给 macOS。笔能够移动光标却点不动时，先检查这一项。</dd></div>
+          <div><dt>输入监控</dt><dd>用于读取平板输入数据。授权后按窗口提示重新启动应用，使新权限生效。</dd></div>
+          <div><dt>更新后异常</dt><dd>若重新授权后依然无响应，请查看<a href="faq.html#authorize">权限排查步骤</a>。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-permissions.png" aria-label="放大权限截图"><img src="assets/settings-permissions.png" width="1960" height="1456" alt="权限" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>权限 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section id="bridge">
-  <h2>设置 · 诊断 <span class="where">日志、可视化与高级选项</span></h2>
-  <div class="item">
-    <div class="name">详细日志<small>VERBOSE</small></div>
-    <div class="desc"><p>排查用。开了之后日志会列出笔的坐标和系统光标的差值：<b>差得明显</b> = 光标没跟上笔；<b>差值为 0 却点不动</b> = 事件发出去了、系统没认。日志在 <code>~/Library/Logs/MipadDPTouch.log</code>。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">触控可视化<small>TOUCH VIZ</small></div>
-    <div class="desc"><p>在屏幕上实时画出触点与笔的落点。本应用与覆盖层共用主线程，本应用内的轨迹可能滞后；切到其他应用正常。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">高级诊断<small>ADVANCED</small></div>
-    <div class="desc"><p>点「查看选项」打开独立小窗，与主窗口共享配置：拖拽位置是否跟随笔尖、是否允许管理未实测的显示器、自动检查更新、停住再滑 / 停住不动的判定时长。改完立即生效。</p></div>
-  </div>
-  <div class="item">
-    <div class="name">启动引导<small>GUIDE</small></div>
-    <div class="desc"><p>打开四步引导：欢迎与外观、系统权限、连接检测、完成。随时可从这里再走一遍。</p></div>
-  </div>
-  <figure class="shot"><img loading="lazy" src="assets/settings-runtime.png?v=2.4.1-site1" alt="诊断设置" width="1960" height="1456"><figcaption>诊断</figcaption></figure>
-</section>
+    </section>
+    <section id="bridge" class="ref-section">
+      <h2>诊断</h2>
+      <p class="ref-intro">先复现一次问题，再查看日志和触点。</p>
+      <div class="doc-row with-photo">
+        <dl><div><dt>详细日志</dt><dd>开启后查看笔坐标、目标屏和系统光标之间的差值。日志位于 <code>~/Library/Logs/MipadDPTouch.log</code>。排查结束后可关闭。</dd></div>
+          <div><dt>触控可视化</dt><dd>在屏幕上显示手指和笔的落点。覆盖层和设置窗口共用主线程，在本应用内可能有延迟，建议切换到其他应用核对。</dd></div>
+          <div><dt>高级诊断</dt><dd>点「查看选项」，调整拖拽跟随笔尖、未实测显示器管理、自动检查更新和停笔判定时长。设置与主窗口共用，修改即时生效。</dd></div>
+          <div><dt>启动引导</dt><dd>可重新查看外观、权限、连接检测和完成四个步骤。<a href="faq.html#checks">查看命令行自检</a>。</dd></div></dl>
+        <div class="screens"><figure class="ref-shot"><a class="enlarge" data-zoom href="assets/settings-runtime.png" aria-label="放大诊断截图"><img src="assets/settings-runtime.png" width="1960" height="1456" alt="诊断" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a><figcaption>诊断 · 点按放大</figcaption></figure></div>
+      </div>
 
-<section>
-  <h2>隐私与卸载</h2>
-  <div class="why">
-    <span class="tag">PRIVACY</span>
-    <p>笔桥接使用两项权限：输入监控（读笔）+ 辅助功能（发鼠标事件）。卸载 = 菜单退出 → 删 App → 删 <code>~/Library/Application Support/MipadDPTouch/</code>，平板模块在平板的模块管理器中卸载。</p>
-  </div>
-</section>
+    </section>
+    <section id="privacy" class="ref-section">
+      <h2>隐私与卸载</h2>
+      <p class="ref-intro">菜单栏和窗口共用本地配置。</p>
+      <div class="doc-row">
+        <dl><div><dt>配置与联网</dt><dd>设置自动写入 <code>~/Library/Application Support/MipadDPTouch/config.json</code>。检查更新、下载版本和获取插件时会联网。可以在通用设置里关闭自动检查。</dd></div>
+          <div><dt>卸载前先备份</dt><dd>从菜单栏退出 App，移除「应用程序」里的 Mipad DP Touch。需要清空本地数据时，先备份笔记、附件和配置，再删除 <code>~/Library/Application Support/MipadDPTouch/</code>。平板模块需在平板的模块管理器中单独卸载。</dd></div></dl>
 
+      </div>
+
+    </section>
+  </div>
+</div>
+<section class="wrap next"><h2>找不到对应设置？</h2><a class="pill outline" href="faq.html">搜索常见问题 <svg class="i i-arrow" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></section>
 </main>
-
-<footer>
-  <div>Mipad DP Touch Enhanced · 配置说明 · 遵循 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a></div>
+<footer class="footer">
+  <div class="wrap">
+    <div class="foot-content">
+      <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+      <div class="foot-links">
+        <a href="tutorial.html#quickstart">安装指南</a>
+        <a href="settings.html">配置说明</a>
+        <a href="faq.html">常见问题</a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/releases">所有版本 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/issues">反馈问题 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </div>
+    </div>
+    <div class="credits">
+      <span>InYvn  ·  <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a>  ·  独立开源项目</span>
+      <a href="#main-content">回到顶部 <svg class="i i-up" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
+    </div>
+  </div>
 </footer>
-
 </body>
 </html>

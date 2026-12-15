@@ -1,485 +1,216 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" href="favicon.ico?v=2.4.1-site1" sizes="any">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2.4.1-site1">
-<meta name="theme-color" content="#0b0d10">
-<title>Mipad DP Touch Enhanced — 让小米平板成为 Mac 的触控外接屏</title>
-<meta name="description" content="小米平板 9 Pro Max 通过 DP-in 当 Mac 外接屏时，让小米焦点触控笔 Pro 能点击、拖拽、翻页；装上平板侧模块后手指触控同样可用。">
-<style>
-  :root {
-    --bg: #0b0d10;
-    --bg-raised: #13161b;
-    --bg-elev: #191d24;
-    --ink: #edeff3;
-    --muted: #999fa9;
-    --faint: #646b76;
-    --border: #242931;
-    --border-hi: #323944;
-    --accent: #ff6900;
-    --accent-hi: #ff8532;
-    --accent-soft: rgba(255, 105, 0, .11);
-    --good: #4cc38a;
-    --bad: #e5534b;
-    --mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace;
-    --sans: -apple-system, "PingFang SC", "Segoe UI", "Noto Sans SC", sans-serif;
-    --radius: 16px;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body {
-    background: var(--bg);
-    /* subtle top glow behind hero */
-    background-image: radial-gradient(720px 320px at 50% -80px, rgba(255,105,0,.075), transparent 70%);
-    background-repeat: no-repeat;
-    color: var(--ink);
-    font-family: var(--sans);
-    line-height: 1.7;
-    font-size: 16px;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
-  }
-  ::selection { background: rgba(255,105,0,.3); }
-  a { color: var(--accent); }
-  h1, h2, h3 { text-wrap: balance; }
-  p { text-wrap: pretty; }
-  code { font-family: var(--mono); font-size: .88em; }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
-
-  /* ---------- nav ---------- */
-  nav {
-    position: sticky; top: 0; z-index: 10;
-    background: rgba(11,13,16,.78);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
-  }
-  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 58px; }
-  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; text-decoration: none; color: var(--ink); letter-spacing: -.01em; }
-  nav .brand img { width: 27px; height: 27px; }
-  nav .links { display: flex; align-items: center; gap: 22px; font-size: 14px; }
-  nav .links a { color: var(--muted); text-decoration: none; transition: color .15s; }
-  nav .links a:hover { color: var(--ink); }
-  nav .links a.gh {
-    display: inline-flex; align-items: center; gap: 7px;
-    padding: 6px 14px; border-radius: 999px;
-    border: 1px solid var(--border-hi); background: var(--bg-raised);
-    color: var(--ink); font-weight: 550;
-  }
-  nav .links a.gh:hover { border-color: #4a515c; }
-  @media (max-width: 760px) { nav .links { display: none; } }
-
-  /* ---------- hero ---------- */
-  header { padding: 88px 0 56px; text-align: center; }
-  header .logo { width: 100px; height: 100px; margin-bottom: 22px; filter: drop-shadow(0 8px 28px rgba(255,105,0,.18)); }
-  header h1 { font-size: clamp(36px, 6.5vw, 56px); font-weight: 750; letter-spacing: -.025em; line-height: 1.12; }
-  .badge { display: inline-block; vertical-align: middle; margin-left: 12px; padding: 6px 14px;
-           border-radius: 999px; font-size: 14px; font-weight: 700; letter-spacing: .01em;
-           line-height: 1; background: var(--accent-soft); color: var(--accent);
-           border: 1px solid rgba(255, 105, 0, .3); }
-  .brand .badge { margin-left: 7px; padding: 3px 8px; font-size: 10.5px; }
-  header .tagline {
-    margin: 20px auto 0; max-width: 660px;
-    font-size: clamp(17px, 2.4vw, 20px); color: var(--muted);
-  }
-  header .tagline b { color: var(--ink); }
-  header .tagline .en { display: block; margin-top: 12px; font-size: 13.5px; color: var(--faint); letter-spacing: .01em; }
-  header .platforms { margin-top: 28px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-  .pill {
-    font-size: 12.5px; padding: 5px 13px; border-radius: 999px;
-    border: 1px solid var(--border); color: var(--muted); background: var(--bg-raised);
-  }
-  .pill.accent { border-color: rgba(255,105,0,.35); background: var(--accent-soft); color: var(--accent-hi); font-weight: 600; }
-
-  header .cta { margin-top: 36px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 12px 26px; border-radius: 12px;
-    font-size: 15px; font-weight: 650; text-decoration: none;
-    transition: transform .15s, box-shadow .15s, background .15s, border-color .15s;
-  }
-  .btn-primary {
-    background: var(--accent); color: #fff;
-    box-shadow: 0 4px 20px rgba(255,105,0,.28), inset 0 1px 0 rgba(255,255,255,.18);
-  }
-  .btn-primary:hover { background: var(--accent-hi); transform: translateY(-2px); box-shadow: 0 8px 28px rgba(255,105,0,.38), inset 0 1px 0 rgba(255,255,255,.2); }
-  .btn-ghost { border: 1px solid var(--border-hi); color: var(--ink); background: var(--bg-raised); }
-  .btn-ghost:hover { border-color: #4d5560; transform: translateY(-2px); }
-
-  /* shot */
-  .shot { margin: 26px 0 0; }
-  .shot img {
-    display: block; width: 100%; max-width: 820px; margin: 0 auto;
-    border: 1px solid var(--border-hi); border-radius: var(--radius);
-    box-shadow: 0 24px 60px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.4);
-  }
-  .shot figcaption { margin-top: 14px; text-align: center; font-size: 13px; color: var(--faint); }
-
-  .hero-note { margin-top: 20px; }
-  .hero-note .note {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 13.5px; color: var(--muted);
-    padding: 8px 16px; border-radius: 999px; border: 1px solid var(--border);
-    background: rgba(19,22,27,.7);
-  }
-  .hero-note .note::before { content: "✓"; color: var(--good); font-weight: 700; }
-
-  /* ---------- sections ---------- */
-  section { padding: 78px 0; border-top: 1px solid var(--border); }
-  section .kicker {
-    font-family: var(--mono); font-size: 12px; letter-spacing: .14em;
-    text-transform: uppercase; color: var(--accent-hi); margin-bottom: 12px;
-  }
-  section h2 { font-size: clamp(25px, 4vw, 34px); font-weight: 720; letter-spacing: -.015em; margin-bottom: 14px; }
-  .lead { color: var(--muted); max-width: 700px; margin-bottom: 40px; font-size: 16.5px; }
-  .lead b, .lead strong { color: var(--ink); }
-
-  .cta-strip {
-    display: inline-block; margin: 0; padding: 14px 24px; border-radius: 999px;
-    border: 1px solid rgba(255,105,0,.35); background: var(--accent-soft);
-    color: var(--ink); text-decoration: none; font-size: 15.5px;
-    transition: border-color .15s, background .15s, transform .15s;
-  }
-  .cta-strip:hover { border-color: var(--accent); background: rgba(255,105,0,.18); transform: translateY(-1px); }
-  .cta-strip b { color: var(--accent-hi); font-weight: 700; }
-  .cta-row { padding: 44px 0; text-align: center; border-top: 1px solid var(--border); }
-
-  /* before / after */
-  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-  @media (max-width: 720px) { .compare { grid-template-columns: 1fr; } }
-  .compare .col {
-    padding: 28px 28px 24px; border-radius: var(--radius); border: 1px solid var(--border);
-    background: linear-gradient(180deg, var(--bg-elev), var(--bg-raised));
-  }
-  .compare .col.after { border-color: rgba(255,105,0,.4); box-shadow: 0 0 0 1px rgba(255,105,0,.08), 0 12px 36px rgba(255,105,0,.07); }
-  .compare .label { font-size: 12px; font-weight: 700; letter-spacing: .1em; margin-bottom: 16px; }
-  .compare .before .label { color: var(--bad); }
-  .compare .after .label { color: var(--accent-hi); }
-  .compare .col ul { list-style: none; }
-  .compare .col li { padding: 8px 0; color: var(--muted); font-size: 15px; }
-  .compare .col li::before { content: "–"; margin-right: 10px; color: #4a515c; }
-  .compare .after li { color: #d5d9df; }
-  .compare .after li::before { content: "→"; color: var(--accent); margin-right: 8px; }
-  .compare .after li b { color: var(--ink); font-weight: 600; }
-  
-  .rootcause {
-    margin-top: 24px; padding: 22px 26px; border-radius: 14px;
-    border: 1px solid var(--border); background: var(--bg-raised);
-    font-size: 15px; color: var(--muted); line-height: 1.75;
-  }
-  .rootcause b { color: var(--ink); }
-  .note { font-size: 13.5px; color: var(--faint); margin-top: 16px; }
-
-  /* features */
-  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-  @media (max-width: 860px) { .features { grid-template-columns: repeat(2, 1fr); } }
-  @media (max-width: 560px) { .features { grid-template-columns: 1fr; } }
-  .feature {
-    padding: 24px 26px; border-radius: 14px; border: 1px solid var(--border);
-    background: var(--bg-raised); transition: border-color .15s, transform .15s;
-  }
-  .feature:hover { border-color: var(--border-hi); transform: translateY(-2px); }
-  .feature h3 { font-size: 16px; margin-bottom: 7px; font-weight: 650; }
-  .feature h3 .ic { color: var(--accent-hi); margin-right: 6px; font-weight: 400; }
-  .feature p { font-size: 14px; color: var(--muted); }
-
-  /* status */
-  .status-card {
-    border: 1px solid var(--border); border-radius: var(--radius);
-    background: var(--bg-raised); overflow-x: auto;
-  }
-  table.status { min-width: 880px; width: 100%; border-collapse: collapse; font-size: 15px; }
-  table.status th, table.status td { padding: 12px 18px; text-align: left; border-bottom: 1px solid var(--border); }
-  table.status tr:last-child td { border-bottom: none; }
-  table.status th { font-weight: 600; color: var(--muted); font-size: 12.5px; letter-spacing: .06em; }
-  table.status td.yes { color: var(--good); font-family: var(--mono); font-size: 13px; }
-  table.status td.no { color: var(--bad); font-family: var(--mono); font-size: 13px; white-space: nowrap; }
-  table.status td.no small { font-family: var(--sans); color: var(--faint); }
-
-  /* quick start */
-  ol.steps { list-style: none; counter-reset: step; max-width: 720px; }
-  ol.steps li { counter-increment: step; position: relative; padding: 0 0 28px 58px; }
-  ol.steps li::before {
-    content: counter(step); position: absolute; left: 0; top: -1px;
-    width: 36px; height: 36px; border-radius: 50%;
-    background: var(--accent-soft); color: var(--accent-hi);
-    font-weight: 700; font-size: 15px;
-    display: flex; align-items: center; justify-content: center;
-    border: 1px solid rgba(255,105,0,.3);
-  }
-  ol.steps li:not(:last-child)::after {
-    content: ""; position: absolute; left: 17.5px; top: 40px; bottom: 6px;
-    width: 1px; background: linear-gradient(180deg, rgba(255,105,0,.35), transparent);
-  }
-  ol.steps h3 { font-size: 16.5px; margin-bottom: 5px; font-weight: 650; }
-  ol.steps p { font-size: 14.5px; color: var(--muted); }
-  ol.steps a { color: var(--accent-hi); text-decoration: none; }
-  ol.steps a:hover { text-decoration: underline; }
-  ol.steps code { font-size: 13px; color: var(--ink); background: var(--bg-raised); border: 1px solid var(--border); padding: 1px 7px; border-radius: 5px; }
-
-  .unblock {
-    margin-top: 18px; padding: 18px 22px; border-radius: 12px;
-    border: 1px solid var(--border); background: var(--bg-raised); max-width: 720px;
-  }
-  .unblock h4 { font-size: 13.5px; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
-  .unblock pre {
-    font-family: var(--mono); font-size: 13px; color: var(--ink);
-    background: #08090c; border: 1px solid var(--border); border-radius: 8px;
-    padding: 13px 16px; overflow-x: auto;
-  }
-  .unblock pre .p { color: var(--faint); user-select: none; }
-  .sysreq { margin-top: 18px; font-size: 13.5px; color: var(--faint); }
-  .sysreq b { color: var(--muted); font-weight: 600; }
-
-  /* FAQ */
-  .faq-list { max-width: 780px; }
-  details { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; background: var(--bg-raised); overflow: hidden; transition: border-color .15s; }
-  details:hover, details[open] { border-color: var(--border-hi); }
-  details summary { cursor: pointer; padding: 15px 20px; font-size: 15px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center; }
-  details summary::-webkit-details-marker { display: none; }
-  details summary::after { content: "+"; color: var(--muted); font-size: 19px; font-weight: 400; transition: transform .18s; }
-  details[open] summary::after { transform: rotate(45deg); color: var(--accent-hi); }
-  details .body { padding: 0 20px 16px; font-size: 14px; color: var(--muted); }
-  details .body b { color: var(--ink); }
-  details .body code { color: var(--accent-hi); }
-
-  /* footer */
-  footer { padding: 44px 0 64px; border-top: 1px solid var(--border); text-align: center; font-size: 13.5px; color: var(--faint); }
-  footer .flinks { display: flex; gap: 22px; justify-content: center; margin-bottom: 10px; font-size: 14px; }
-  footer .flinks a { color: var(--muted); text-decoration: none; }
-  footer .flinks a:hover { color: var(--ink); }
-  footer a { color: var(--muted); text-decoration: none; border-bottom: 1px dotted var(--muted); }
-  footer a:hover { color: var(--ink); }
-
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    * { transition: none !important; }
-  }
-  section[id] { scroll-margin-top: 120px; }
-  code { overflow-wrap: anywhere; }
-  .flinks { flex-wrap: wrap; }
-  .brand .badge { margin-left: 0; padding: 3px 8px; border-radius: 999px; font-size: 10.5px; background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(255,105,0,.3); white-space: nowrap; }
-  nav .links a.now { color: var(--accent); }
-  @media (max-width: 900px) {
-    nav .wrap { height: auto; min-height: 58px; flex-wrap: wrap; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
-    nav .links { display: flex; width: 100%; justify-content: space-between; gap: 10px; font-size: 13px; }
-    nav .links a.gh { padding: 0; background: none; border: none; }
-  }
-  @media (max-width: 480px) { nav .brand { font-size: 14px; gap: 6px; } h2 { flex-wrap: wrap; } }
-  /* App 安装三步独立编号，不影响外层三部分。 */
-  ol.app-install-steps { list-style: decimal; margin: 12px 0 18px; padding-left: 24px; }
-  ol.steps ol.app-install-steps > li, ol.app-install-steps > li { counter-increment: none; position: static; padding: 0 0 16px; }
-  ol.steps ol.app-install-steps > li::before, ol.steps ol.app-install-steps > li::after { content: none; }
-  ol.app-install-steps h4 { font-size: 15px; margin-bottom: 5px; }
-</style>
-<link rel="stylesheet" href="site.css?v=status-layout-2">
-<script defer src="site.js?v=status-layout-2"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#121014">
+<title>Mipad DP Touch Enhanced · 让小米平板成为 Mac 的触控屏</title>
+<meta name="description" content="用一根 USB-C 线将小米平板 9 Pro Max 连接到 Mac。安装 Mac App 即可使用笔手势与专业笔模式，搭配平板 Root 模块可用手指和悬浮键盘。">
+<meta property="og:title" content="Mipad DP Touch Enhanced · 让小米平板成为 Mac 的触控屏">
+<meta property="og:description" content="用一根 USB-C 线将小米平板 9 Pro Max 连接到 Mac。安装 Mac App 即可使用笔手势与专业笔模式，搭配平板 Root 模块可用手指和悬浮键盘。">
+<meta property="og:image" content="https://inyvn.github.io/mipad-dp-touch/assets/studio/share.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css?v=afterglow-2">
+<script defer src="site.js?v=afterglow-2"></script>
 </head>
-<body>
+<body class="index">
 <a class="skip-link" href="#main-content">跳到正文</a>
-
-<nav aria-label="主导航">
-  <div class="wrap">
-    <a class="brand" href="index.html"><img src="logo.png?v=2.4.1-site1" alt="Mipad DP Touch Enhanced logo" width="400" height="400">Mipad DP Touch <span class="badge">Enhanced</span></a>
-    <div class="links">
-      <a class="now" aria-current="page" href="index.html">首页</a>
+<nav class="nav" aria-label="主导航">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+    <button type="button" class="menu-button round" aria-expanded="false" aria-controls="nav-pages" aria-label="展开导航"><svg class="i i-menu" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18M3 16h18"/></svg><svg class="i i-close" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+    <div class="pages" id="nav-pages">
+      <a aria-current="page" href="index.html">产品介绍</a>
       <a href="tutorial.html">操作教程</a>
       <a href="settings.html">配置说明</a>
-      <a href="faq.html">疑难解答</a>
-      <a class="gh" href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+      <a href="faq.html">常见问题</a>
+    </div>
+    <div class="nav-links">
+      <a class="repo" href="https://github.com/InYvn/mipad-dp-touch">GitHub <svg class="i i-out" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      <a class="pill compact" href="#quickstart">快速开始</a>
     </div>
   </div>
 </nav>
-
-<header>
-  <div class="wrap">
-    <img class="logo" src="logo.png?v=2.4.1-site1" alt="Mipad DP Touch Enhanced" width="400" height="400">
-    <h1>Mipad DP Touch <span class="badge">Enhanced</span></h1>
-    <p class="subtitle">小米平板 9 Pro Max，变身 Mac 原生触控屏。</p>
-    <p class="tagline">通过 USB-C DP-in 连接，接入 macOS 27.3 系统原生触控。轻点、拖拽、滚动、右键与多指手势，直接在屏幕上完成。搭配小米焦点触控笔 Pro，笔尖上的点击、滚动与拖拽也一并就位。</p>
-    <div class="platforms">
-      <span class="pill accent">macOS 27</span>
-      <span class="pill">菜单栏应用</span>
-      <span class="pill">稳定下载 2.4.1</span>
-    </div>
-    <div class="cta">
-      <a class="btn btn-primary" href="https://github.com/InYvn/mipad-dp-touch/releases">下载稳定版</a>
-      <a class="btn btn-ghost" href="#quickstart">开始使用 <span aria-hidden="true">↓</span></a>
-    </div>
-  </div>
-</header>
-
 <main id="main-content">
-
-<section id="problem">
-  <div class="wrap">
-    <div class="kicker">它解决什么问题</div>
-    <h2>一根 USB-C 全功能线，连接平板显示与笔输入</h2>
-    <p class="lead">平板接到 Mac 雷雳口就能当第二块屏（DP-in）。但接上之后，笔的表现取决于你装没装这个工具：</p>
-    <div class="compare">
-      <div class="col before">
-        <div class="label">无 App、无模块</div>
-        <ul>
-          <li>笔<b style="color:var(--ink)">能移动光标</b>，却点不动</li>
-          <li>点图标、点按钮毫无反应</li>
-          <li>手指触控无效果</li>
-        </ul>
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-content">
+    <div class="hero-copy">
+      <div class="eyebrow">小米平板 9 Pro Max <span>×</span> macOS</div>
+      <h1 id="hero-title">让 Mac<br><em>触手可及。</em></h1>
+      <p>一根 USB-C 线，让平板成为第二块屏。<br>用笔写字，用手缩放、翻页、拖动窗口。</p>
+      <div class="hero-actions">
+        <a class="pill primary" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><svg class="i i-download" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版</a>
+        <a class="pill watch" href="assets/film/one-cable-76.mp4" aria-controls="film"><svg class="i i-play" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8Z"/></svg>观看全片 <span>1:16</span></a>
       </div>
-      <div class="col after">
-        <div class="label">✦ 装上本工具</div>
-        <ul>
-          <li><b>轻点</b> = 鼠标左键</li>
-          <li><b>快速划动</b> = 翻页滚动</li>
-          <li><b>停住再划</b> = 拖拽：拖窗口、拖图标</li>
-          <li><b>停住不动</b> = 右键菜单</li>
-        </ul>
+      <div class="compat"><a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.4.1">v2.4.1</a> <span>·</span> macOS 27 <span>·</span> <a href="#full-kit">手指触控需平板 Root 模块 <svg class="i i-chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></a></div>
+    </div>
+    <picture class="hero-art">
+      <source media="(max-width: 760px)" srcset="assets/studio/tilt-mobile.webp 1056w, assets/studio/tilt.webp 2048w" sizes="100vw">
+      <img src="assets/studio/tablet.webp" alt="USB-C 连接的小米平板上打开了《向晚》海报，白色触控笔正画出金色飞鸟。" width="2048" height="1536" fetchpriority="high">
+    </picture>
+  </div>
+</section>
+<section id="problem" class="story">
+  <div class="wrap">
+    <div class="section-lead" id="features">
+      <div><div class="eyebrow">笔、手指与键盘</div><h2>在屏幕上，直接动手。</h2></div>
+      <p>DP-in 负责把画面送上平板。装上 Mac App，笔就能点击和书写。再配合平板模块，手指和悬浮键盘也能接手。</p>
+    </div>
+    <div class="showcase" data-switch>
+      <div class="choices" aria-label="输入方式">
+        <a href="#pen" class="pick"><svg class="i i-pen" aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l1.2-5L16.7 3.4a2.5 2.5 0 0 1 3.6 0 2.5 2.5 0 0 1 .1 3.6L8 19.7 3 21Zm12-16 4 4M4.4 16l3.7 3.6"/></svg><span>触控笔<small>用笔点击、滚动和书写</small></span><svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        <a href="#touch" class="pick"><svg class="i i-hand" aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 14V5a1.5 1.5 0 0 1 3 0v7m0-3a1.5 1.5 0 0 1 3 0v3m0-2a1.5 1.5 0 0 1 3 0v3m0-2q2.7-2.5 3 1v3c0 4-2 7-7 7-3 0-4.5-1.5-6-3.4l-4-5c-1-1.5.7-3 2-2L8 14M4 7a6 6 0 0 1 11-4"/></svg><span>手指触控<small>双指捏合，放大细节</small></span><svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        <a href="#keyboard" class="pick"><svg class="i i-keyboard" aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V6q0-1 1-1ZM5 9h.2m3.2 0h.2m3.2 0h.2m3.2 0h.2m3.2 0h.2M5 12.3h.2m3.2 0h.2m3.2 0h.2m3.2 0h.2m3.2 0h.2M8 15.5h8"/></svg><span>悬浮键盘<small>三指轻扫，切换桌面</small></span><svg class="i i-arrow" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
       </div>
+      <article class="feature-scene" id="pen">
+        <div class="clip">
+          <video preload="none" playsinline muted poster="assets/film/pen.jpg" data-src="assets/film/pen.mp4" aria-label="触控笔随力度和倾斜角度改变笔迹" width="1440" height="810"></video>
+          <a class="round clip-play" href="assets/film/pen.mp4" aria-label="播放让笔尖跟上笔锋片段"><svg class="i i-play" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8Z"/></svg><svg class="i i-pause" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M17 5v14"/></svg></a>
+        </div>
+        <div class="feature-caption"><p>轻点、快划、停住再拖，或长按后抬笔。切到专业笔模式，支持数位笔的应用和笔刷还能读取压感与倾斜。只用笔，无需 Root。</p>
+          <a class="text-link" href="tutorial.html">学会四个笔手势 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+      </article>
+      <article class="feature-scene" id="touch">
+        <div class="clip">
+          <video preload="none" playsinline muted poster="assets/film/touch.jpg" data-src="assets/film/touch.mp4" aria-label="两根手指在平板上分开，海报随之放大" width="1440" height="810"></video>
+          <a class="round clip-play" href="assets/film/touch.mp4" aria-label="播放用双指看清细节片段"><svg class="i i-play" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8Z"/></svg><svg class="i i-pause" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M17 5v14"/></svg></a>
+        </div>
+        <div class="feature-caption"><p>安装匹配的平板模块。macOS 27.3 及以上开启「触控调节」，在已验证设备上自动校正触控位置。27.0 至 27.2 可使用兼容模式点击、拖拽和滚动。</p>
+          <a class="text-link" href="tutorial.html#native">设置原生触控 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+      </article>
+      <article class="feature-scene" id="keyboard">
+        <div class="clip">
+          <video preload="none" playsinline muted poster="assets/film/keyboard.jpg" data-src="assets/film/keyboard.mp4" aria-label="使用小米悬浮键盘的触控板翻页、查看所有窗口和切换桌面" width="1440" height="810"></video>
+          <a class="round clip-play" href="assets/film/keyboard.mp4" aria-label="播放从文档切到桌面片段"><svg class="i i-play" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16l13-8Z"/></svg><svg class="i i-pause" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M17 5v14"/></svg></a>
+        </div>
+        <div class="feature-caption"><p>通过平板模块接入官方悬浮键盘。双指滚动翻页，三指上滑打开调度中心，左右滑切换桌面。F7 至 F12 控制媒体，配合 Fn 发送标准功能键。</p>
+          <a class="text-link" href="settings.html#keyboard">查看手势和按键 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+      </article>
     </div>
-    <div class="rootcause"><b>显示与输入，各司其职。</b>DP-in 显示画面由平板硬件与系统提供，不依赖 App 或模块。App 提供笔手势映射与显示器设置；平板模块提供手指触摸接口。</div>
-    <p class="note">平板模块 2.4.1 拆分笔与触控接口，保留双指缩放修正。请按下方步骤安装当前模块。</p>
   </div>
 </section>
-
-<div class="cta-row"><a href="tutorial.html" class="cta-strip"><b>四手势动画演示</b> — 轻点 · 翻页 · 拖拽 · 右键 →</a></div>
-
-<section class="showcase" id="preview">
-  <div class="wrap showcase-grid">
-    <div><div class="kicker">界面预览</div><h2>状态，一目了然。<br>设置，各就其位。</h2><p class="lead">设备工作台看连接与能力，扩展页管插件与工具，设置页分八类：通用、外观、显示器、手指触控、触控笔、悬浮键盘、权限、诊断。</p><a href="settings.html">浏览配置说明 <span aria-hidden="true">→</span></a></div>
-    <figure class="shot">
-      <img src="assets/settings-overview.png?v=2.4.1-site1" alt="Mipad DP Touch 设置窗口截图" width="1960" height="1456">
-      <figcaption>界面预览 · 设备工作台 · <a href="settings.html">查看设置分类</a></figcaption>
-    </figure>
-  </div>
-</section>
-
-<section id="features">
+<section id="preview" class="workbench">
   <div class="wrap">
-    <div class="kicker">功能</div>
-    <h2>菜单栏常驻，随手可用</h2>
-    <p class="lead">从笔尖操作到显示缩放，常用功能就在手边。菜单栏与设置窗口共享状态，配置自动保存。</p>
-    <div class="features">
-      <div class="feature"><h3><span class="ic">🔍</span>HiDPI 显示缩放</h3><p>原生分辨率字太小？切到 1704×1136（120Hz，像素 1:1 最清晰），只改平板那块屏，随时换回原档。</p></div>
-      <div class="feature"><h3><span class="ic">🚀</span>开机自启</h3><p>一个开关，登录后自动就绪；在「系统设置 → 通用 → 登录项」里可见、随时能关。</p></div>
-      <div class="feature"><h3><span class="ic">🎚</span>手感可调</h3><p>四类手势（轻点 / 快速滑动 / 停住再滑 / 停住不动）各能绑一个动作，滚动方向速度与判定时长都能调，也能一键恢复默认。</p></div>
-      <div class="feature"><h3><span class="ic">🔐</span>分步授权引导</h3><p>① 辅助功能 ② 输入监控，上一步没完成下一步是灰的；TCC 生效要点「立即重启」。</p></div>
-      <div class="feature"><h3><span class="ic">🖥</span>多屏下笔也能换屏</h3><p>笔是绝对坐标设备，天然只能在一块屏上动。菜单里选「光标基准屏」即可把笔铺到平板或任意一块在线屏上；默认「跟随光标」保持原有手感。也可以把这个动作绑到某一类手势上（例如「停住不动」），笔上按一下换到下一块屏。</p></div>
-      <div class="feature"><h3><span class="ic">👆</span>系统原生触控</h3><p>App + 模块在 macOS 27.3 及以上自动选择原生触控，手指输入与多点手势由系统处理，已验证设备自动应用位置修正。</p></div>
+    <div class="eyebrow">Mac 菜单栏应用</div>
+    <h2>一眼看连接，<wbr>随手调设置。</h2>
+    <p class="subhead">显示缩放和笔的手感，都能在这里调。</p>
+    <div class="gallery" data-switch>
+      <div class="choices" aria-label="App 界面预览">
+        <a class="pick" href="#desk">设备</a>
+        <a class="pick" href="#display">显示器</a>
+        <a class="pick" href="#pen-settings">触控笔</a>
+        <a class="pick" href="#extensions">扩展</a>
+      </div>
+      <figure id="desk" class="app-shot">
+        <a href="assets/studio/workbench-dark.webp" class="enlarge" data-zoom aria-label="放大设备工作台截图"><img src="assets/studio/workbench-dark.webp" alt="设备工作台" width="1960" height="1456" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+        <figcaption>新版界面预览。显示、手指、笔的状态各自独立，点一下进入对应设置。 <a class="text-link" href="settings.html#device">查看配置 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></figcaption>
+      </figure>
+      <figure id="display" class="app-shot">
+        <a href="assets/settings-display.png" class="enlarge" data-zoom aria-label="放大显示器设置截图"><img src="assets/settings-display.png" alt="显示器设置" width="1960" height="1456" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+        <figcaption>为平板选择 HiDPI 档位，也可以指定笔控制哪一块屏幕。 <a class="text-link" href="settings.html#display">查看配置 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></figcaption>
+      </figure>
+      <figure id="pen-settings" class="app-shot">
+        <a href="assets/settings-gestures.png" class="enlarge" data-zoom aria-label="放大触控笔设置截图"><img src="assets/settings-gestures.png" alt="触控笔设置" width="1960" height="1456" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+        <figcaption>按自己的习惯分配手势，调整拖拽和右键的停留时间。 <a class="text-link" href="settings.html#pen-input">查看配置 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></figcaption>
+      </figure>
+      <figure id="extensions" class="app-shot">
+        <a href="assets/settings-plugins.png" class="enlarge" data-zoom aria-label="放大插件与工具截图"><img src="assets/settings-plugins.png" alt="插件与工具" width="1960" height="1456" loading="lazy"><svg class="i i-expand" aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+        <figcaption>在扩展页查看插件，也能找到适合大屏操作的第三方工具。 <a class="text-link" href="settings.html#extensions">查看配置 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></figcaption>
+      </figure>
     </div>
-
   </div>
 </section>
-
-<section id="touch">
+<section id="quickstart" class="start">
   <div class="wrap">
-    <div class="kicker">手指触控</div>
-    <h2>手指交给系统，笔继续顺手</h2>
-    <p class="lead">App 默认按系统版本与触摸接口自动选择运行方式：macOS 27.2 及以下使用模拟鼠标，27.3 及以上优先系统原生触控。</p>
-    <ol class="steps">
-      <li><h3>安装平板模块 2.4.1</h3><p>下载 <a href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip">平板模块 2.4.1 ZIP</a>，保存到平板，在平板的模块管理器 → 模块 → 从存储安装中选择 ZIP → 确认启用 → 使用热重启模块完成热重启 → 重新连接 USB-C 或进入 DP-in。模块拆分笔与触控接口，保留双指缩放修正。</p><p><a href="#quickstart">查看安装前提与旧模块迁移步骤</a>。</p></li>
-      <li><h3>完成系统触控引导</h3><p>macOS 27.3 及以上，前往「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。</p></li>
-      <li><h3>保持自动选择</h3><p>「手指触控」保持「自动 · 推荐」。在「设备」查看实际运行方式；原生模式下，已验证设备自动应用位置修正，在「显示器」查看状态，退出 App 后恢复。</p></li>
-    </ol>
+    <div class="eyebrow">快速开始</div>
+    <h2>我需要安装什么？</h2>
+    <div class="config" data-switch>
+      <div class="choices" aria-label="我的使用方式">
+        <a class="pick" href="#app-only">我想用笔</a>
+        <a class="pick" href="#full-kit">我还要用手指或键盘</a>
+        <a class="pick" href="#screen-only">只做外接屏</a>
+      </div>
+      <article id="app-only">
+        <div><h3>只装 Mac App</h3>
+          <p>平板无需 Root。连接 DP-in 后打开 App，按提示授予「辅助功能」和「输入监控」权限，再点「立即重启」。笔手势和显示器设置就能用了。</p>
+          <a class="text-link" href="tutorial.html#mac-app">查看安装步骤 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+        <div class="downloads">
+          <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><svg class="i i-download" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版 <span>2.4.1</span></a>
+          <small>macOS 27 · DMG · 14.9 MB</small>
+        </div>
+      </article>
+      <article id="full-kit">
+        <div><h3>Mac App 和平板模块</h3>
+          <p>需要已 Root 的小米平板 9 Pro Max、KernelSU 与匹配固件。安装前请先核对机型和旧模块。macOS 27.3 及以上还需在「无障碍」里开启「触控调节」以使用原生多点触控。</p>
+          <a class="text-link" href="tutorial.html#module">核对条件与升级步骤 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        </div>
+        <div class="downloads">
+          <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><svg class="i i-download" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版 <span>2.4.1</span></a>
+          <a class="pill outline" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip"><svg class="i i-box" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7v10l10 5 10-5V7L12 2Zm0 10l10-5m-10 5L2 7m10 5v10M7 4.5 17 9.6"/></svg>平板模块 <span>2.4.1 · ZIP</span></a>
+        </div>
+      </article>
+      <article id="screen-only">
+        <div><h3>一根全功能 USB-C 线就够了</h3>
+          <p>用支持视频传输的线连接 Mac 和小米平板 9 Pro Max，在平板上进入 DP-in。显示画面由硬件和系统提供，无需安装 App 或模块。此时笔只能移动光标。</p>
+        </div>
+        <div class="downloads"><a class="pill outline" href="tutorial.html#connect">查看接线方式 <svg class="i i-arrow" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+      </article>
+    </div>
+    <details class="fold capability" id="status">
+      <summary>对比全部配置和系统要求</summary>
+      <div class="table-rail" tabindex="0" role="region" aria-label="对比表，可横向滚动">
+        <table>
+          <caption>macOS 27，使用 App 默认的「自动 · 推荐」模式</caption>
+          <thead><tr><th scope="col">功能</th><th scope="col" id="config-0">仅连线</th><th scope="col" id="config-1">仅 App</th><th scope="col" id="config-2">App + 模块<br>27.0 至 27.2</th><th scope="col" id="config-3">App + 模块<br>27.3 及以上</th></tr></thead>
+          <tbody>
+            <tr><th id="cap-0" scope="row">DP-in 显示</th><td>支持</td><td>支持</td><td>支持</td><td>支持</td></tr>
+            <tr><th id="cap-1" scope="row">笔手势</th><td>仅移动光标</td><td>支持</td><td>支持</td><td>支持</td></tr>
+            <tr><th id="cap-2" scope="row">专业笔模式</th><td>—</td><td>压感与倾斜</td><td>压感与倾斜</td><td>压感与倾斜</td></tr>
+            <tr><th id="cap-3" scope="row">手指触控</th><td>—</td><td>—</td><td>兼容模式</td><td>系统原生</td></tr>
+            <tr><th id="cap-4" scope="row">原生多点手势</th><td>—</td><td>—</td><td>—</td><td>支持</td></tr>
+            <tr><th id="cap-5" scope="row">自动位置修正</th><td>—</td><td>—</td><td>—</td><td>已验证设备</td></tr>
+            <tr><th id="cap-6" scope="row">显示器设置</th><td>—</td><td>支持</td><td>支持</td><td>支持</td></tr>
+            <tr><th id="cap-7" scope="row">悬浮键盘手势与功能键</th><td>—</td><td>—</td><td>支持</td><td>支持</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>专业笔需要应用和笔刷配合。兼容模式提供单指点击、拖拽和双指滚动。使用原生手势时请保持系统「触控调节」开启。<a href="tutorial.html#quickstart">查看详细步骤</a></p>
+    </details>
+    <div class="help-row"><span>安装遇到问题？<a class="text-link" href="faq.html">查看常见问题 <svg class="i i-arrow" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></span><a href="https://github.com/InYvn/mipad-dp-touch/releases">版本记录 <svg class="i i-out" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
   </div>
 </section>
-
-<section id="status">
-  <div class="wrap">
-    <div class="kicker">现状</div>
-    <h2>能力一览</h2>
-    <p class="lead">按 macOS 27、App 默认「自动 · 推荐」列出。位置修正适用于已验证设备；显示器设置无需模块。</p>
-    <p class="note" style="margin:0 0 14px">四种配置 · 功能对照</p>
-    <div class="status-card"><table class="status" role="table" aria-label="四种配置功能对照">
-      <colgroup><col><col><col><col><col><col><col><col></colgroup>
-      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader" id="cap-0" aria-label="用户配置">用户配置</th><th scope="col" role="columnheader" id="cap-1" aria-label="DP-in 显示画面">DP-in 画面</th><th scope="col" role="columnheader" id="cap-2" aria-label="笔操作">笔操作</th><th scope="col" role="columnheader" id="cap-7" aria-label="悬浮键盘">悬浮键盘</th><th scope="col" role="columnheader" id="cap-3" aria-label="手指点击与拖拽">手指操作</th><th scope="col" role="columnheader" id="cap-4" aria-label="系统原生多点手势">原生多点</th><th scope="col" role="columnheader" id="cap-5" aria-label="自动触控位置修正">位置修正</th><th scope="col" role="columnheader" id="cap-6" aria-label="App 显示设置">显示设置</th></tr></thead>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row" role="rowheader" id="config-0">无 App、无模块</th><td role="cell" headers="config-0 cap-1" class="yes"><span class="cell-label" aria-hidden="true">DP-in 画面</span><span class="cell-value">✓</span></td><td role="cell" headers="config-0 cap-2"><span class="cell-label" aria-hidden="true">笔操作</span><span class="cell-value"><span class="value-line">仅移动光标，</span><span class="value-line">无法点击</span></span></td><td role="cell" headers="config-0 cap-7"><span class="cell-label" aria-hidden="true">悬浮键盘</span><span class="cell-value">—</span></td><td role="cell" headers="config-0 cap-3"><span class="cell-label" aria-hidden="true">手指操作</span><span class="cell-value">—</span></td><td role="cell" headers="config-0 cap-4"><span class="cell-label" aria-hidden="true">原生多点</span><span class="cell-value">—</span></td><td role="cell" headers="config-0 cap-5"><span class="cell-label" aria-hidden="true">位置修正</span><span class="cell-value">—</span></td><td role="cell" headers="config-0 cap-6"><span class="cell-label" aria-hidden="true">显示设置</span><span class="cell-value">—</span></td></tr>
-        <tr role="row"><th scope="row" role="rowheader" id="config-1">仅 App、无模块</th><td role="cell" headers="config-1 cap-1" class="yes"><span class="cell-label" aria-hidden="true">DP-in 画面</span><span class="cell-value">✓</span></td><td role="cell" headers="config-1 cap-2" class="yes"><span class="cell-label" aria-hidden="true">笔操作</span><span class="cell-value"><span class="value-line">✓ 点击 · 滚动</span><span class="value-line">拖拽 · 右键</span><span class="value-line">专业笔模式：压感 · 倾斜</span></span></td><td role="cell" headers="config-1 cap-7"><span class="cell-label" aria-hidden="true">悬浮键盘</span><span class="cell-value">—</span></td><td role="cell" headers="config-1 cap-3"><span class="cell-label" aria-hidden="true">手指操作</span><span class="cell-value">—</span></td><td role="cell" headers="config-1 cap-4"><span class="cell-label" aria-hidden="true">原生多点</span><span class="cell-value">—</span></td><td role="cell" headers="config-1 cap-5"><span class="cell-label" aria-hidden="true">位置修正</span><span class="cell-value">—</span></td><td role="cell" headers="config-1 cap-6" class="yes"><span class="cell-label" aria-hidden="true">显示设置</span><span class="cell-value">✓</span></td></tr>
-        <tr role="row"><th scope="row" role="rowheader" id="config-2">App + 模块<span class="config-system">macOS 27.2 及以下</span></th><td role="cell" headers="config-2 cap-1" class="yes"><span class="cell-label" aria-hidden="true">DP-in 画面</span><span class="cell-value">✓</span></td><td role="cell" headers="config-2 cap-2" class="yes"><span class="cell-label" aria-hidden="true">笔操作</span><span class="cell-value"><span class="value-line">✓ 点击 · 滚动</span><span class="value-line">拖拽 · 右键</span><span class="value-line">专业笔模式：压感 · 倾斜</span></span></td><td role="cell" headers="config-2 cap-7" class="yes"><span class="cell-label" aria-hidden="true">悬浮键盘</span><span class="cell-value"><span class="value-line">✓ 触控板手势</span><span class="value-line">F7–F12 媒体</span><span class="value-line">Fn+Fx 功能键</span></span></td><td role="cell" headers="config-2 cap-3" class="yes"><span class="cell-label" aria-hidden="true">手指操作</span><span class="cell-value">✓ 模拟鼠标</span></td><td role="cell" headers="config-2 cap-4"><span class="cell-label" aria-hidden="true">原生多点</span><span class="cell-value">—</span></td><td role="cell" headers="config-2 cap-5"><span class="cell-label" aria-hidden="true">位置修正</span><span class="cell-value">—</span></td><td role="cell" headers="config-2 cap-6" class="yes"><span class="cell-label" aria-hidden="true">显示设置</span><span class="cell-value">✓</span></td></tr>
-        <tr role="row"><th scope="row" role="rowheader" id="config-3">App + 模块<span class="config-system">macOS 27.3 及以上</span></th><td role="cell" headers="config-3 cap-1" class="yes"><span class="cell-label" aria-hidden="true">DP-in 画面</span><span class="cell-value">✓</span></td><td role="cell" headers="config-3 cap-2" class="yes"><span class="cell-label" aria-hidden="true">笔操作</span><span class="cell-value"><span class="value-line">✓ 点击 · 滚动</span><span class="value-line">拖拽 · 右键</span><span class="value-line">专业笔模式：压感 · 倾斜</span></span></td><td role="cell" headers="config-3 cap-7" class="yes"><span class="cell-label" aria-hidden="true">悬浮键盘</span><span class="cell-value"><span class="value-line">✓ 触控板手势</span><span class="value-line">F7–F12 媒体</span><span class="value-line">Fn+Fx 功能键</span></span></td><td role="cell" headers="config-3 cap-3" class="yes"><span class="cell-label" aria-hidden="true">手指操作</span><span class="cell-value">✓ 系统原生</span></td><td role="cell" headers="config-3 cap-4" class="yes"><span class="cell-label" aria-hidden="true">原生多点</span><span class="cell-value">✓</span></td><td role="cell" headers="config-3 cap-5" class="yes"><span class="cell-label" aria-hidden="true">位置修正</span><span class="cell-value">✓</span></td><td role="cell" headers="config-3 cap-6" class="yes"><span class="cell-label" aria-hidden="true">显示设置</span><span class="cell-value">✓</span></td></tr>
-      </tbody>
-    </table></div><p class="note">无 App、无模块时，笔仅能移动光标，手指触控无效果。仅安装 App 即可使用笔映射和显示器设置；手指触控需安装平板模块。</p>
+<dialog id="film" aria-labelledby="film-title" class="media-dialog">
+  <div class="player-head">
+    <h2 id="film-title">一根线 <small>完整版 · 1:16</small></h2>
+    <button type="button" class="round dismiss" aria-label="关闭影片" autofocus><svg class="i i-close" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
   </div>
-</section>
-
-<section id="keyboard">
-  <div class="wrap">
-    <div class="kicker">悬浮键盘</div>
-    <h2>触控板手势与 F 区</h2>
-    <p class="lead">官方悬浮键盘在 DP-in 下通过模块接入 Mac。触控板手势在平板侧识别；普通 F 区为媒体键，Fn+Fx 发送标准功能键。</p>
-    <div class="status-card"><table class="status" role="table" aria-label="悬浮键盘操作">
-      <colgroup><col><col></colgroup>
-      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">操作</th><th scope="col" role="columnheader">行为</th></tr></thead>
-      <tbody role="rowgroup">
-        <tr role="row"><th scope="row">双指滚动</th><td>上下滚动页面；可在 App「设置 → 悬浮键盘 → 滚动」开启平滑滚动。</td></tr>
-        <tr role="row"><th scope="row">双指轻点 / 左右滑 / 捏合</th><td>右键；上一页 / 下一页；缩小 / 放大。</td></tr>
-        <tr role="row"><th scope="row">三指上 / 下</th><td>调度中心 / App Exposé。</td></tr>
-        <tr role="row"><th scope="row">三指左 / 右</th><td>切换桌面或全屏应用（需至少两个桌面）。</td></tr>
-        <tr role="row"><th scope="row">三指轻点 / 长按拖动</th><td>查询与数据检测器；拖移窗口或对象。</td></tr>
-        <tr role="row"><th scope="row">右边缘双指左滑</th><td>通知中心（需 Mipad DP Touch 正在运行）。</td></tr>
-        <tr role="row"><th scope="row">普通 F7 / F8 / F9</th><td>上一首 / 播放暂停 / 下一首。</td></tr>
-        <tr role="row"><th scope="row">普通 F10 / F11 / F12</th><td>静音 / 音量 − / 音量 +。</td></tr>
-        <tr role="row"><th scope="row">Fn + F1…F12</th><td>发送标准 F1…F12。</td></tr>
-      </tbody>
-    </table></div>
-    <p class="note">平滑滚动与第三方滚动平滑工具二选一。F1/F2 亮度与 F3–F6（麦克风 / 截图 / Siri / 勿扰）受 Android 与厂商驱动限制，暂不可映射。需要模块 2.4.1 及以上；安装或更新后按提示热重启，并拔插一次 DP。</p>
-  </div>
-</section>
-
-<section id="quickstart">
-  <div class="wrap">
-    <div class="kicker">快速开始</div>
-    <h2>三步装好</h2>
-    <p class="lead">Mac 运行 <b>macOS 27</b>；系统原生触控使用 <b>macOS 27.3 及以上</b>。本页界面与功能说明对应 2.4.1；下载入口为当前稳定版 2.4.1。</p>
-    <ol class="steps">
-      <li>
-        <h3>安装 App</h3>
-    <ol class="app-install-steps">
-      <li>
-        <h4>下载安装包</h4>
-        <p>下载 <a href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><code>Mipad-DP-Touch-2.4.1.dmg</code></a>（2.4.1）。</p>
-      </li>
-      <li>
-        <h4>拖进「应用程序」并打开</h4>
-        <p>打开 DMG，把 App 拖到「应用程序」，双击打开。装好约占 25 MB；想卸载，退出 App、删掉即可。</p>
-      </li>
-      <li>
-        <h4>按提示分两步授权</h4>
-        <p>① 辅助功能 → ② 输入监控。两项都 ✓ 后点「立即重启」。<br>然后用笔点一下图标 —— 能点开就成了。分步图文见 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">INSTALL.md</a>。</p>
-      </li>
-    </ol>
-        <p><b>首次打开被系统拦下（ad-hoc 签名，不是文件坏了）</b><br>推荐：打开「系统设置 → 隐私与安全性 → 安全性」，点被拦那条的「仍要打开」，再确认一次。</p>
-      </li>
-      <li>
-        <h3>安装模块（需要 root）</h3>
-        <p>下载 <a href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip">平板模块 2.4.1 ZIP</a>，保存到平板，在平板的模块管理器 → 模块 → 从存储安装中选择 ZIP → 确认启用 → 使用热重启模块完成热重启 → 重新连接 USB-C 或进入 DP-in。模块拆分笔与触控接口，保留双指缩放修正。</p><p>安装前提：KernelSU 管理器、root、Enforcing、arm64、Android 15（API 35）或以上，以及匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic）硬件与 HAL/init 固件契约。</p><p>已安装 v1.0，请先在管理器卸载旧模块并热重启，再安装 2.4.1。若安装器仍提示旧模块或不同运行时状态，请停止安装；该状态不能直接覆盖。同 ID 且运行时字节一致的 2.4.1 可覆盖重装。</p>
-      </li>
-      <li>
-        <h3>开启触控调节（需要 macOS 27.3+）</h3>
-        <p>打开「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」，完成引导并保持触控调节开启。安装、打开 App 与完成系统设置的顺序不限。App 的「手指触控」保持「自动 · 推荐」。</p>
-      </li>
-    </ol>
-  </div>
-</section>
-
-<div class="cta-row"><a href="faq.html" class="cta-strip"><b>疑难解答</b> — 右键菜单 · 拖拽 · 权限 · 显示缩放 · 诊断自检 →</a></div>
-
+  <video controls playsinline preload="none" data-poster="assets/film/poster.jpg" width="1440" height="810" aria-label="Mipad DP Touch 完整版宣传片，原声配乐，无对白"></video>
+  <p class="media-error" hidden>浏览器无法播放这段影片。<a href="assets/film/one-cable-76.mp4">直接打开视频文件</a></p>
+</dialog>
 </main>
-
-<footer>
+<footer class="footer">
   <div class="wrap">
-    <div class="flinks">
-      <a href="#problem">问题</a>
-      <a href="#touch">手指触控</a>
-      <a href="tutorial.html">操作教程</a>
-      <a href="settings.html">配置说明</a>
-      <a href="#quickstart">快速开始</a>
-      <a href="https://github.com/InYvn/mipad-dp-touch">GitHub ↗</a>
+    <div class="foot-content">
+      <a class="brand" href="index.html"><img src="apple-touch-icon.png" alt="" width="36" height="36"><span>Mipad DP Touch</span><small>Enhanced</small></a>
+      <div class="foot-links">
+        <a href="tutorial.html#quickstart">安装指南</a>
+        <a href="settings.html">配置说明</a>
+        <a href="faq.html">常见问题</a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/releases">所有版本 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="https://github.com/InYvn/mipad-dp-touch/issues">反馈问题 <svg class="i i-out" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </div>
     </div>
-    <p>Mipad DP Touch Enhanced · 遵循 <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a></p>
+    <div class="credits">
+      <span>InYvn  ·  <a href="https://github.com/InYvn/mipad-dp-touch/blob/main/LICENSE">MIT License</a>  ·  独立开源项目</span>
+      <a href="#main-content">回到顶部 <svg class="i i-up" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
+    </div>
   </div>
 </footer>
-
 </body>
 </html>
