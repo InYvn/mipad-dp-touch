@@ -13,9 +13,11 @@
 
 ## 悬浮键盘功能键（未发布）
 
-**单按 F1–F6** 请使用 `mipad-dp-touch-module-v2.4.2-test2.zip` 和配套源码版 Mac App。可以从已验证的 2.4.0、2.4.1 或 2.4.2-test1 直接升级。KernelSU 热安装会更新文件，DP-in 仍可能使用此前加载的库。请拔掉 USB-C 线，打开模块页并点「启用双接口」。看到「请接回 Mac」后再插线，进入 DP-in 并点「检查状态」。显示「当前版本的双接口模块已加载」才表示切换成功。
+**单按 F1–F6** 请使用 `mipad-dp-touch-module-v2.4.2-test3.zip` 和配套源码版 Mac App。可以从已验证的 2.4.0、2.4.1、2.4.2-test1 或 test2 直接升级。KernelSU 热安装会更新文件，DP-in 仍可能使用此前加载的库。请拔掉 USB-C 线，打开模块页并点「启用双接口」。看到「请接回 Mac」后再插线，进入 DP-in 并点「检查状态」。显示「当前版本的双接口模块已加载」才表示切换成功。
 
-如果仍提示旧版，请确认已安装的版本为 `2.4.2-test2`，且没有待更新项。此版本只接管项目已核对的旧版挂载。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
+如果 test1 或 test2 提示「切换失败，已恢复本轮改动前的覆盖」，请安装 test3 后再启用双接口。旧脚本会把路径末尾的换行误判为挂载变化。
+
+如果仍提示旧版，请确认已安装的版本为 `2.4.2-test3`，且没有待更新项。此版本只接管项目已核对的旧版挂载。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
 
 小米平板 9 Pro Max 的官方悬浮键盘（IIC 固件 0024）在 DP-in 下实测有两条按键通道。
 
@@ -46,7 +48,7 @@
 ```sh
 export ANDROID_NDK_HOME="$HOME/android-ndk-r27c"
 ./tablet/build_module.sh "$HOME/Downloads/mipad-dp-touch-module-v2.2.5.zip"
-python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test2.zip
+python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.2-test3.zip
 ```
 
 默认输出到 `tablet/dist/`，也可通过第二个参数指定目录。版本号来自 `module_svid/module.prop`，支持 `X.Y.Z` 和 `X.Y.Z-testN`。本地构建可能包含尚未发布的修改，文件名相同不代表与 GitHub 附件的字节一致。

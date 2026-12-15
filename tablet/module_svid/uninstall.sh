@@ -27,22 +27,22 @@ remove_overlays() {
  if [ -n "$hal" ]; then umount "$HAL" || return 1; fi
  if [ -n "$dso" ] && ! umount "$DSO_TARGET"; then
   if ! { act_disconnected &&
-         [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
-         [ "$(act_mount_root "$DSO_TARGET")" = "$dso" ] &&
+         act_mount_matches "$HAL" "" &&
+         act_mount_matches "$DSO_TARGET" "$dso" &&
          umount -l "$DSO_TARGET"; }; then
    # If this was an owned pair and the library is still in place, restore
    # the executable rather than leave a mismatched pair after uninstall.
    if [ -n "$hal" ] && act_disconnected &&
-      [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
-      [ "$(act_mount_root "$DSO_TARGET")" = "$dso" ] &&
-      mount --bind "$hal" "$HAL" && [ "$(act_mount_root "$HAL")" = "$hal" ]; then
+      act_mount_matches "$HAL" "" &&
+      act_mount_matches "$DSO_TARGET" "$dso" &&
+      mount --bind "$hal" "$HAL" && act_mount_matches "$HAL" "$hal"; then
     fail '撤除库失败，已恢复原挂载组合；保留恢复记录。'; return 1
    fi
    fail '撤除库失败，无法确认恢复；保留恢复记录。'; return 1
   fi
  fi
- [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
- [ "$(act_mount_root "$DSO_TARGET" && printf .)" = . ] &&
+ act_mount_matches "$HAL" "" &&
+ act_mount_matches "$DSO_TARGET" "" &&
  run_locked restore-none || return 1
  rm -f "$STATE/pen-mode" "$STATE/off"
 }

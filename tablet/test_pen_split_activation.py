@@ -82,7 +82,17 @@ entry() { echo 123; }
 owned() { return 0; }
 act_disconnected() { return 0; }
 act_snapshot() { echo stopped; }
-act_mount_root() { if [ "$1" = "$HAL" ]; then printf %s "$hal"; else printf %s "$lib"; fi; }
+act_mount_root() {
+ # Like the real function, a verified path has a trailing newline.
+ # A failed lookup must never be confused with a verified absent mount.
+ [ "$CASE" != unknown_mount ] || return 1
+ if [ "$1" = "$HAL" ]; then
+  if [ -n "$hal" ]; then printf '%s\n' "$hal"; fi
+ else
+  if [ "$CASE" = moved_lib ]; then echo /other/dso.so
+  elif [ -n "$lib" ]; then printf '%s\n' "$lib"; fi
+ fi
+}
 _i_sha() { case "$1" in
  "$HAL") if [ "$CASE" = changed_hal ]; then echo unexpected; elif [ -n "$hal" ]; then echo "$ACT_PATCHED"; else echo "$ACT_STOCK"; fi;;
  "$DSO_TARGET") if [ "$CASE" = changed_lib ]; then echo unexpected; elif [ -z "$lib" ]; then echo "$ACT_STOCK_LIB"; else echo mounted; fi;;
@@ -102,8 +112,13 @@ mount() { [ "$1" = --bind ] || exit 77; case "$3" in
  *) exit 77;;
  esac; }
 if act_install split; then
- [ "$CASE" = success ] && [ "$hal:$lib" = "$ACT_OLD_HAL:/stage/dso.so" ] || exit 1
-elif [ "$CASE" = changed_hal ] || [ "$CASE" = changed_lib ]; then
+ [ "$hal:$lib" = "$ACT_OLD_HAL:/stage/dso.so" ] || exit 1
+ if [ "$CASE" = restore_after_install ]; then
+  act_restore && [ "$hal:$lib" = "$ACT_OLD_HAL:$ACT_OLD_LIB" ] || exit 1
+ else
+  [ "$CASE" = success ] || exit 1
+ fi
+elif [ "$CASE" = changed_hal ] || [ "$CASE" = changed_lib ] || [ "$CASE" = unknown_mount ] || [ "$CASE" = moved_lib ]; then
  [ "$hal:$lib" = "$ACT_OLD_HAL:$ACT_OLD_LIB" ] || exit 1
 else
  [ "$CASE" = fail_bind ] && act_restore && [ "$hal:$lib" = "$ACT_OLD_HAL:$ACT_OLD_LIB" ] || exit 1
@@ -218,21 +233,63 @@ class ActivationTests(unittest.TestCase):
 
     def test_actual_mount_order_and_restore(self):
         for case, expected in (
+            ('unknown_mount', []),
+            ('moved_lib', []),
             ('changed_hal', []),
             ('changed_lib', []),
             ('success', ['unmount:hal', 'unmount:dso', 'dso:/stage/dso.so', 'hal:/previous/hal-patched']),
             ('fail_bind', ['unmount:hal', 'unmount:dso', 'dso:/stage/dso.so', 'dso:/previous/dso.so', 'hal:/previous/hal-patched']),
+            ('restore_after_install', ['unmount:hal', 'unmount:dso', 'dso:/stage/dso.so', 'hal:/previous/hal-patched',
+                                       'unmount:hal', 'unmount:dso', 'dso:/previous/dso.so', 'hal:/previous/hal-patched']),
         ):
-            result = subprocess.run(['/bin/sh', '-c', MOUNTS, 'test', str(HERE / 'module_svid' / 'activation.sh')],
-                                    env=dict(os.environ, CASE=case), capture_output=True, text=True, timeout=3)
+            with self.subTest(case=case):
+                result = subprocess.run(['/bin/sh', '-c', MOUNTS, 'test', str(HERE / 'module_svid' / 'activation.sh')],
+                                        env=dict(os.environ, CASE=case), capture_output=True, text=True, timeout=3)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_real_mount_lookup_distinguishes_missing_from_unverified(self):
+        # Use the production mountinfo parser and its actual printf output.
+        # Supply only a fake /proc/self/mountinfo and inode lookup.
+        script = r'''
+set -eu
+. "$1"
+LIBDIR=$2; DSO_TARGET=/target/dso; HAL=/target/hal
+awk() { command awk "$1" "$2" "$3" "$LIBDIR/mountinfo"; }
+_i_ident() { printf '%s\n' '42:50'; }
+for target in "$DSO_TARGET" "$HAL"; do
+ if [ "$target" = "$HAL" ]; then name=hal-patched; else name=dso.so; fi
+ root=/act.01234567/$name
+ path=$LIBDIR$root
+ line="5 1 0:42 $root $target rw - tmpfs tmpfs rw"
+ : > "$path"
+ : > "$LIBDIR/mountinfo"
+ act_mount_matches "$target" ""
+ if act_mount_matches "$target" "$path"; then exit 1; fi
+ printf '%s\n' "$line" > "$LIBDIR/mountinfo"
+ act_mount_matches "$target" "$path"
+ if act_mount_matches "$target" ""; then exit 2; fi
+ if act_mount_matches "$target" "$path.other"; then exit 3; fi
+ printf '%s\n' "$line" >> "$LIBDIR/mountinfo"
+ if act_mount_matches "$target" ""; then exit 4; fi
+ if act_mount_matches "$target" "$path"; then exit 5; fi
+ printf '5 1 0:42 /foreign %s rw - tmpfs tmpfs rw\n' "$target" > "$LIBDIR/mountinfo"
+ if act_mount_matches "$target" ""; then exit 6; fi
+done
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'act.01234567').mkdir()
+            result = subprocess.run(['/bin/sh', '-c', script, 'test',
+                                     str(HERE / 'module_svid/activation.sh'), folder],
+                                    capture_output=True, text=True, timeout=3)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_uninstall_handles_owned_busy_library_and_preserves_the_pair_on_failure(self):
         uninstall = (HERE / 'module_svid/uninstall.sh').read_text()
         start = uninstall.index('remove_overlays() {')
         body = uninstall[start:uninstall.index('\nwith_activation_lock remove_overlays', start)]
         script = r'''
+. "$1"
 HAL=/target/hal; DSO_TARGET=/target/dso; STATE=/test-only
 mounted_hal=/previous/hal-patched; mounted_dso=/previous/dso.so
 global_check() { return 0; }
@@ -260,7 +317,8 @@ rm() { echo clear:state; }
             ('denied', 1, ['restore:hal']),
         ):
             with self.subTest(mode=mode):
-                result = subprocess.run(['/bin/sh', '-c', script + body + '\nremove_overlays\n'],
+                result = subprocess.run(['/bin/sh', '-c', script + body + '\nremove_overlays\n',
+                                         'test', str(HERE / 'module_svid/activation.sh')],
                                         env=dict(os.environ, MODE=mode),
                                         capture_output=True, text=True, timeout=3)
                 self.assertEqual(result.returncode, rc, result.stdout + result.stderr)

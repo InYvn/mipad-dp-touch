@@ -156,6 +156,13 @@ act_mount_root() {
  printf '%s\n' "$LIBDIR$root"
 }
 
+# A successful lookup may legitimately be empty. Check its exit status
+# separately and let command substitution strip the path's final newline.
+act_mount_matches() {
+ local actual
+ actual=$(act_mount_root "$1") && [ "$actual" = "$2" ]
+}
+
 act_stage() {
  local src digest legacy new
  src=$(act_dso "$1") || return 1
@@ -217,8 +224,8 @@ act_stop() {
 act_install() {
  local svid hal_source
  act_disconnected && [ "$(act_snapshot)" = stopped ] &&
- [ "$(act_mount_root "$HAL" && printf .)" = "$ACT_OLD_HAL$(printf .)" ] &&
- [ "$(act_mount_root "$DSO_TARGET" && printf .)" = "$ACT_OLD_LIB$(printf .)" ] || return 1
+ act_mount_matches "$HAL" "$ACT_OLD_HAL" &&
+ act_mount_matches "$DSO_TARGET" "$ACT_OLD_LIB" || return 1
  if [ -n "$ACT_OLD_LIB" ]; then
   [ "$(_i_sha "$DSO_TARGET")" = "$ACT_OLD_LIB_SHA" ] || return 1
  fi
@@ -265,21 +272,21 @@ act_restore() {
  [ "${ACT_NEW_LIB:-0}${ACT_REMOVED_HAL:-0}${ACT_REMOVED_LIB:-0}${ACT_TOUCHED_SVID:-0}" != 0000 ] || return 0
  act_disconnected && [ "$(act_snapshot)" = stopped ] || return 1
  if [ -n "${ACT_NEW_HAL:-}" ]; then
-  [ "$(act_mount_root "$HAL")" = "$ACT_NEW_HAL" ] && umount "$HAL" || return 1
+  act_mount_matches "$HAL" "$ACT_NEW_HAL" && umount "$HAL" || return 1
   ACT_NEW_HAL=
  fi
  if [ "${ACT_NEW_LIB:-0}" = 1 ]; then
-  [ "$(act_mount_root "$DSO_TARGET")" = "$ACT_STAGE/dso.so" ] && umount "$DSO_TARGET" || return 1
+  act_mount_matches "$DSO_TARGET" "$ACT_STAGE/dso.so" && umount "$DSO_TARGET" || return 1
   ACT_NEW_LIB=0
  fi
  if [ "${ACT_REMOVED_LIB:-0}" = 1 ]; then
-  [ "$(act_mount_root "$DSO_TARGET" && printf .)" = . ] &&
+  act_mount_matches "$DSO_TARGET" "" &&
   [ "$(_i_sha "$DSO_TARGET")" = "$ACT_STOCK_LIB" ] &&
   mount --bind "$ACT_OLD_LIB" "$DSO_TARGET" || return 1
   ACT_REMOVED_LIB=0
  fi
  if [ "${ACT_REMOVED_HAL:-0}" = 1 ]; then
-  [ "$(act_mount_root "$HAL" && printf .)" = . ] &&
+  act_mount_matches "$HAL" "" &&
   [ "$(_i_sha "$HAL")" = "$ACT_STOCK" ] &&
   mount --bind "$ACT_OLD_HAL" "$HAL" || return 1
   ACT_REMOVED_HAL=0
@@ -288,8 +295,8 @@ act_restore() {
   run_locked restore-none || return 1
   ACT_TOUCHED_SVID=0
  fi
- [ "$(act_mount_root "$HAL" && printf .)" = "$ACT_OLD_HAL$(printf .)" ] &&
- [ "$(act_mount_root "$DSO_TARGET" && printf .)" = "$ACT_OLD_LIB$(printf .)" ]
+ act_mount_matches "$HAL" "$ACT_OLD_HAL" &&
+ act_mount_matches "$DSO_TARGET" "$ACT_OLD_LIB"
 }
 
 act_save_mode() {

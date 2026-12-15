@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.4.2-test2
-versionCode=20403
+version=2.4.2-test3
+versionCode=20404
 author=InYvn
 description=单按 F1–F6 测试版。配合新版 Mac App，直接调节亮度、切换麦克风、截屏、打开 Siri 和切换勿扰。安装后请拔线，在模块页点「启用双接口」，按提示接线并检查状态。
