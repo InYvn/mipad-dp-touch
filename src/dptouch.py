@@ -58,6 +58,7 @@ import dptouch_desk as DESK
 import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
+import dptouch_picture_ui as PICTURE
 import dptouch_link_ui as LINK
 import dptouch_link as CONNECTION
 import dptouch_quick as SHORTCUTS
@@ -2232,6 +2233,7 @@ class DPApp(NSObject):
         except Exception as e:
             log("数位板模式已中止: %r" % (e,))
         INPUT_CHECK.tick(self)
+        PICTURE.tick(self)
         PRESSURE.tick(self)
         st = self.engine.status()
         LINK.tick(self,panel_infos,st)
@@ -2324,6 +2326,7 @@ class DPApp(NSObject):
         self.mi_disp.append(it)
         self.mi_disp.append(NSMenuItem.separatorItem())
         self.mi_disp.append(self._mk(self.mg_disp, "平板摆放…", "actDisplayPlacement:"))
+        self.mi_disp.append(self._mk(self.mg_disp, "画面检查…", "actPictureCheck:"))
         self.mi_disp.append(self._mk(self.mg_disp, "重新扫描显示器",
                                      "actDisplayRescan:"))
         self.mi_disp.append(self._mk(self.mg_disp, "打开「显示器」设置…",
@@ -2359,6 +2362,7 @@ class DPApp(NSObject):
         self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("触控检查", INPUT_CHECK.close, (self,)),
+                                    ("画面检查", PICTURE.close, (self,)),
                                     ("笔感向导", PRESSURE.close, (self,)),
                                     ("数位板模式", DIGITIZER.close, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
@@ -2380,10 +2384,15 @@ class DPApp(NSObject):
             self._end_panel_session(exiting=True)
 
     def actDigitizer_(self, sender):
+        PICTURE.interrupt(self)
         DIGITIZER.toggle(self)
 
     def actInputCheck_(self, sender):
+        PICTURE.interrupt(self)
         INPUT_CHECK.open_panel(self)
+
+    def actPictureCheck_(self, sender):
+        PICTURE.open_panel(self)
 
     def actConnectionCheck_(self, sender):
         LINK.open_panel(self,APP_VERSION)
@@ -2584,6 +2593,7 @@ class DPApp(NSObject):
         MODE_TRIAL.reveal(self)
 
     def actDisplayPlacement_(self, sender):
+        PICTURE.interrupt(self)
         PLACEMENT.open_panel(self)
 
     @objc.python_method
@@ -2602,6 +2612,7 @@ class DPApp(NSObject):
         返回 True = 已经在这一档(或切换成功)。已经在的那档直接返回: 窗口的下拉每次
         重建都会重新选一次, 不能因为这个平白跑一遍显示器配置事务。
         """
+        PICTURE.interrupt(self)
         if self.mirror_preview.busy:
             return False
         tgt = self._disp_tgt
@@ -2627,6 +2638,7 @@ class DPApp(NSObject):
         return True
 
     def actDisplayRestore_(self, sender):
+        PICTURE.interrupt(self)
         if self.mirror_preview.busy:
             return
         saved = self.cfg.get("display_saved")
@@ -2827,6 +2839,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        PICTURE.interrupt(self)
         INPUT_CHECK.close(self)
         PRESSURE.close(self)
         DIGITIZER.close(self)
@@ -3147,6 +3160,7 @@ class DPApp(NSObject):
     def actPluginToggle_(self, pid):
         if not pid or self._plug_busy:
             return
+        PICTURE.interrupt(self)
         # 声明了 page 的插件：不弹独立窗口，直接切到侧栏那一页
         try:
             page = PLUG.page_meta(pid)

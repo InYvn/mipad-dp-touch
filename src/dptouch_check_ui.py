@@ -63,6 +63,8 @@ class MDPCheckController(A.NSObject):
 
     @objc.python_method
     def binding(self):
+        if getattr(getattr(self.app,"_picture_ui",None),"area",None):
+            return None,"请先结束画面检查。"
         reason = input_blocker(self.app)
         if reason:
             return None,reason

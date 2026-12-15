@@ -53,7 +53,7 @@ def check(out):
     app._preview_folder = Path(D.CFG_DIR)/"fixture"
     app.remember_quick = lambda values:D.DPApp.remember_quick(app,values)
     panels = dict(link="ConnectionCheck",test="InputCheck",desk="DisplayPlacement",
-                  pressure="PressureGuide",pad="Digitizer")
+                  pressure="PressureGuide",pad="Digitizer",picture="PictureCheck")
     for method in (*panels.values(),"PluginToggle","PluginInstall"):
         setattr(app,"act"+method+"_",Mock())
     installed = {}

@@ -117,6 +117,8 @@ def _blocker(app):
         return "请先结束数位板模式。"
     if getattr(getattr(app,"_input_check_ui",None),"area",None):
         return "请先结束触控检查。"
+    if getattr(getattr(app,"_picture_ui",None),"area",None):
+        return "请先结束画面检查。"
     plugins = getattr(app,"_plug_ctls",{})
     stage = plugins.get("touchstage")
     port = plugins.get("touchport")

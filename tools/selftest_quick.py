@@ -15,7 +15,7 @@ class Routes(unittest.TestCase):
         self.assertEqual(len(unique),len(set(unique)))
         self.assertEqual(set(unique),set(Q.TOOLS))
         self.assertEqual(set(Q.SECTIONS),set(Q.GROUPS)-{"saved"})
-        self.assertEqual(set(Q.PLUGINS)|{"link","test","desk","pressure","pad"},
+        self.assertEqual(set(Q.PLUGINS)|{"link","test","desk","pressure","pad","picture"},
                          {k for k,v in Q.TOOLS.items() if not v.page})
         for name,group in Q.SECTIONS.items():
             pages = (len(group)+2)//3
@@ -32,7 +32,7 @@ class Routes(unittest.TestCase):
                            ("图标键","keyboard"),("黑边","mirror"),("HiDPI","screen"),
                            ("压感 曲线","pressure"),("双指 捏合","test"),("ＰＤＦ 讲课","touchstage"),
                            ("校对单","touchproof"),("工作区","touchport"),("笔 返显","pad"),
-                           ("断开","link"),("连线","test"),("描图","touchtrace"),
+                           ("断开","link"),("连线","test"),("描图","touchtrace"),("纯色","picture"),
                            ("测量 面积","touchmeasure"),("取字","touchink"),("OCR","touchstage")):
             self.assertIn(key,Q.matches("saved",(),needle),needle)
         self.assertFalse(Q.matches("input",(),"EXEC:/bin/ls"))

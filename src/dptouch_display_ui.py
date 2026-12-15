@@ -104,12 +104,17 @@ def build_screen(owner, v, x, w, y):
     art.tile(v, r(x+18, y+23, 44, 44), "display", "display", 25)
     label("disp_dev", "平板显示", r(x+78, y+10, w-342, 17), size=11.5, dim=True)
     label("disp_summary", "正在扫描…", r(x+78, y+29, w-342, 24), size=17, bold=True)
-    label("disp_hint", "", r(x+78, y+57, w-218, 18), size=11.5, dim=True)
+    hint = label("disp_hint", "", r(x+78, y+57, w-342, 18), size=11.5, dim=True)
+    hint.cell().setLineBreakMode_(A.NSLineBreakByTruncatingTail)
     c["mode_change"] = _button("更改分辨率…", r(x+w-133, y+12, 115, 31), owner, "onModePanel:")
     v.addSubview_(c["mode_change"])
     c["scale_compare"] = _button("档位对照…", r(x+w-248, y+12, 106, 31), owner, "onCompareModes:")
     c["scale_compare"].setToolTip_("对照字号、表格与点按目标的大小。未接平板时可使用示例。")
     v.addSubview_(c["scale_compare"])
+    c["picture_check"] = _button("画面检查…", r(x+w-248, y+48, 106, 31),
+                                  owner.app, "actPictureCheck:")
+    c["picture_check"].setToolTip_("在 Mac 上预览五张检查图，或在平板上查看并对照两次观察。")
+    v.addSubview_(c["picture_check"])
     c["display_placement"] = _button("平板摆放…", r(x+w-133, y+48, 115, 31),
                                      owner.app, "actDisplayPlacement:")
     c["display_placement"].setToolTip_("预览平板与主屏的相对位置，扩展桌面下可试用 15 秒")

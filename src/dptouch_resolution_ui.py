@@ -34,6 +34,8 @@ def blocker(app):
         return "请先结束数位板模式。"
     if getattr(getattr(app,"_input_check_ui",None),"area",None):
         return "请先结束触控检查。"
+    if getattr(getattr(app,"_picture_ui",None),"area",None):
+        return "请先结束画面检查。"
     plugins = getattr(app,"_plug_ctls",{})
     if any(getattr(plugins.get(p["id"]),"is_visible",False) for p in PREVIEWS):
         return "请先收起正在使用的双屏插件。"

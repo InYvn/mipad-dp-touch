@@ -24,8 +24,8 @@ GROUPS = {
                     "只把一个窗口显示在平板上，","或把原稿和改稿分别放到两块屏幕。",0x8051B1),
     "input":Group("手指、笔与键盘","hand.tap","选对输入方式",
                   "手指、笔和键盘各有独立设置。","检查缩放冲突，或试试键盘的图标键。",0x146F99),
-    "check":Group("连接排查","waveform.path.ecg","画面有了，触控呢？",
-                  "先看接口出现的顺序，再在平板上","检查点击、拖动、双指和笔尖压感。",0xA54B64),
+    "check":Group("连接排查","waveform.path.ecg","检查连接、画面和触控",
+                  "回看接口出现的顺序，检查画面细节，","再试试手指和笔尖的实际落点。",0xA54B64),
     "saved":Group("已固定","pin.fill","常用的操作放在手边",
                   "在下方点图钉可取消固定。","最多三个，设备工作台和菜单栏同步显示。",0x7052B0),
 }
@@ -80,6 +80,8 @@ TOOLS = {
                 "掉线 接口 连接 拔线 双接口 数据 断开 无信号 没反应 排查 摘要"),
     "test":Tool("触控检查","scope","对照实际点击和拖动，检查双指开合或专业笔压感。",
                 "九点 连线 偏移 检测 落点 拖动 手指 触摸 断触 诊断 捏合"),
+    "picture":Tool("画面检查","rectangle.inset.filled","在平板上看边界、细线、灰阶、纯色和移动，比较两次观察。",
+                   "显示器 纯色 测试图 模糊 字体 颗粒 刷新率 细线 拖影 渐变 分辨率 色阶"),
     "permissions":Tool("系统权限","checkmark.shield","检查辅助功能和输入监控授权，查看引导。",
                        "桥接 没权限 无法输入 辅助功能 输入监控 授权 设备控制","permissions"),
 }
@@ -89,7 +91,7 @@ SECTIONS = {
     "teach":("touchstage","touchink","mirror"),
     "compare":("touchview","touchproof","screen"),
     "input":("touch","pen","keyboard"),
-    "check":("link","test","permissions"),
+    "check":("link","picture","test","permissions"),
 }
 PLUGINS = frozenset(("touchport","touchtrace","touchstage","touchink","touchproof","touchview","touchmeasure"))
 PRACTICE = frozenset(("touchstage","touchview","touchproof","touchtrace","touchport","touchmeasure",
@@ -199,6 +201,8 @@ def resolve(key,state,*,plugin="",paired=False):
         return Action("panel","打开回放…","接线前后都能打开，关闭后清空本次记录。")
     if key=="test":
         return Action("panel","打开检查…","在平板上操作前，会先检查屏幕和输入条件。")
+    if key=="picture":
+        return Action("panel","查看检查图…","可在 Mac 预览。确认后才会铺满平板，不改显示设置。")
     if key=="desk":
         return Action("panel","打开摆放…","仅打开布局预览。切档或试用需另行确认。")
     if not state.pro or not state.pen or not state.ax or state.screen!="extended":

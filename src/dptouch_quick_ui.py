@@ -364,6 +364,8 @@ def launch(owner,key,*,expected=None,menu=False):
             app.actConnectionCheck_(None)
         elif key=="test":
             app.actInputCheck_(None)
+        elif key=="picture":
+            app.actPictureCheck_(None)
         elif key=="desk":
             app.actDisplayPlacement_(None)
         elif key=="pressure":

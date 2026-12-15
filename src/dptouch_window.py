@@ -3884,7 +3884,7 @@ class SettingsWindow(_Pane):
                 self.c["mode_change"].setEnabled_(False)
                 self.c["mode_apply"].setEnabled_(False)
                 self.c["mode_status"].setStringValue_("平板屏离线；不会改变任何显示设置")
-                self.c["disp_hint"].setStringValue_("检查 USB-C 视频连接，在平板上开启 DP-in 后重新扫描。")
+                self.c["disp_hint"].setStringValue_("检查视频线，开启 DP-in 后重新扫描")
                 self.c["disp"].setEnabled_(False)
                 if self.c["disp"].titleOfSelectedItem() != "未识别到平板屏":
                     self.c["disp"].removeAllItems()
