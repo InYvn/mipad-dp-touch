@@ -826,6 +826,10 @@ def verify_native_controls(app, report):
         win.page = 'runtime'
         win._relayout(animate=False)
         assert not UI.check_layout(win.c['settings_scroll'].documentView())
+        with patch.object(module.LINK,"open_panel") as opening:
+            fire(win.c['link_check'])
+            opening.assert_called_once_with(app,module.APP_VERSION)
+        report('接线回放设置入口通过 · 未开始真实采样')
         with patch.object(module.INPUT_CHECK,"open_panel") as opening:
             fire(win.c['input_check'])
             fire(app.mi_input_check)

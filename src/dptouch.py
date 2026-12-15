@@ -12,7 +12,7 @@
 但**不映射 TipSwitch**，于是笔能移光标却点不动；按下之后的移动也不会被合成
 LeftMouseDragged，所以拖拽全部失效。本程序补齐这部分。
 
-手指触控在 Mac 上无解（平板固件只对 Windows 暴露触摸屏接口），详见 README §2.1。
+手指触控需要平板向 Mac 暴露触摸屏接口。App 分开识别手指和笔，详见 README。
 
 用法
 ----
@@ -58,6 +58,7 @@ import dptouch_desk as DESK
 import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
+import dptouch_link_ui as LINK
 import dptouch_pressure_ui as PRESSURE
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
@@ -2221,6 +2222,7 @@ class DPApp(NSObject):
         INPUT_CHECK.tick(self)
         PRESSURE.tick(self)
         st = self.engine.status()
+        LINK.tick(self,panel_infos,st)
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         if self.icon_check.snapshot()[0] is not None and (
                 not self.icon_check_ready() or not self.win.is_visible() or
@@ -2358,6 +2360,7 @@ class DPApp(NSObject):
             except Exception as e:
                 log("清理%s失败: %r" % (name, e))
         if exiting:
+            LINK.close(self)
             self.mirror_preview.wait_for_exit()
 
     def audioWillTerminate_(self, notification):
@@ -2369,6 +2372,9 @@ class DPApp(NSObject):
 
     def actInputCheck_(self, sender):
         INPUT_CHECK.open_panel(self)
+
+    def actConnectionCheck_(self, sender):
+        LINK.open_panel(self,APP_VERSION)
 
     def actPressureGuide_(self, sender):
         PRESSURE.open_panel(self)

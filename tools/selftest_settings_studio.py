@@ -151,6 +151,14 @@ class SettingsStudio(unittest.TestCase):
             self.w._refresh(dict(self.app.st, selected_mode=mode), True)
             self.assertEqual(c["route_preview"].data, (mode, True))
         c = self.goto("runtime")
+        checked = []
+        self.app.actConnectionCheck_ = checked.append
+        self.dispatch(c["link_check"])
+        self.assertEqual(checked,[c["link_check"]])
+        self.w._refresh(dict(self.app.st,pen_interfaces=(0,0),pro_pen_ready=True), True)
+        self.assertIn("笔接口未确认", c["diag_touch"].stringValue())
+        self.w._refresh(dict(self.app.st,pen_interfaces=(1,1),pro_pen_ready=False), True)
+        self.assertIn("已识别笔接口", c["diag_touch"].stringValue())
         self.w._refresh(dict(self.app.st, click=53, drag=8, scroll=24, events=3046), True)
         self.assertEqual([c["diag_count_" + k].stringValue() for k in ("events", "click", "drag", "scroll")],
                          ["3046", "53", "8", "24"])

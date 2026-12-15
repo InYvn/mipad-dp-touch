@@ -2697,6 +2697,10 @@ class SettingsWindow(_Pane):
         self.c["diag_touch"] = _label("", self._r(x+24, y+51, w-190, 19), size=12.5, dim=True)
         v.addSubview_(self.c["diag_state"])
         v.addSubview_(self.c["diag_touch"])
+        self.c["link_check"] = _button("接线回放…",self._r(x+w-132,y+28,110,32),
+                                       self,"onConnectionCheck:")
+        self.c["link_check"].setToolTip_("观察三分钟内屏幕、手指、笔与输入服务的变化")
+        v.addSubview_(self.c["link_check"])
         for i, (key, title) in enumerate((("events", "输入事件"), ("click", "点击"),
                                           ("drag", "拖移"), ("scroll", "滚动"))):
             dx = x+24+i*121
@@ -2757,8 +2761,11 @@ class SettingsWindow(_Pane):
             status, title, hint = "waiting", "等待连接平板", "检查 USB-C 数据连接和平板侧模块。"
         else:
             status, title = "ready", "输入桥接运行中"
-            hint = ("已识别触摸屏接口" if st.get("touch_iface") else "未检测到触摸屏接口，请检查平板侧模块")
-            hint += "  ·  " + ("已识别笔接口" if st.get("pro_pen_ready") else "笔接口未确认")
+            mode = self.app.cfg.get("input_mode")
+            hint = ("已排除手指接口" if mode=="pen" else
+                    "已识别触摸屏接口" if st.get("touch_iface") else "未检测到触摸屏接口")
+            pen = (st["pen_interfaces"]==(1,1) if "pen_interfaces" in st else st.get("pro_pen_ready"))
+            hint += "  ·  " + ("已排除笔接口" if mode=="touch" else "已识别笔接口" if pen else "笔接口未确认")
         self.c["diag_plate"].update(status)
         self.c["diag_state"].setStringValue_(title)
         self.c["diag_touch"].setStringValue_(hint)
@@ -4093,6 +4100,9 @@ class SettingsWindow(_Pane):
 
     def onInputCheck_(self,sender):
         self.app.actInputCheck_(sender)
+
+    def onConnectionCheck_(self,sender):
+        self.app.actConnectionCheck_(sender)
 
     def set_viz_state(self, on):
         btn = self.c.get("viz")

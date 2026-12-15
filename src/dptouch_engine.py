@@ -474,6 +474,9 @@ class Engine(object):
         self._tx_t = self._ty_t = 0.0 # 两轴各自到达的时刻（判断是不是同一份 report, 见 _touch_stage）
         self.touch_iface = False      # 当前插着的平板是否带「触摸屏」接口（= 平板侧解锁过）
         self._touch_devices = set()
+        # For the connection check, keep registration distinct from exclusive
+        # access. A touch manager can also be exclusive in compatibility mode.
+        self._pen_interfaces = set()
         self._mode = self._resolve_mode()
         self.target = {}              # 光标基准屏 (笔的绝对坐标铺到哪块屏上)
         self._tgt_key = None
@@ -1028,7 +1031,7 @@ class Engine(object):
             value_cb = self._value_cb()
             touch_seized = self._seize_wanted()
             pen_seized = self._pen_seized()
-            pen_dev_cb = self._device_cb(True, exclusive=pen_seized)
+            pen_dev_cb = self._device_cb(True, exclusive=pen_seized, pen=True)
             touch_dev_cb = self._device_cb(True, exclusive=touch_seized)
             rm_cb = self._device_cb(False)
             # Keep callbacks alive until both managers are closed.
@@ -1104,6 +1107,7 @@ class Engine(object):
                     self._end_pro_pen()
                     self._blocked_pen = None
                     self._pro_devices.clear()
+                    self._pen_interfaces.clear()
                 self.mgr = None
                 self.mgr_pen = None
                 self.running = False
@@ -1133,6 +1137,7 @@ class Engine(object):
             self.devices = []
             self._device_records.clear()
             self._pro_devices.clear()
+            self._pen_interfaces.clear()
             self._touch_devices.clear()
             self.touch_iface = False
             self._touch_cookies.clear()
@@ -1164,7 +1169,7 @@ class Engine(object):
 
     # ---------------- 回调 ----------------
 
-    def _device_cb(self, added, exclusive=False):
+    def _device_cb(self, added, exclusive=False, *, pen=False):
         eng = self
 
         @DEVICE_CB
@@ -1179,6 +1184,8 @@ class Engine(object):
                     with eng._lk:
                         eng._input_check = None
                         eng._device_records[int(device)] = (name, vid, pid, known)
+                        if pen:
+                            eng._pen_interfaces.add(int(device))
                         if known and exclusive:
                             eng._pro_devices.add(int(device))
                             if len(eng._pro_devices)!=1:
@@ -1227,6 +1234,7 @@ class Engine(object):
                         if eng._blocked_pen == dev:
                             eng._blocked_pen = None
                         eng._pro_devices.discard(dev)
+                        eng._pen_interfaces.discard(dev)
                         eng.devices = list(dict.fromkeys(eng._device_records.values()))
                         eng._touch_devices.discard(dev)
                         eng.touch_iface = bool(eng._touch_devices)
@@ -1882,6 +1890,11 @@ class Engine(object):
             return self._status_locked()
 
     def _status_locked(self):
+        def interfaces(refs):
+            # Just counts. Do not send registry IDs or IOHIDDeviceRefs to the UI.
+            return (len(refs), sum(1 for ref in refs if ref in self._device_records
+                                  and self._device_records[ref][3]))
+
         return {
             "running": self.running,
             "started_at": self.started_at,
@@ -1890,6 +1903,8 @@ class Engine(object):
             "devices": list(self.devices),
             "events": self.seen["ev"],
             "touch_iface": self.touch_iface,
+            "finger_interfaces": interfaces(self._touch_devices),
+            "pen_interfaces": interfaces(self._pen_interfaces),
             "fwd": (self.b.n if self.b else 0) + self._pro_pen.sent,
             "scroll": self.b.ns if self.b else 0,
             "click": self.b.nclk if self.b else 0,
