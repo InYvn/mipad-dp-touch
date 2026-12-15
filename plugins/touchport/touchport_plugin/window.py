@@ -12,6 +12,7 @@ class App:
     pid: int
     stamp: float
     name: str
+    bundle: str = ""
 
     @classmethod
     def from_process(cls, process):
@@ -23,7 +24,8 @@ class App:
         if not date or pid <= 0 or pid == os.getpid():
             return None
         name = str(process.localizedName() or "应用")[:64]
-        return cls(pid, float(date.timeIntervalSinceReferenceDate()), name)
+        return cls(pid, float(date.timeIntervalSinceReferenceDate()), name,
+                   str(process.bundleIdentifier() or ""))
 
     def live(self):
         return self == self.from_process(A.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.pid))
@@ -34,7 +36,7 @@ def front():
 
 
 def choices():
-    # Invoked only when the user opens the application picker. No windows,
+    # Only on an explicit picker, capture or placement action. No windows,
     # titles or documents are enumerated. Never activate an application here.
     apps = (App.from_process(p) for p in A.NSWorkspace.sharedWorkspace().runningApplications())
     return sorted((a for a in apps if a), key=lambda a: (a.name.casefold(), a.pid))

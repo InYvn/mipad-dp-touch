@@ -7,6 +7,8 @@ import dptouch_sdk as SDK
 from . import _chrome as C
 from . import layout as L
 from . import window as W
+from . import workspace as Space
+from .library import Library
 
 
 VERSION = "0.2.0"

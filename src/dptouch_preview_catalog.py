@@ -8,16 +8,18 @@ PREVIEWS = [
         "entry": "touchport_plugin",
         "files": {
             "plugin.json": "21ae6ce28b4b596cd7e27a56d1168abdf1b5bf898b719f72a2d6da7ea4ca9d9f",
-            "touchport_plugin/__init__.py": "ef41537c2be5e5571db02745a94016966a26405b8c61d4ebf1df27926062ee34",
+            "touchport_plugin/__init__.py": "a268f6b9709cb66ea9ccd8ca7ef22aa90585f3fc10a134826e1c781b75ed1b31",
             "touchport_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchport_plugin/layout.py": "2e5a2668822253aadddfd0fa64e6fd9ba99d99fe3882323c91dfc490b0808041",
-            "touchport_plugin/window.py": "4dbebb8c8e7962313aa0806f783d97bf8872b35aa041de33ab1c53a0846a1cd1"
+            "touchport_plugin/library.py": "b4f9a8dc7b8238d29ebeb8e94de19678769f648e2f96866dd0a2ad02e1950708",
+            "touchport_plugin/window.py": "2dd707fabf6241c51150e56749ed5fec327846dc82813490d75b9acd4db03bb1",
+            "touchport_plugin/workspace.py": "40132b59298607212f99f37d64b168f25be7b70e450004db768b85d651aa5a11"
         },
         "id": "touchport",
         "min_host": "2.4.1",
         "name": "窗口投送",
-        "sha256": "8e9fc05fe190fcab98ef87c28302a1fd4cf0cfc23316187fa4d2aab62699f061",
-        "size": 40921,
+        "sha256": "23f92b30cd1aaf3b4018dec7245c53895fbb7b314efd2cdb53a472165d0f0616",
+        "size": 51925,
         "source": "preview",
         "symbol": "rectangle.on.rectangle",
         "version": "0.2.0"
