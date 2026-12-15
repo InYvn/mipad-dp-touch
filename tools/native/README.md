@@ -6,6 +6,8 @@
 
 组件由正式打包脚本签入 App，仅在单窗镜像插件请求选择窗口时加载。[系统窗口选择器](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)限制为[单个窗口](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickermode/singlewindow)，并再次检查[选中的窗口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includedwindows)。不枚举其他窗口，不向插件返回标题或图像帧。插件负责核对 DP-in 身份、设置显示区域并停止会话。显示层只在独立副屏按指定区域绘制，停止时移除。自检不会唤起系统选择器或采集桌面。
 
+双区对照仍使用一条流。两个裁切层只挂在同一块已验证的副屏上。手动定格时，组件把 A 区可见范围绘制到独立的位图上下文并生成[内存图像](https://developer.apple.com/documentation/coregraphics/cgcontext/makeimage%28%29)，不额外保留采集缓冲区。B 区继续接收同一窗口的新帧。恢复 A、切换排列和停止都会丢弃定格。原生自检使用带坐标渐变的合成帧，核对裁切后的像素、两区同步、定格、恢复和中途停止。
+
 ## 原生 EDID B 助手
 
 派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`。许可证也嵌入二进制，可用 `vedid license` 读取。位置校正使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode`，不会写 EEPROM。亮度查询单独发出 DDC/CI 读取请求。此助手不切换模式、排列、镜像或旋转。

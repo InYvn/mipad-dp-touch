@@ -8,7 +8,7 @@ from . import camera as G
 from . import views as V
 from . import _chrome as C
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ENDED = {
     "cancelled": "已取消选择。没有共享窗口。",
     "busy": "系统选择器正在使用中，请稍后再试。",
@@ -36,7 +36,7 @@ class MDPTouchView(A.NSObject):
         self.feed = self.screen = self.picture = None
         self.tools = {}
         self.mode,self.note = "sample",""
-        self.camera = G.Camera(G.SAMPLE,V.PREVIEW)
+        self.framing = G.Framing(G.SAMPLE,V.PREVIEW)
         self.observing = self.mark = self.placing = False
         self.gesture = self.selection = None
         self.supported = Feed.available()
@@ -45,6 +45,14 @@ class MDPTouchView(A.NSObject):
     @property
     def is_visible(self):
         return bool(self.win and (self.win.isVisible() or self.mode!="sample"))
+
+    @property
+    def camera(self):
+        return self.framing.current
+
+    @property
+    def area(self):
+        return ("A 区" if self.framing.active==0 else "B 区") if self.framing.axis else ""
 
     @property
     def choosing(self):
@@ -67,10 +75,10 @@ class MDPTouchView(A.NSObject):
             return {"choosing":"等待系统选择器","starting":"正在连接所选窗口"}.get(
                 self.mode,"正在镜像一个窗口  ·  无声音")
         if not self.supported:
-            return "内置练习  ·  当前构建未提供单窗选择器"
+            return "内置练习  ·  系统选择器不可用"
         if self.target:
             return "内置练习  ·  平板已就绪"
-        return "内置练习  ·  连接独立平板副屏后可选窗口"
+        return "内置练习  ·  接入平板副屏后可选窗口"
 
     @objc.python_method
     def hint(self):
@@ -80,6 +88,11 @@ class MDPTouchView(A.NSObject):
             return "在系统选择器里选一个窗口。窗口内可见的内容会同步到平板。"
         if self.mark:
             return "在取景区拖出要放大的范围。再点一次「框选」可取消。"
+        if self.framing.held:
+            return ("A 区已定格，B 区继续显示窗口。恢复 A 或切换排列会清除定格。" if self.feed else
+                    "A 区已定格。试试拖动 B 区。恢复 A 或切换排列会清除定格。")
+        if self.framing.axis:
+            return f"正在调整 {self.area}。轻点另一区切换，拖动和倍率只影响选中的一边。两边来自同一个窗口。"
         if self.feed:
             return "在平板拖动取景。手势只调整镜像，原窗口仍在 Mac 上操作。"
         if self.layout and self.layout.get("mirrored"):
@@ -98,9 +111,28 @@ class MDPTouchView(A.NSObject):
                     self.mode,"结束镜像"))
         b["select"].accent = 0xC54A3C if busy else V.ACCENT
         b["select"].setNeedsDisplay_(True)
+        if self.view.dual != bool(self.area):
+            V.arrange(self)
         for group in (b,self.tools):
             if group:
                 C.state(group["mark"],active=self.mark,enabled=not self.choosing)
+                holding = self.framing.held
+                title = "恢复 A" if holding else "定格 A"
+                compact = group is not b and self.screen.bounds().size.width<640
+                button = group["hold"]
+                C.state(button,active=holding,caption=title[:2] if compact else title,
+                        enabled=bool(self.area and self.mode in ("sample","lesson","live") and
+                                     (not self.feed or hasattr(self.feed,"setFirstPaneHeld_"))))
+                button.setAccessibilityLabel_(title+" 区")
+                button.setToolTip_("清除定格，恢复 A 区" if holding else "只定格 A 区可见画面，B 区继续更新")
+                for axis,title in zip(G.AXES,("上下","左右")):
+                    selected = axis==self.framing.axis
+                    label = ("回到单区" if selected else title+"对照") if group is b else (
+                        "单区" if selected else title)
+                    C.state(group[axis],active=selected,caption=label,enabled=not self.choosing and
+                            (not self.feed or hasattr(self.feed,"showFirstPane_frame_secondPane_frame_")))
+                    group[axis].setToolTip_(("回到单区" if selected else title+"对照")+
+                                            ("，并清除定格" if holding else ""))
                 for i,value in enumerate(G.ZOOMS):
                     C.state(group["z"+str(i)],enabled=not self.choosing,
                             active=abs(value-self.camera.zoom)<.004)
@@ -111,7 +143,16 @@ class MDPTouchView(A.NSObject):
             if view:
                 view.setNeedsDisplay_(True)
         if self.feed and self.picture:
-            self.feed.setPictureFrame_(C.R(*self.camera.layer))
+            try:
+                if self.framing.axis:
+                    (a,first),(b,second) = self.framing.layers()
+                    if not self.feed.showFirstPane_frame_secondPane_frame_(
+                            C.R(*a),C.R(*first),C.R(*b),C.R(*second)):
+                        self.end(ENDED["changed"])
+                else:
+                    self.feed.setPictureFrame_(C.R(*self.camera.layer))
+            except Exception:
+                self.end(ENDED["failed"])
 
     @objc.python_method
     def cancel_gesture(self):
@@ -119,13 +160,42 @@ class MDPTouchView(A.NSObject):
         self.gesture = self.selection = None
 
     @objc.python_method
+    def hold(self,value):
+        if not self.framing.axis or self.mode not in ("sample","lesson","live"):
+            return False
+        self.cancel_gesture()
+        self.note = ""
+        if self.feed:
+            try:
+                if not self.feed.setFirstPaneHeld_(value):
+                    if value and self.feed.state()=="live":
+                        self.note = "暂时无法定格。请等待窗口画面稳定后再试。"
+                        self.refresh()
+                    else:
+                        self.end(ENDED["changed"])
+                    return False
+            except Exception:
+                self.end(ENDED["failed"])
+                return False
+        self.framing.hold(value)
+        return True
+
+    @objc.python_method
     def zoom(self,level,anchor=None):
         if self.choosing:
             return
         self.cancel_gesture()
         self.note = ""
-        self.camera = self.camera.scale(level,anchor)
+        self.framing.update(self.camera.scale(level,anchor))
         self.refresh()
+
+    @objc.python_method
+    def zoom_at(self,surface,factor,point):
+        if self.choosing or (surface is not self.canvas and surface is not self.picture):
+            return
+        anchor = self.framing.pick(point)
+        if anchor is not None:
+            self.zoom(self.camera.zoom*factor,anchor)
 
     @objc.python_method
     def locate(self,point):
@@ -136,7 +206,7 @@ class MDPTouchView(A.NSObject):
         camera = self.camera
         if camera.zoom==1:
             camera = camera.scale(2)
-        self.camera = camera.locate(point)
+        self.framing.update(camera.locate(point))
         self.refresh()
 
     @objc.python_method
@@ -144,24 +214,30 @@ class MDPTouchView(A.NSObject):
         if self.choosing or (surface is not self.canvas and surface is not self.picture):
             return
         if phase=="down":
+            self.gesture = self.selection = None
+            local = self.framing.pick(point)
+            if local is None:
+                self.refresh()
+                return
             if clicks>=2:
                 self.zoom(1)
                 return
-            self.gesture = (surface,point,self.camera)
+            self.gesture = (surface,local,self.camera)
             self.note = ""
         if not self.gesture or self.gesture[0] is not surface:
             return
         _,start,original = self.gesture
+        point = self.framing.local(point)
         if self.mark:
             self.selection = original.selection(start,point)
             if phase=="up":
-                self.camera = original.enclose(start,point)
+                self.framing.update(original.enclose(start,point))
                 if self.camera is original:
                     self.note = "范围太小。请重新框选较大的区域。"
                 self.cancel_gesture()
         else:
             delta = tuple(b-a for a,b in zip(start,point))
-            self.camera = original.pan(delta)
+            self.framing.update(original.pan(delta))
             if phase=="up":
                 self.cancel_gesture()
         self.refresh()
@@ -193,7 +269,7 @@ class MDPTouchView(A.NSObject):
                 feed.stop()
         finally:
             self.clear_screen()
-            self.camera = G.Camera(G.SAMPLE,V.PREVIEW)
+            self.framing = G.Framing(G.SAMPLE,V.PREVIEW)
             self.refresh()
 
     @objc.python_method
@@ -229,7 +305,7 @@ class MDPTouchView(A.NSObject):
                 self.end(ENDED["changed"])
                 return
             source = tuple(self.feed.imageSize()) if self.feed else G.SAMPLE
-            self.camera = G.Camera(source,(view[0],view[1]-V.BAR))
+            self.framing = G.Framing(source,(view[0],view[1]-V.BAR))
             if self.feed:
                 self.mode = "starting"
                 if not self.feed.startInView_displayNumber_(self.picture,self.target["id"]):
@@ -239,7 +315,8 @@ class MDPTouchView(A.NSObject):
                 self.end(ENDED["changed"])
                 return
             self.refresh()
-            self.output.setAlphaValue_(1.)
+            if self.picture:
+                self.output.setAlphaValue_(1.)
         except Exception:
             self.end(ENDED["failed"])
         finally:
@@ -294,6 +371,16 @@ class MDPTouchView(A.NSObject):
             self.end()
         elif key=="lesson":
             self.select(True)
+        elif key in G.AXES:
+            if self.framing.held and not self.hold(False):
+                return
+            self.cancel_gesture()
+            self.framing.toggle(key)
+            self.note = ""
+            self.refresh()
+        elif key=="hold":
+            if self.hold(not self.framing.held):
+                self.refresh()
         elif key=="mark":
             was = self.mark
             self.cancel_gesture()

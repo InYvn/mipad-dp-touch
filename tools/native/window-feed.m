@@ -38,6 +38,37 @@ static void withoutActions(dispatch_block_t block) {
     [CATransaction commit];
 }
 
+static BOOL usableRect(CGRect rect) {
+    return isfinite(rect.origin.x) && isfinite(rect.origin.y) &&
+           isfinite(rect.size.width) && isfinite(rect.size.height) &&
+           rect.size.width > 0 && rect.size.height > 0 &&
+           fmax(rect.size.width, rect.size.height) <= 131072;
+}
+
+static BOOL usablePane(CGRect bounds, CGRect pane, CGRect image) {
+    return usableRect(pane) && usableRect(image) && CGRectContainsRect(bounds,pane) &&
+           CGRectIntersectsRect((CGRect){CGPointZero,pane.size},image);
+}
+
+// Render just the visible reference region into owned memory. Do not pin a
+// ScreenCaptureKit buffer or keep the rest of the selected window in a still.
+static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
+    CGSize size = outputSize(pane,2);
+    if (!source || CGSizeEqualToSize(size,CGSizeZero)) return NULL;
+    CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!color) return NULL;
+    CGContextRef ctx = CGBitmapContextCreate(NULL,(size_t)size.width,(size_t)size.height,
+        8,0,color,kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(color);
+    if (!ctx) return NULL;
+    CGContextClearRect(ctx,(CGRect){CGPointZero,size});
+    CGContextScaleCTM(ctx,size.width/pane.width,size.height/pane.height);
+    CGContextDrawImage(ctx,image,source);
+    CGImageRef result = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return result;
+}
+
 // Only the state, dimensions and explicit start/stop/position calls cross the SDK.
 // The picker and frame consumer never need another application's name or window title.
 @interface DPTSingleWindowFeed : NSObject <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
@@ -46,6 +77,8 @@ static void withoutActions(dispatch_block_t block) {
 - (void)selectWindow;
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display;
 - (void)setPictureFrame:(CGRect)frame;
+- (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second;
+- (BOOL)setFirstPaneHeld:(BOOL)held;
 - (void)stop;
 @end
 
@@ -55,7 +88,10 @@ static void withoutActions(dispatch_block_t block) {
     NSNumber *_oldCount;
     SCContentFilter *_choice;
     SCStream *_stream;
-    CALayer *_picture;
+    CALayer *_panes[2];
+    CALayer *_pictures[2];
+    CGRect _liveFirst;
+    BOOL _held;
     __weak NSView *_surface;
     CGDirectDisplayID _display;
     BOOL _finished;
@@ -90,12 +126,17 @@ static void withoutActions(dispatch_block_t block) {
     _state = result;
     _choice = nil;
     _imageSize = CGSizeZero;
+    _held = NO;
+    _liveFirst = CGRectZero;
     _surface = nil;
-    CALayer *picture = _picture;
-    _picture = nil;
     withoutActions(^{
-        picture.contents = nil;
-        [picture removeFromSuperlayer];
+        for (int i = 0; i < 2; i++) {
+            self->_pictures[i].contents = nil;
+            [self->_pictures[i] removeFromSuperlayer];
+            [self->_panes[i] removeFromSuperlayer];
+            self->_pictures[i] = nil;
+            self->_panes[i] = nil;
+        }
     });
     if (_watching) {
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
@@ -206,10 +247,19 @@ static void withoutActions(dispatch_block_t block) {
         [self finish:@"changed"];
         return NO;
     }
-    _picture = [CALayer layer];
-    _picture.contentsGravity = kCAGravityResize;
-    _picture.hidden = YES;
-    [surface.layer addSublayer:_picture];
+    // Both viewports are clipped descendants of the same verified destination.
+    // They share a single frame. Never launch a second picker or capture.
+    withoutActions(^{
+        for (int i = 0; i < 2; i++) {
+            CALayer *pane = self->_panes[i] = [CALayer layer];
+            CALayer *picture = self->_pictures[i] = [CALayer layer];
+            pane.masksToBounds = YES;
+            pane.hidden = YES;
+            picture.contentsGravity = kCAGravityResize;
+            [pane addSublayer:picture];
+            [surface.layer addSublayer:pane];
+        }
+    });
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = (size_t)_imageSize.width;
     config.height = (size_t)_imageSize.height;
@@ -253,13 +303,66 @@ static void withoutActions(dispatch_block_t block) {
 }
 
 - (void)setPictureFrame:(CGRect)frame {
-    if (!_picture || !NSThread.isMainThread || CGRectIsEmpty(frame) ||
-        !isfinite(frame.origin.x) || !isfinite(frame.origin.y) ||
-        !isfinite(frame.size.width) || !isfinite(frame.size.height)) return;
+    if (!NSThread.isMainThread || !_pictures[0]) return;
+    CGRect bounds = _surface.layer.bounds;
+    if (![self targetIsCurrent] || !usablePane(bounds,bounds,frame)) {
+        [self finish:@"changed"];
+        return;
+    }
     withoutActions(^{
-        self->_picture.frame = frame;
-        self->_picture.hidden = NO;
+        if (self->_held) self->_pictures[0].contents = self->_pictures[1].contents;
+        self->_held = NO;
+        self->_panes[1].hidden = YES;
+        self->_pictures[1].contents = nil;
+        self->_panes[0].frame = bounds;
+        self->_pictures[0].frame = frame;
+        self->_panes[0].hidden = NO;
     });
+}
+
+- (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second {
+    if (!NSThread.isMainThread || !_pictures[0]) return NO;
+    CGRect bounds = _surface.layer.bounds;
+    if (![self targetIsCurrent] || !usablePane(bounds,a,first) || !usablePane(bounds,b,second) ||
+        CGRectIntersectsRect(a,b) || (_held && (!CGRectEqualToRect(_panes[0].frame,a) ||
+                                                !CGRectEqualToRect(_liveFirst,first)))) {
+        [self finish:@"changed"];
+        return NO;
+    }
+    withoutActions(^{
+        self->_panes[0].frame = a;
+        self->_panes[1].frame = b;
+        if (!self->_held) {
+            self->_liveFirst = first;
+            self->_pictures[0].frame = first;
+            self->_pictures[1].contents = self->_pictures[0].contents;
+        }
+        self->_pictures[1].frame = second;
+        self->_panes[0].hidden = NO;
+        self->_panes[1].hidden = NO;
+    });
+    return YES;
+}
+
+- (BOOL)setFirstPaneHeld:(BOOL)held {
+    if (!NSThread.isMainThread || ![_state isEqualToString:@"live"] || _panes[1].hidden ||
+        !_pictures[0].contents || !_pictures[1].contents) return NO;
+    if (![self targetIsCurrent]) {
+        [self finish:@"changed"];
+        return NO;
+    }
+    if (held == _held) return YES;
+    CGRect area = _panes[0].bounds;
+    CGImageRef still = held ? copyReference(area.size,_liveFirst,
+                                          (__bridge CGImageRef)_pictures[0].contents) : NULL;
+    if (held && !still) return NO;
+    withoutActions(^{
+        self->_pictures[0].frame = held ? area : self->_liveFirst;
+        self->_pictures[0].contents = held ? (__bridge id)still : self->_pictures[1].contents;
+        self->_held = held;
+    });
+    if (still) CGImageRelease(still);
+    return YES;
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -306,7 +409,10 @@ static void withoutActions(dispatch_block_t block) {
         [self finish:@"failed"];
         return;
     }
-    withoutActions(^{ self->_picture.contents = (__bridge id)frame; });
+    withoutActions(^{
+        if (!self->_held) self->_pictures[0].contents = (__bridge id)frame;
+        if (!self->_panes[1].hidden) self->_pictures[1].contents = (__bridge id)frame;
+    });
     CGImageRelease(frame);
     _state = @"live";
 }

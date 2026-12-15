@@ -18,15 +18,24 @@ def verify_preview_files(pid, mod, ctl):
         ctl.zoom(3)
         ctl.locate((.74,.47))
         assert ctl.camera.zoom == 3 and ctl.camera.center[0] > .7
+        ctl.performAction_(ctl.buttons["rows"])
+        reference = ctl.camera
+        ctl.performAction_(ctl.buttons["hold"])
+        ctl.zoom(4)
+        assert ctl.framing.held and ctl.framing.cameras[0]==reference
+        assert ctl.framing.active==1 and ctl.camera.zoom==4
         rep = ctl.view.bitmapImageRepForCachingDisplayInRect_(ctl.view.bounds())
         ctl.view.cacheDisplayInRect_toBitmapImageRep_(ctl.view.bounds(),rep)
         assert rep and rep.pixelsWide() >= mod.V.W
         if ctl.supported:
             feed = mod.Feed.create()
             assert feed.state() == "idle" and not feed.startInView_displayNumber_(None,0)
+            frame = mod.V.R(0,0,100,72)
+            assert not feed.showFirstPane_frame_secondPane_frame_(frame,frame,frame,frame)
+            assert not feed.setFirstPaneHeld_(True)
             feed.stop()
             assert feed.state() == "stopped"
-            return "single window + practice + idle native layer (no picker)"
+            return "single window + dual practice + reference + idle native layer (no picker)"
         return "practice only (no native component)"
     if pid == "touchtrace":
         from Foundation import NSMutableData

@@ -98,6 +98,108 @@ class Camera:
                        center=center)
 
 
+AXES = ("rows","columns")
+GAP = 8
+
+
+def regions(box,axis):
+    """Local tablet viewports. The gap has no input target or image."""
+    if not _size(box) or axis not in (None,*AXES):
+        raise ValueError("取景分区无效。")
+    w,h = box
+    if axis is None:
+        return ((0,0,w,h),)
+    extent = h if axis=="rows" else w
+    first = math.floor((extent-GAP)/2)
+    next_edge = first+GAP
+    if first<1:
+        raise ValueError("取景区过小。")
+    if axis=="rows":
+        return ((0,0,w,first),(0,next_edge,w,h-next_edge))
+    return ((0,0,first,h),(next_edge,0,w-next_edge,h))
+
+
+class Framing:
+    """One source and destination. Keep independent, in-memory views per layout."""
+    def __init__(self,source,box):
+        self.source,self.box = source,box
+        self.axis = None
+        self.held = False
+        self._cameras = {None:[Camera(source,box)]}
+        self._focus = {None:0}
+
+    @property
+    def panes(self):
+        return regions(self.box,self.axis)
+
+    @property
+    def cameras(self):
+        return tuple(self._cameras[self.axis])
+
+    @property
+    def active(self):
+        return self._focus[self.axis]
+
+    @property
+    def current(self):
+        return self._cameras[self.axis][self.active]
+
+    def update(self,camera):
+        if camera.box!=self.current.box or camera.source!=self.source:
+            raise ValueError("取景区已经变化。")
+        self._cameras[self.axis][self.active] = camera
+
+    def toggle(self,axis):
+        if axis not in AXES:
+            raise ValueError("请选择上下或左右对照。")
+        self.held = False
+        if self.axis==axis:
+            self.axis = None
+            return
+        if axis not in self._cameras:
+            pair = []
+            original = self._cameras[None][0]
+            for i,(_,_,w,h) in enumerate(regions(self.box,axis)):
+                # Start with complementary halves. A zoomed single view can also
+                # serve as the first reference without manually framing it again.
+                q = .25+.5*i
+                focus = (.5,q) if axis=="rows" else (q,.5)
+                zoom = 2.
+                if i==0 and original.zoom>1:
+                    focus = original.center
+                    zoom = clamp(original.size[0]/fit(self.source,(w,h))[2],1.,ZOOMS[-1])
+                pair.append(Camera(self.source,(w,h),zoom,focus))
+            self._cameras[axis] = pair
+            self._focus[axis] = 0
+        self.axis = axis
+
+    def hold(self,value):
+        if not self.axis or type(value) is not bool:
+            raise ValueError("请先选上下或左右对照。")
+        self.held = value
+        if value:
+            self._focus[self.axis] = 1
+
+    def pick(self,point):
+        if _numbers(point,2):
+            for index,(x,y,w,h) in enumerate(self.panes):
+                if x<=point[0]<=x+w and y<=point[1]<=y+h:
+                    if self.held and index==0:
+                        return None
+                    self._focus[self.axis] = index
+                    return self.local(point)
+        return None
+
+    def local(self,point):
+        x,y,_,_ = self.panes[self.active]
+        return point[0]-x,point[1]-y
+
+    def layers(self):
+        """Pairs of lower-left pane bounds and image frames in pane coordinates."""
+        return tuple(((x,self.box[1]-y-h,w,h),c.layer)
+                     for (x,y,w,h),c in zip(self.panes,self.cameras))
+
+
 def destination(layout):
     """Require two independent screens, with the tablet as secondary."""
     if (not isinstance(layout,dict) or layout.get("mirrored") is not False or "pen_area" in layout or

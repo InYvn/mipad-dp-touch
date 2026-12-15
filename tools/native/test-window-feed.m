@@ -92,6 +92,7 @@
         _testStream = [Stream new];
         _safe = YES;
         _layer = [CALayer layer];
+        _layer.bounds = CGRectMake(0,0,360,240);
     }
     return self;
 }
@@ -160,6 +161,32 @@ static void frame(Fixture *feed, CMSampleBufferRef sample, SCFrameStatus status)
     [feed stream:(id)feed.testStream didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
 }
 
+static void testReferencePixels(CMSampleBufferRef sample) {
+    CGImageRef image = NULL;
+    assert(VTCreateCGImageFromCVPixelBuffer(CMSampleBufferGetImageBuffer(sample),NULL,&image)==noErr);
+    CGRect source = CGRectMake(0,0,96,64);
+    CGImageRef full = copyReference(source.size,source,image);
+    assert(full && CGImageGetWidth(full)==192 && CGImageGetHeight(full)==128);
+    CFDataRef all = CGDataProviderCopyData(CGImageGetDataProvider(full));
+    for (int x=0; x<=48; x+=12) {
+        for (int y=0; y<=32; y+=8) {
+            CGImageRef part = copyReference(CGSizeMake(48,32),CGRectOffset(source,-x,-y),image);
+            assert(part && CGImageGetWidth(part)==96 && CGImageGetHeight(part)==64);
+            CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(part));
+            for (int row=0; row<64; row++) {
+                const UInt8 *from = CFDataGetBytePtr(all)+(64-2*y+row)*CGImageGetBytesPerRow(full)+x*8;
+                const UInt8 *to = CFDataGetBytePtr(data)+row*CGImageGetBytesPerRow(part);
+                assert(!memcmp(from,to,96*4));
+            }
+            CFRelease(data);
+            CGImageRelease(part);
+        }
+    }
+    CFRelease(all);
+    CGImageRelease(full);
+    CGImageRelease(image);
+}
+
 static void tests(void) {
     assert(CGSizeEqualToSize(outputSize(CGSizeMake(NAN,800),2), CGSizeZero));
     assert(CGSizeEqualToSize(outputSize(CGSizeMake(800,600),INFINITY), CGSizeZero));
@@ -211,21 +238,82 @@ static void tests(void) {
         [feed checkStopped];
     }
     CMSampleBufferRef sample = sampleBuffer(192,128);
+    testReferencePixels(sample);
+    const CGRect top = CGRectMake(0,124,360,116);
+    const CGRect bottom = CGRectMake(0,0,360,116);
+    const CGRect full = CGRectMake(0,0,360,240);
+    const CGRect crop = CGRectMake(-80,-30,480,320);
+    for (int kind=0; kind<7; kind++) {
+        Fixture *feed = [Fixture new];
+        [feed prepare];
+        assert([feed begin]);
+        [feed.testStream complete:YES];
+        assert([feed showFirstPane:top frame:full secondPane:bottom frame:crop]);
+        frame(feed,sample,SCFrameStatusComplete);
+        CALayer *a = feed.layer.sublayers.firstObject.sublayers.firstObject;
+        CALayer *b = feed.layer.sublayers.lastObject.sublayers.firstObject;
+        assert(a.contents && a.contents == b.contents);
+        CGRect pane = bottom, image = crop;
+        if (kind == 0) pane.origin.x -= 2;
+        if (kind == 1) pane.origin.y += 15;
+        if (kind == 2) image.origin.x = INFINITY;
+        if (kind == 3) image.size.height = NAN;
+        if (kind == 4) image.origin.x = -512;
+        if (kind == 5) pane.size.width = -1;
+        if (kind == 6) feed.safe = NO;
+        assert(![feed showFirstPane:top frame:full secondPane:pane frame:image]);
+        assert(!a.contents && !b.contents && [feed.state isEqual:@"changed"]);
+        [feed checkStopped];
+    }
     for (int kind=0; kind<9; kind++) {
         Fixture *feed = [Fixture new];
         [feed prepare];
         assert([feed begin]);
         [feed.testStream complete:YES];
         assert(![feed begin]);
+        assert(![feed setFirstPaneHeld:YES]);
         [feed setPictureFrame:CGRectMake(-80, -30, 480, 320)];
-        CALayer *picture = feed.layer.sublayers.firstObject;
-        assert(picture && !picture.hidden && picture.frame.origin.x == -80 && !picture.contents);
+        CALayer *first = feed.layer.sublayers.firstObject;
+        CALayer *second = feed.layer.sublayers.lastObject;
+        CALayer *picture = first.sublayers.firstObject;
+        CALayer *copy = second.sublayers.firstObject;
+        assert(first != second && first.masksToBounds && second.masksToBounds);
+        assert(picture && !first.hidden && picture.frame.origin.x == -80 && !picture.contents);
+        assert(second.hidden && !copy.contents);
         frame(feed,sample,SCFrameStatusStarted);
         assert([feed.state isEqual:@"starting"] && !picture.contents);
         frame(feed,sample,SCFrameStatusComplete);
         assert([feed.state isEqual:@"live"] && picture.contents);
         frame(feed,sample,SCFrameStatusIdle);
-        assert(picture.contents);
+        assert(picture.contents && ![feed setFirstPaneHeld:YES]);
+        for (int iteration=0; iteration<4; iteration++) {
+            assert([feed showFirstPane:top frame:full secondPane:bottom frame:crop]);
+            assert(picture.contents == copy.contents && !second.hidden);
+            assert(CGRectEqualToRect(first.frame,top) && CGRectEqualToRect(second.frame,bottom));
+            assert(CGRectEqualToRect(picture.frame,full) && CGRectEqualToRect(copy.frame,crop));
+            frame(feed,sample,SCFrameStatusComplete);
+            assert(picture.contents && copy.contents == picture.contents);
+            assert([feed setFirstPaneHeld:YES]);
+            id still = picture.contents;
+            assert(still && still!=copy.contents && CGRectEqualToRect(picture.frame,first.bounds));
+            assert([feed setFirstPaneHeld:YES] && still==picture.contents);
+            assert([feed showFirstPane:top frame:full secondPane:bottom frame:full]);
+            assert(copy.contents!=still);
+            id old = copy.contents;
+            frame(feed,sample,SCFrameStatusComplete);
+            assert(picture.contents==still && copy.contents!=old);
+            if (iteration%2) {
+                assert([feed setFirstPaneHeld:NO]);
+                assert(copy.contents==picture.contents && CGRectEqualToRect(picture.frame,full));
+            }
+            [feed setPictureFrame:full];
+            assert(CGRectEqualToRect(first.frame,full) && picture.contents && picture.contents!=still &&
+                   !copy.contents && second.hidden);
+        }
+        assert([feed showFirstPane:CGRectMake(0,0,176,240) frame:crop
+                        secondPane:CGRectMake(184,0,176,240) frame:full]);
+        assert(feed.testStream.starts==1 && feed.testPicker.shown==1);
+        assert([feed setFirstPaneHeld:YES]);
         if (kind == 0) [feed stop];
         if (kind == 1) [feed streamDidBecomeInactive:(id)feed.testStream];
         if (kind == 2) [feed interrupted:nil];
@@ -241,7 +329,8 @@ static void tests(void) {
         }
         frame(feed,sample,SCFrameStatusComplete);
         assert(feed.testStream.removals == 1 && feed.testStream.stops == 1);
-        assert(!picture.contents);
+        assert(!picture.contents && !copy.contents && !picture.superlayer && !copy.superlayer);
+        assert(![feed showFirstPane:top frame:full secondPane:bottom frame:crop]);
         [feed checkStopped];
     }
     CFRelease(sample);
@@ -250,7 +339,7 @@ static void tests(void) {
 int main(void) {
     @autoreleasepool {
         tests();
-        puts("PASS window feed: mock selection, one-shot start, synthetic frames, privacy and stale callbacks");
+        puts("PASS window feed: one stream, two panes, cropped reference pixels, privacy and stale callbacks");
     }
     return 0;
 }

@@ -13,6 +13,7 @@ PREVIEW = (480, 298)
 BAR = 66
 ACCENT = 0x1966C4
 DARK = 0x101B2A
+COLORS = (0x17C5E3,0xFD9940)
 
 
 def layer_rect(rect, bounds):
@@ -51,11 +52,11 @@ class MDPViewPanel(A.NSView):
         box(R(20,428,48,48),13,rgb(ACCENT))
         C.symbol("macwindow.on.rectangle",R(28,436,32,32),25,rgb(0xFFFFFF))
         text("单窗镜像",R(81,451,192,30),21,bold=True)
-        text(c.caption(),R(81,425,386,24),12,color=A.NSColor.secondaryLabelColor())
+        text(c.caption(),R(81,425,202,24),12,color=A.NSColor.secondaryLabelColor())
         edge = rgb(0x8193AD,.22)
         box(R(18,99,494,312),13,rgb(DARK))
         box(R(526,99,208,312),13,rgb(0x262E39 if night else 0xFFFFFF),edge)
-        text("取景范围",R(542,368,102,33),14,bold=True)
+        text(c.area+" 取景" if c.area else "取景范围",R(542,368,102,33),14,bold=True)
         text("%d%%" % round(c.camera.zoom*100),R(646,368,72,33),14,mono=True,
              align="right",bold=True,color=rgb(0x77C6FF if night else ACCENT))
         text("在小图上拖动定位",R(540,229,180,25),12,align="center",
@@ -76,7 +77,7 @@ class MDPViewScreen(A.NSView):
         if margin > 175:
             text("内置练习" if c.mode=="lesson" else "单窗镜像",
                  R(19,27,margin-24,27),14,bold=True)
-            text("框选中" if c.mark else f"取景  {round(c.camera.zoom*100)}%",
+            text("框选中" if c.mark else f"{c.area or '取景'}  {round(c.camera.zoom*100)}%",
                  R(19,9,margin-24,23),12,color=A.NSColor.secondaryLabelColor())
 
 
@@ -103,9 +104,16 @@ class MDPViewNavigator(A.NSView):
             shadow.setWindingRule_(A.NSEvenOddWindingRule)
             rgb(DARK,.58).setFill()
             shadow.fill()
+        if c.area:
+            other = 1-c.framing.active
+            frame = R(*inside(r,c.framing.cameras[other].crop))
+            line = A.NSBezierPath.bezierPathWithRect_(A.NSInsetRect(frame,.8,.8))
+            line.setLineWidth_(1.4)
+            rgb(COLORS[other],.8).setStroke()
+            line.stroke()
         line = A.NSBezierPath.bezierPathWithRect_(A.NSInsetRect(region,1.5,1.5))
         line.setLineWidth_(2.5)
-        rgb(0x24C9E5).setStroke()
+        rgb(COLORS[c.framing.active]).setStroke()
         line.stroke()
 
     def mouseDown_(self,event):
@@ -126,13 +134,21 @@ class MDPViewSurface(A.NSView):
 
     @objc.python_method
     def sheet(self):
-        return G.fit(self.owner.camera.box,tuple(self.bounds().size))
+        return G.fit(self.owner.framing.box,tuple(self.bounds().size))
+
+    @objc.python_method
+    def panes(self):
+        x,y,w,h = self.sheet()
+        a,b = self.owner.framing.box
+        return tuple((x+u*w/a,y+(b-v-s)*h/b,r*w/a,s*h/b)
+                     for u,v,r,s in self.owner.framing.panes)
 
     @objc.python_method
     def pointer(self,event):
         x,y = self.convertPoint_fromView_(event.locationInWindow(),None)
         left,bottom,w,h = self.sheet()
-        return ((x-left)/w*self.owner.camera.box[0], (1-(y-bottom)/h)*self.owner.camera.box[1])
+        a,b = self.owner.framing.box
+        return ((x-left)/w*a, (1-(y-bottom)/h)*b)
 
     def mouseDown_(self,event):
         self.owner.drag(self,"down",self.pointer(event),event.clickCount())
@@ -146,35 +162,37 @@ class MDPViewSurface(A.NSView):
     def magnifyWithEvent_(self,event):
         amount = event.magnification()
         if math.isfinite(amount):
-            self.owner.zoom(self.owner.camera.zoom*(1+amount),self.pointer(event))
+            self.owner.zoom_at(self,1+amount,self.pointer(event))
 
     def scrollWheel_(self,event):
         dy = event.scrollingDeltaY()
         if math.isfinite(dy):
             scale = dy*(.009 if event.hasPreciseScrollingDeltas() else .09)
-            self.owner.zoom(self.owner.camera.zoom*math.exp(G.clamp(scale,-.6,.6)),self.pointer(event))
+            self.owner.zoom_at(self,math.exp(G.clamp(scale,-.6,.6)),self.pointer(event))
 
     def drawRect_(self,dirty):
         c = self.owner
         box(self.bounds(),0,rgb(DARK))
         if self.tablet and c.feed:
             return  # the native sublayer is the only place the live image is drawn
-        A.NSGraphicsContext.saveGraphicsState()
-        try:
+        for camera,(x,y,w,h) in zip(c.framing.cameras,self.panes()):
+            A.NSGraphicsContext.saveGraphicsState()
+            try:
+                A.NSRectClip(R(x,y,w,h))
+                sx,sy,sw,sh = camera.layer
+                a,b = camera.box
+                r = (x+sx*w/a,y+sy*h/b,sw*w/a,sh*h/b)
+                if c.feed:
+                    grid(r)
+                else:
+                    sample.draw(r)
+            finally:
+                A.NSGraphicsContext.restoreGraphicsState()
+        if c.feed:
             x,y,w,h = self.sheet()
-            A.NSRectClip(R(x,y,w,h))
-            sx,sy,sw,sh = c.camera.layer
-            a,b = c.camera.box
-            r = (x+sx*w/a,y+sy*h/b,sw*w/a,sh*h/b)
-            if c.feed:
-                grid(r)
-                message = "正在选择窗口…" if c.mode=="choosing" else "画面只在平板上显示"
-                box(R(x+w/2-89,y+18,178,32),10,rgb(DARK,.86))
-                text(message,R(x+w/2-88,y+18,176,32),13,align="center",color=rgb(0xFFFFFF))
-            else:
-                sample.draw(r)
-        finally:
-            A.NSGraphicsContext.restoreGraphicsState()
+            message = "正在选择窗口…" if c.mode=="choosing" else "画面只在平板上显示"
+            box(R(x+w/2-89,y+18,178,32),10,rgb(DARK,.86))
+            text(message,R(x+w/2-88,y+18,176,32),13,align="center",color=rgb(0xFFFFFF))
 
 class MDPViewSelection(A.NSView):
     def hitTest_(self,point):
@@ -185,13 +203,33 @@ class MDPViewSelection(A.NSView):
 
     def drawRect_(self,dirty):
         c = self.owner
+        panes = self.surface.panes()
+        if c.area:
+            for i,(x,y,w,h) in enumerate(panes):
+                active = c.framing.active==i
+                color = rgb(COLORS[i],1. if active else .60)
+                if min(w,h)>8:
+                    border = A.NSBezierPath.bezierPathWithRect_(A.NSInsetRect(R(x,y,w,h),1.5,1.5))
+                    border.setLineWidth_(3. if active else 1.)
+                    color.setStroke()
+                    border.stroke()
+                k = 28 if self.surface.tablet else 20
+                if min(w,h)>=k+12:
+                    held = i==0 and c.framing.held
+                    wide = held and w>=k+74
+                    badge = R(x+5,y+h-k-5,k+58 if wide else k,k)
+                    box(badge,6,rgb(COLORS[i]) if active else rgb(DARK,.82))
+                    caption = ("A 已定格" if wide else "停") if held else "AB"[i]
+                    text(caption,badge,12 if k==20 else 15,bold=True,align="center",
+                         color=rgb(DARK if active else COLORS[i]))
         if not c.selection:
             return
-        x,y,w,h = self.surface.sheet()
+        x,y,w,h = panes[c.framing.active]
         a,b = c.camera.box
         l,t,r,d = c.selection
         rect = R(x+l*w/a, y+(1-(t+d)/b)*h, r*w/a,d*h/b)
-        box(rect,3,rgb(0x63D7FF,.26),rgb(0x1BC5EE))
+        tone = COLORS[c.framing.active]
+        box(rect,3,rgb(tone,.26),rgb(tone))
 
 
 def window(owner, tablet=False):
@@ -234,6 +272,7 @@ def surface(c,view,rect,tablet):
 def controls(c):
     panel = MDPViewPanel.alloc().initWithFrame_(R(0,0,W,H))
     panel.owner = c
+    panel.dual = False
     canvas = surface(c,panel,R(25,106,*PREVIEW),False)
     nav = MDPViewNavigator.alloc().initWithFrame_(R(542,255,176,108))
     nav.owner = c
@@ -241,16 +280,44 @@ def controls(c):
     panel.addSubview_(nav)
     buttons = {}
     entries = [
+        ("rows","上下对照",295,431,92),("columns","左右对照",395,431,92),
         ("lesson","平板练习",495,431,102),
         ("select","选择窗口…",605,431,129),
         ("mark","框选放大",542,113,176),
+        ("hold","定格 A",632,113,86),
         ("z0","整窗",542,194,86), ("z1","1.5×",632,194,86),
         ("z2","2×",542,155,56), ("z3","3×",602,155,56), ("z4","4×",662,155,56)]
     for key,label,x,y,width in entries:
         buttons[key] = C.button(MDPViewButton,panel,c,(x,y,width,34),key,label,
                                 accent=ACCENT,style="primary" if key=="select" else "plain")
+    buttons["hold"].setHidden_(True)
     c.win.setContentView_(panel)
     return panel,canvas,nav,buttons
+
+
+TOOLS = (("rows","上下"),("columns","左右"),("z0","整窗"),("z1","1.5×"),
+         ("z2","2×"),("z3","3×"),("z4","4×"),("mark","框选"),("hold","定格 A"),("stop","结束镜像"))
+
+
+def arrange(c):
+    dual = bool(c.area)
+    c.view.dual = dual
+    c.buttons["mark"].setFrame_(R(542,113,86 if dual else 176,34))
+    c.buttons["hold"].setHidden_(not dual)
+    if c.tools:
+        layout_tools(c.screen,c.tools,dual)
+
+
+def layout_tools(view,buttons,dual):
+    w = view.bounds().size.width
+    x,step = (w-view.tools)/2,view.tools/(11 if dual else 10)
+    buttons["hold"].setHidden_(not dual)
+    for key,_ in TOOLS:
+        if key=="hold" and not dual:
+            continue
+        width = step*2 if key=="stop" else step
+        buttons[key].setFrame_(R(x+2,11,width-4,44))
+        x += width
 
 
 def screen(c,size):
@@ -258,16 +325,12 @@ def screen(c,size):
     view = MDPViewScreen.alloc().initWithFrame_(R(0,0,w,h))
     view.owner = c
     canvas = surface(c,view,R(0,BAR,w,h-BAR),True)
-    count = 7
-    view.tools = min(600,w-20)
-    x,step = (w-view.tools)/2, view.tools/8
+    view.tools = min(738,w-16)
     buttons = {}
-    for i,(key,title) in enumerate((("z0","整窗"),("z1","1.5×"),("z2","2×"),("z3","3×"),
-                                   ("z4","4×"),("mark","框选"),("stop","结束镜像"))):
-        width = step if i<count-1 else step*2
-        buttons[key] = C.button(MDPViewButton,view,c,(x+2,11,width-4,44),key,title,
+    for key,title in TOOLS:
+        buttons[key] = C.button(MDPViewButton,view,c,(0,11,40,44),key,title,
                                 style="primary" if key=="stop" else "plain",
                                 accent=0xC54A3C if key=="stop" else ACCENT)
-        x += width
+    layout_tools(view,buttons,False)
     c.output.setContentView_(view)
     return view,canvas,buttons

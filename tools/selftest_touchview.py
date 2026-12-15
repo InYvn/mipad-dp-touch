@@ -84,6 +84,93 @@ class Geometry(unittest.TestCase):
         self.assertEqual(top.pan((100,100)),top)
         self.assertEqual(top.pan((-500,-500)).center,(.75,.75))
 
+    def test_two_views_are_contained_and_have_an_inert_gap(self):
+        rng = random.Random(90438)
+        for source in ((1000,620),(620,1000),(3000,120),(120,2500),(1512,982)):
+            for viewport in ((480,294),(801,1233),(1704,1044),(1793.5,1020.5)):
+                f = G.Framing(source,viewport)
+                initial = f.current
+                for axis in G.AXES:
+                    f.toggle(axis)
+                    a,b = f.panes
+                    i = int(axis=="rows")
+                    self.assertEqual(b[i]-a[i+2],G.GAP)
+                    self.assertEqual(b[i]+b[i+2],viewport[i])
+                    self.assertEqual(a[3-i],viewport[1-i])
+                    self.assertEqual(b[3-i],viewport[1-i])
+                    self.assertIsNone(f.pick(tuple(q/2 for q in viewport)))
+                    self.assertIsNone(f.pick((-10,100)))
+                    self.assertIsNone(f.pick((10,float("nan"))))
+                    for _ in range(120):
+                        idx = rng.randrange(2)
+                        x,y,w,h = f.panes[idx]
+                        point = rng.random()*w,rng.random()*h
+                        local = f.pick((point[0]+x,point[1]+y))
+                        self.assertEqual(idx,f.active)
+                        for coord,expected in zip(local,point):
+                            self.assertAlmostEqual(coord,expected)
+                        untouched = f.cameras[1-idx]
+                        f.update(f.current.scale(rng.uniform(.2,7),local))
+                        f.update(f.current.pan((rng.uniform(-w,w),rng.uniform(-h,h))))
+                        self.check(f.current)
+                        self.assertIs(untouched,f.cameras[1-idx])
+                        pane,image = f.layers()[idx]
+                        self.assertEqual(pane,(x,viewport[1]-y-h,w,h))
+                        self.assertEqual(image,f.current.layer)
+                    pair,selected = f.cameras,f.active
+                    f.toggle(axis)
+                    self.assertIsNone(f.axis)
+                    self.assertIs(f.current,initial)
+                    f.toggle(axis)
+                    self.assertEqual(f.cameras,pair)
+                    self.assertEqual(f.active,selected)
+                    f.toggle(axis)
+
+    def test_independent_rows_columns_and_single_camera(self):
+        f = G.Framing((1200,800),(600,400))
+        f.update(f.current.scale(2).locate((.46,.39)))
+        single = f.current
+        f.toggle("rows")
+        self.assertAlmostEqual(f.current.center[0],.46,delta=.02)
+        self.assertEqual(f.current.center[1],.39)
+        self.assertIsNotNone(f.pick((200,385)))
+        f.update(f.current.locate((.31,.74)))
+        second = f.current
+        f.toggle("columns")
+        self.assertEqual(f.active,0)
+        f.update(f.current.scale(1.5))
+        columns = f.cameras
+        f.toggle("rows")
+        self.assertIs(f.current,second)
+        f.toggle("columns")
+        self.assertEqual(f.cameras,columns)
+        f.toggle("columns")
+        self.assertIs(f.current,single)
+        self.assertRaises(ValueError,f.update,second)
+        self.assertRaises(ValueError,f.toggle,"single")
+        self.assertRaises(ValueError,G.regions,(8,9),"rows")
+
+    def test_holding_first_region_routes_adjustments_to_b_only(self):
+        f = G.Framing((1200,800),(600,400))
+        self.assertRaises(ValueError,f.hold,True)
+        for axis in G.AXES:
+            f.toggle(axis)
+            self.assertRaises(ValueError,f.hold,1)
+            self.assertIsNotNone(f.pick((100,100)))
+            a = f.current
+            f.hold(True)
+            self.assertEqual(f.active,1)
+            self.assertIsNone(f.pick((100,100)))
+            f.update(f.current.scale(4))
+            self.assertIs(f.cameras[0],a)
+            f.hold(False)
+            self.assertIsNotNone(f.pick((100,100)))
+            self.assertIs(f.current,a)
+            f.hold(True)
+            f.toggle(axis)
+            self.assertFalse(f.held)
+            self.assertIsNone(f.axis)
+
     def test_invalid_fit_is_rejected(self):
         c = G.Camera(G.SAMPLE,(400,300))
         for change in (dict(source=(0,120)),dict(box=(380,math.nan)),dict(zoom=5),dict(zoom=True),

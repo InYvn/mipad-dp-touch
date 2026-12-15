@@ -17,6 +17,82 @@ def event(view,x,y,clicks=1):
     return e
 
 
+def panes(c,surface,buttons,out=None,tag=""):
+    previous = c.camera
+    click(buttons["rows"])
+    f = c.framing
+    assert f.axis=="rows" and c.area=="A 区" and c.buttons["rows"].active
+    validate_buttons(c.buttons,c.view)
+    if c.tools:
+        validate_buttons(c.tools,c.screen)
+    assert not f.pick((f.box[0]/2,f.box[1]/2))
+    def target(index,u=.5,v=.5,clicks=1):
+        x,y,w,h = surface.panes()[index]
+        return event(surface,x+w*u,y+h*v,clicks)
+    click(buttons["z4"])
+    c.locate((.452,.637))
+    a = c.camera
+    surface.mouseDown_(target(1))
+    surface.mouseUp_(target(1))
+    assert c.area=="B 区" and f.cameras[0]==a
+    surface.magnifyWithEvent_(target(1,.5,.44))
+    assert f.cameras[0]==a and c.camera.zoom>2
+    click(buttons["z4"])
+    c.locate((.452,.874))
+    if out and not c.feed:
+        render(c.screen if c.screen else c.view,out,"touchviewRows"+tag)
+    click(buttons["hold"])
+    assert f.held and f.active==1 and c.buttons["hold"].active
+    surface.mouseDown_(target(0,clicks=2))
+    surface.scrollWheel_(target(0))
+    surface.magnifyWithEvent_(target(0))
+    assert not c.gesture and f.active==1 and f.cameras[0]==a
+    if out and not c.feed:
+        render(c.screen if c.screen else c.view,out,"touchviewHeld"+tag)
+    click(c.buttons["hold"])
+    assert not f.held
+    b = c.camera
+    surface.mouseDown_(target(0,.51,.48))
+    surface.mouseDragged_(target(1,.12,.83))
+    surface.mouseUp_(target(1,.1,.82))
+    assert f.active==0 and f.cameras[1]==b and not c.gesture
+    surface.mouseDown_(target(0,clicks=2))
+    assert c.camera.zoom==1 and f.cameras[1]==b
+    click(buttons["mark"])
+    surface.mouseDown_(target(0,.42,.35))
+    surface.mouseDragged_(target(0,.68,.78))
+    assert c.mark and c.selection and f.cameras[1]==b
+    if out and not c.feed:
+        render(c.screen if c.screen else c.view,out,"touchviewPairSelection"+tag)
+    surface.mouseUp_(target(0,.68,.78))
+    assert not c.mark and not c.selection and c.camera.zoom>1 and f.cameras[1]==b
+    pair = f.cameras
+    click(c.buttons["columns"])
+    assert f.axis=="columns" and f.active==0
+    c.zoom(2.8)
+    c.locate((.194,.766))
+    a = c.camera
+    surface.scrollWheel_(target(1))
+    assert f.active==1 and f.cameras[0]==a
+    c.zoom(2.8)
+    c.locate((.707,.766))
+    if out and not c.feed:
+        render(c.screen if c.screen else c.view,out,"touchviewColumns"+tag)
+    click(buttons["hold"])
+    assert f.held
+    click(buttons["rows"])
+    assert not f.held and f.cameras==pair and f.active==0
+    click(buttons["mark"])
+    surface.mouseDown_(target(1))
+    assert c.gesture
+    click(buttons["rows"])
+    surface.mouseUp_(target(0))
+    assert not c.mark and not c.gesture and not f.axis and c.camera==previous
+    assert buttons["hold"].isHidden() and not buttons["hold"].isEnabled()
+    if c.feed:
+        assert [x.args[0] for x in c.feed.setFirstPaneHeld_.call_args_list]==[True,False,True,False]
+
+
 def fake_output(c,mod,layout,out,style):
     # A real hidden view tree receives synthetic actions. Only the stand-in
     # objects below can receive orderFront, startInView, or selectWindow.
@@ -53,6 +129,7 @@ def fake_output(c,mod,layout,out,style):
             assert c.mode=="lesson" and not c.feed and not c.timer
             assert c.screen.bounds().size.width==size[0]
             validate_buttons(c.tools,c.screen)
+            panes(c,c.picture,c.tools,out,"Pad"+str(size[0])+style)
             click(c.tools["z2"])
             assert c.camera.zoom==2 and b["z2"].active
             click(c.tools["mark"])
@@ -149,11 +226,36 @@ def fake_output(c,mod,layout,out,style):
         c.poll_(c.timer)
         stopped(feed)
         feed = live()
+        panes(c,c.picture,c.tools)
+        feed.startInView_displayNumber_.assert_called_once()
+        feed.selectWindow.assert_called_once()
+        click(c.tools["rows"])
+        frames = c.framing.layers()
+        feed.showFirstPane_frame_secondPane_frame_.assert_called_with(
+            *(A.NSMakeRect(*r) for pair in frames for r in pair))
+        render(c.view,out,"touchviewDoubleLive"+style)
+        click(c.tools["rows"])
         click(c.tools["z2"])
         c.locate((.27,.43))
         feed.setPictureFrame_.assert_called_with(A.NSMakeRect(*c.camera.layer))
         render(c.view,out,"touchviewLive"+style)
         click(c.tools["stop"])
+        stopped(feed)
+        feed = live()
+        feed.showFirstPane_frame_secondPane_frame_.return_value = False
+        click(c.tools["columns"])
+        stopped(feed)
+        assert not c.area and c.note==mod.ENDED["changed"]
+        feed = live()
+        click(c.tools["rows"])
+        feed.setFirstPaneHeld_.return_value = False
+        click(c.tools["hold"])
+        assert c.feed and not c.framing.held and "无法定格" in c.note
+        feed.setFirstPaneHeld_.return_value = True
+        click(c.tools["hold"])
+        assert c.framing.held
+        feed.setFirstPaneHeld_.return_value = False
+        click(c.tools["columns"])
         stopped(feed)
         for reason in ("changed","ended","failed","timeout"):
             feed = live()
@@ -170,6 +272,9 @@ def fake_output(c,mod,layout,out,style):
         for reason in ("pause","display","space","moved","hidden"):
             configure(LAYOUT)
             feed = live()
+            click(c.tools["columns"])
+            click(c.tools["hold"])
+            assert c.framing.held
             if reason=="moved":
                 output.frame.return_value = A.NSMakeRect(0,0,480,360)
                 c.tick()
@@ -182,6 +287,7 @@ def fake_output(c,mod,layout,out,style):
             else:
                 c.suspend(reason)
             stopped(feed)
+            assert not c.framing.held and not c.area
         assert not mod.Feed._handle
     print("PASS TouchView",style,"· 3 layouts, picker cancel, late results, reserve blank output, stop, losses")
 
@@ -202,6 +308,7 @@ def exercise(mod,out,style):
             c.tick()
             assert b["select"].isEnabled() and b["lesson"].isEnabled()
             render(c.view,out,"touchview"+style)
+            panes(c,c.canvas,b,out,style)
             click(b["mark"])
             v = c.canvas
             v.mouseDown_(event(v,58,28))
@@ -227,7 +334,7 @@ def exercise(mod,out,style):
             assert not c.win.isVisible() and not c.output.isVisible()
         finally:
             c.close()
-    print("PASS TouchView",style,"· offline practice, frame, pan, magnify and locator")
+    print("PASS TouchView",style,"· single, two directions, independent pan, hold A and stale gestures")
 
 
 def main():
