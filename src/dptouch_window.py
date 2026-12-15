@@ -2250,6 +2250,7 @@ class SettingsWindow(_Pane):
         self._preview(v, "monitor_preview", self._r(x + 18, y + 56, w - 36, 146))
         y += 214 + 18
         y = PANEL.build_mapping(self, v, x, w, y)
+        y = PANEL.build_audio(self, v, x, w, y)
 
         # ---- 位置
         y = self._section_label(v, x, y, "位置")
@@ -3019,6 +3020,23 @@ class SettingsWindow(_Pane):
     def onPanelMap_(self, sender):
         PANEL.on_mapping(self)
 
+    def onPanelAudio_(self, sender):
+        if not self._syncing:
+            self.app.set_panel_audio(bool(sender.state()), self.app.cfg.get("dp_audio_output", "auto"))
+            PANEL.refresh_audio(self)
+
+    def onPanelAudioChoices_(self, sender):
+        menu = PANEL.audio_menu(self)
+        menu.popUpMenuPositioningItem_atLocation_inView_(
+            None, NSMakePoint(0, sender.bounds().size.height + 4), sender)
+        PANEL.refresh_audio(self)
+
+    def onPanelAudioPick_(self, sender):
+        if not self._syncing:
+            self.app.set_panel_audio(self.app.cfg.get("dp_audio_follow") is True,
+                                     str(sender.representedObject()))
+            PANEL.refresh_audio(self)
+
     def onExtensionFilter_(self, sender):
         if sender.tag() != getattr(self, "_extension_filter", 0):
             self._extension_filter = sender.tag()
@@ -3444,6 +3462,7 @@ class SettingsWindow(_Pane):
                 self.c["state_" + key].update("state", (on, symbol), key + (" 已开启" if on else " 已关闭"))
         if "monitor_preview" in self.c:
             PANEL.refresh_mapping(self)
+            PANEL.refresh_audio(self)
             import dptouch_display as DP
             infos = DP.displays()
             resolved = dict(getattr(a.engine, "target", {}) or {})

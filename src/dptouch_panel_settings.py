@@ -3,6 +3,7 @@ import objc
 import AppKit as A
 
 import dptouch_mapping as M
+import dptouch_audio as AUDIO
 from dptouch_preferences import _add, _fill, _line
 
 
@@ -114,3 +115,74 @@ def on_mapping(owner):
     if not owner._syncing and 0 <= i < len(M.ROTATIONS) and 0 <= j < len(M.FITS):
         owner.app._apply(panel_rotation=M.ROTATIONS[i], panel_fit=M.FITS[j])
         refresh_mapping(owner)
+
+
+def build_audio(owner, v, x, w, y):
+    from dptouch_window import _Switch, _button, _label
+
+    def toggle(rect):
+        sw = _Switch.alloc().initWithFrame_(A.NSMakeRect(rect.origin.x, rect.origin.y + 2, 36, 22))
+        sw.setBordered_(False)
+        sw.setTitle_("")
+        sw.setTarget_(owner)
+        sw.setAction_("onPanelAudio:")
+        sw.setAccessibilityLabel_("连接平板时切换声音输出")
+        owner.c["dp_audio_follow"] = sw
+        return sw
+
+    def route(parent, top, inner_w):
+        parent.addSubview_(_label("平板音频", owner._r(x + 20, top + 10, w - 190, 18), 13.5))
+        _add(owner, parent, "dp_audio_status", _label(
+            "", owner._r(x + 20, top + 31, w - 190, 18), size=11.5, dim=True))
+        _add(owner, parent, "dp_audio_choices", _button(
+            "选择输出…", owner._r(x + w - 148, top + 16, 128, 26), owner, "onPanelAudioChoices:", small=True))
+
+    end = owner._group(v, x, y, w, [
+        dict(title="连接时切换播放设备", desc="仅切换 Mac 默认声音输出，不调节音量", cw=36, control=toggle),
+        dict(h=60, full=route),
+    ], title="DP 音频", note="断开或暂停时尝试恢复原输出。手动切到耳机等其他设备后，本次连接不再自动切换。")
+    refresh_audio(owner)
+    return end + 10
+
+
+def refresh_audio(owner):
+    cfg = owner.app.cfg
+    enabled = cfg.get("dp_audio_follow") is True
+    owner.c["dp_audio_follow"].setState_(int(enabled))
+    controller = getattr(owner.app, "dp_audio", None)
+    preferred = cfg.get("dp_audio_output", AUDIO.AUTO)
+    selected = AUDIO.unique(controller.options, preferred) if controller else None
+    label = ("自动识别" if preferred == AUDIO.AUTO else
+             (selected.name or "已绑定输出") if selected else "已绑定输出")
+    message = controller.message if controller else "未开启"
+    if enabled and not owner.app.enabled:
+        message = "桥接已暂停"
+    status = owner.c["dp_audio_status"]
+    status.setStringValue_((label if len(label) <= 12 else label[:11] + "…") + " · " + message)
+    status.setToolTip_(label + " · " + message)
+
+
+def audio_menu(owner):
+    """Resolve items when the menu opens; carry the UID token, never its index."""
+    menu = A.NSMenu.alloc().initWithTitle_("")
+    choices = [(AUDIO.AUTO, "自动识别小米平板")]
+    outputs = owner.app.dp_audio.inspect()
+    for output in outputs:
+        if not AUDIO.unique(outputs, output.key):
+            continue
+        kind = "DP" if output.transport == b"dprt" else "HDMI"
+        name = output.name or "未命名输出"
+        if sum(o.name == output.name for o in outputs) > 1:
+            name += " · " + output.key[:5]
+        choices.append((output.key, name + "  (" + kind + ")"))
+    for value, title in choices:
+        item = A.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, "onPanelAudioPick:", "")
+        item.setTarget_(owner)
+        item.setRepresentedObject_(value)
+        item.setState_(int(value == owner.app.cfg.get("dp_audio_output", AUDIO.AUTO)))
+        menu.addItem_(item)
+    if len(choices) == 1:
+        menu.setAutoenablesItems_(False)
+        item = menu.addItemWithTitle_action_keyEquivalent_("未找到可用的 DP 或 HDMI 输出", None, "")
+        item.setEnabled_(False)
+    return menu

@@ -41,6 +41,7 @@ from Foundation import (NSObject, NSTimer, NSRunLoop, NSDate, NSMakeRect,
                         NSMakeSize, NSMakePoint, NSZeroRect)
 
 import dptouch_autostart as AS
+import dptouch_audio as AUDIO
 import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_pro_pen as PP
@@ -131,6 +132,8 @@ DEFAULTS = {
     "display_saved": None,
     "panel_rotation": "auto",
     "panel_fit": "auto",
+    "dp_audio_follow": False,
+    "dp_audio_output": AUDIO.AUTO,
     # 输入模式: auto(两种接口都认, 默认) | pen(只认笔接口, 老行为) | touch(只认触摸+笔接口)
     #   「Mac 触控解锁」是在平板侧跑的脚本, 见仓库 tablet/mac-touch.sh —— 没跑过的用户
     #   平板上只会出现笔接口, auto 与 pen 对他们完全等价。
@@ -253,6 +256,9 @@ def load_cfg():
     cfg["pen_pressure"], cfg["pen_steady"] = feel.pressure, feel.steady
     cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
     cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
+    output = AUDIO.binding(cfg.get("dp_audio_output"))
+    cfg["dp_audio_output"] = output or AUDIO.AUTO
+    cfg["dp_audio_follow"] = cfg.get("dp_audio_follow") is True and output is not None
     cfg.pop("native_touch", None)
     if "native_touch" in raw and "touch_mode" not in raw:
         log("触控模式迁移: 旧布尔值无手动来源标记，不能区分手动与版本默认 -> 自动；如需手动模式请重新选择")
@@ -437,12 +443,16 @@ class DPApp(NSObject):
         self.engine.update(**dict(self.cfg))
         self.enabled = bool(self.cfg.get("enabled", True))
         self._quitting = False
+        self.dp_audio = AUDIO.AudioFollow()
         self.function_keys = FunctionKeys(log, self._keyboard_connected)
-        from AppKit import NSApplicationDidChangeScreenParametersNotification
+        from AppKit import (NSApplicationDidChangeScreenParametersNotification,
+                            NSApplicationWillTerminateNotification)
         from Foundation import NSNotificationCenter
         NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self, "applicationDidChangeScreenParameters:",
             NSApplicationDidChangeScreenParametersNotification, None)
+        NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self, "audioWillTerminate:", NSApplicationWillTerminateNotification, None)
         # 位置校正控制器 (EDID 几何 B): 状态/备份/日志落 CFG_DIR; 助手路径不写死。
         # 位置修正以平板屏身份和应用开关为准，不依赖触摸接口的枚举顺序。
         self.edid = EDID.EDIDController(state_dir=CFG_DIR, log=log,
@@ -2147,6 +2157,7 @@ class DPApp(NSObject):
             self.engine._sync_target()
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected())
+        self._tick_panel_audio()
         self._tick_wake(st)
         self._tick_unlock(st)
         self._tick_lock(st)
@@ -2217,6 +2228,30 @@ class DPApp(NSObject):
 
     # ---------------- 动作 ----------------
 
+    @objc.python_method
+    def _tick_panel_audio(self):
+        enabled = self.enabled and not self._quitting and self.cfg.get("dp_audio_follow") is True
+        connected = False
+        if enabled:
+            try:
+                panel, _ = DP.pick_target(infos=DP.input_displays())
+                connected = bool(panel and DP.match_kind(panel) == "known")
+            except Exception:
+                return  # a transient display enumeration error is not an unplug
+        self.dp_audio.tick(enabled, connected, self.cfg.get("dp_audio_output", AUDIO.AUTO))
+
+    @objc.python_method
+    def set_panel_audio(self, follow, output):
+        binding = AUDIO.binding(output)
+        if binding is None:
+            return
+        self.cfg.update(dp_audio_follow=bool(follow), dp_audio_output=binding)
+        save_cfg(self.cfg)
+        self._tick_panel_audio()
+
+    def audioWillTerminate_(self, notification):
+        self.dp_audio.stop()
+
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
         self._apply(pro_pen=on)
@@ -2254,6 +2289,7 @@ class DPApp(NSObject):
                 self._first_run_guide(rc)
         else:
             self.function_keys.sync(False)
+            self.dp_audio.stop()
             self.engine.stop()
         self.cfg["enabled"] = self.enabled
         save_cfg(self.cfg)
@@ -2766,6 +2802,7 @@ class DPApp(NSObject):
     def actRelaunch_(self, sender=None):
         """重启本程序 —— 授权后 TCC 要求新进程才生效, 这一步本来要用户自己去退出再打开。"""
         log("重启: 由设置窗口里的「立即重启」触发")
+        self.dp_audio.stop()
         try:
             self.edid.shutdown("重启")
         except Exception as e:
@@ -3497,6 +3534,7 @@ class DPApp(NSObject):
             return
         log("更新: 交给后台脚本换包 (本进程 pid %d) -> %s" % (os.getpid(), script))
         try:
+            self.dp_audio.stop()
             self.edid.shutdown("更新换包")
         except Exception as e:
             log("EDID 控制器退出失败: %r" % (e,))
@@ -3612,6 +3650,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        self.dp_audio.stop()
         self.function_keys.focus.cancel()
         self.function_keys.sync(False)
         try:

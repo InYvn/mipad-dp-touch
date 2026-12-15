@@ -61,6 +61,50 @@ def verify_native_controls(app, report):
             fire(win.c['panel_settings'])
             opening.assert_called_once_with(module.DISPLAY_PREFS_URLS)
         report('方向与镜像 AppKit 预览、开关组合及只读边界通过')
+        import dptouch_audio as audio
+        from unittest.mock import Mock
+        speaker = audio.Output(10, 'a' * 64, '系统扬声器', b'bltn')
+        screen = audio.Output(11, 'b' * 64, 'MI DISPLAY', b'dprt')
+        tablet = dict(id=721, vendor=25001, model=4, name='MI DISPLAY', builtin=False)
+        backend = Mock()
+        backend.current.return_value = speaker.key
+        backend.outputs.return_value = (speaker, screen)
+        backend.request.return_value = True
+        original_enabled = app.enabled
+        with patch.object(app, 'dp_audio', audio.AudioFollow(backend)), \
+                patch.object(DP, 'input_displays', return_value=[tablet]) as panels:
+            try:
+                app.enabled = True
+                assert defaults['dp_audio_follow'] is False
+                toggle = win.c['dp_audio_follow']
+                menu = UI.PANEL.audio_menu(win)
+                assert menu.numberOfItems() == 2
+                fire(menu.itemAtIndex_(1))
+                assert module.load_cfg()['dp_audio_output'] == screen.key
+                backend.request.assert_not_called()
+                toggle.setState_(1)
+                fire(toggle)
+                assert module.load_cfg()['dp_audio_follow'] is True
+                backend.request.assert_not_called()
+                app._tick_panel_audio()
+                backend.request.assert_called_once_with(screen, speaker.key)
+                backend.current.return_value = screen.key
+                app._tick_panel_audio()
+                UI.PANEL.refresh_audio(win)
+                assert '已切换' in win.c['dp_audio_status'].stringValue()
+                panels.return_value = []
+                app._tick_panel_audio()
+                backend.request.assert_called_with(speaker, screen.key)
+                toggle.setState_(0)
+                fire(toggle)
+                fire(menu.itemAtIndex_(0))
+                assert module.load_cfg()['dp_audio_output'] == audio.AUTO
+                assert not module.load_cfg()['dp_audio_follow']
+                backend.outputs.return_value = ()
+                assert not UI.PANEL.audio_menu(win).itemAtIndex_(1).isEnabled()
+            finally:
+                app.enabled = original_enabled
+        report('DP 音频 AppKit 选择、保存、接入和断开恢复通过 · CoreAudio 已拦截')
         assert '设备位置修正' in win.c['edid_status'].stringValue()
         correction = win.c['edid_correct']
         assert correction.target().respondsToSelector_(correction.action())
@@ -201,7 +245,6 @@ def verify_native_controls(app, report):
                 assert app.engine.cfg[key] == value
                 assert win.c['pen_pad'] is pad
         assert win.c['pen_reset'].isEnabled()
-        from unittest.mock import Mock
         import Quartz as Q
         evt = Mock()
         evt.locationInWindow.return_value = pad.convertPoint_toView_(NSMakePoint(70, 45), None)
