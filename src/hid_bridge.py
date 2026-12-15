@@ -641,7 +641,7 @@ class Bridge(object):
         self.nrc = 0           # 右键次数
         self.last_drag = 0.0
         self.takeover = takeover
-        self.mapped_target = False  # rotated/letterboxed absolute coordinates
+        self.mapped_target = False  # verified absolute panel, including unrotated 1:1
         self.src_touch = False     # 当前这串事件来自触摸屏接口（见 post(): 必须显式带坐标）
         self.drag_pen = drag_pen
         # The system already owns the cursor when we could not seize the pen

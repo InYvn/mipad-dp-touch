@@ -460,7 +460,6 @@ class Engine(object):
         self._pinch_acc = 0.0        # 起手累计, 超过阈值才认定为捏合
         self._pinch_native_ok = True # 原生 magnify 是否可用
         self._pinch_fb = 0.0         # 回退档位的累计
-        self._pinch_last_pt = (0.0, 0.0)
         self._pinch_n = 0
         self._pinch_dist_s = None     # 平滑后的两指距离
         self._pinch_anchor = (0.0, 0.0)  # 捏合锚点 (开始时的质心)
@@ -559,7 +558,10 @@ class Engine(object):
         self._pen_correction = correction
         if target_changed:
             held = getattr(self.b, "down", False)
-            was_touch = held and self.b.src_touch
+            # A contact that left the picture is still physically down even
+            # though _cancel_pointer has already released our mouse button.
+            held_touch = self._touch_contact.down or (held and self.b.src_touch)
+            held_nav = self._nav_contact.down or (held and not self.b.src_touch)
             if held or getattr(self, "_multi", False) or getattr(self, "_pinch_active", False):
                 self._cancel_gesture()
             # Even at rest, one axis can be buffered while its counterpart
@@ -569,9 +571,10 @@ class Engine(object):
                 finger.update(x=None, y=None, down=False)
             self._nav_contact = MAP.Contact()
             self._touch_contact = MAP.Contact()
-            if held:
-                contact = self._touch_contact if was_touch else self._nav_contact
-                contact.blocked = contact.down = True
+            if held_touch:
+                self._touch_contact.blocked = self._touch_contact.down = True
+            if held_nav:
+                self._nav_contact.blocked = self._nav_contact.down = True
             self._two_outside = False
             if CT.mailbox().interested():
                 CT.mailbox().remove()
@@ -583,7 +586,8 @@ class Engine(object):
         if rect:
             self.b.set_rect(rect[0], rect[1], rect[2], rect[3], r["label"])
         self.b.takeover = bool(r["takeover"])
-        self.b.mapped_target = not mapping.identity
+        self.b.mapped_target = bool(r.get('panel') and r.get('takeover') and
+                                    r.get('kind') in ('tablet', 'display') and rect)
         return r
 
     def alignment_context(self):
@@ -600,8 +604,8 @@ class Engine(object):
 
     def target_changed(self, r):
         """Coordinate changes invalidate an in-progress drag even at 180°."""
-        key = (r.get("value"), r.get("takeover"), r.get("id"), r.get("mirror_of"),
-               tuple(r.get("rect") or ()), self.panel_map)
+        key = (r.get("value"), r.get("kind"), r.get("takeover"), r.get("panel"),
+               r.get("id"), r.get("mirror_of"), tuple(r.get("rect") or ()), self.panel_map)
         if key != getattr(self, "_tgt_key", None):
             self._tgt_key = key
             return True
@@ -695,7 +699,7 @@ class Engine(object):
         self._cancel_pointer()
         if self._pinch_active and self._pinch_native_ok:
             try:
-                self.b.pinch_native(0.0, 4, *self._pinch_last_pt)
+                self.b.pinch_native(0.0, 4, *self._pinch_anchor)
             except Exception as e:
                 self._log_err_once("中断捏合时结束手势失败", e)
         self._fstate = [{"down": False, "x": None, "y": None} for _ in self._fstate]
@@ -1219,7 +1223,7 @@ class Engine(object):
             return                        # 抬手归零的伪坐标
         if self._touch_contact.blocked:
             return
-        if self.panel_map.identity:
+        if self.panel_map.identity and not getattr(b, "mapped_target", False):
             x = b.x if x is None else x
             y = b.y if y is None else y
         else:
@@ -1248,8 +1252,8 @@ class Engine(object):
     def _bounded_point(b, point):
         # Bridge multiplies by the full width and height. 1.0 would land
         # outside the last pixel, possibly on a neighbouring display.
-        return (min(point[0], 1 - 1 / max(1., b.w)),
-                min(point[1], 1 - 1 / max(1., b.h)))
+        return (max(0., min(point[0], 1 - 1 / max(1., b.w))),
+                max(0., min(point[1], 1 - 1 / max(1., b.h))))
 
     def _route_finger(self, b, cookie, kind, value):
         """双指路由: 第 2 根及以后、或双指进行中 -> 这里处理并返回 True。"""
@@ -1330,7 +1334,7 @@ class Engine(object):
             if self._pinch_active:
                 self._pinch_active = False
                 if self._pinch_native_ok:
-                    x, y = self._pinch_last_pt
+                    x, y = self._pinch_anchor
                     b.pinch_native(0.0, 4, x, y)
                 self._pinch_acc = 0.0
                 self._pinch_fb = 0.0
@@ -1347,7 +1351,7 @@ class Engine(object):
             if None in pts:
                 self._two_outside = True
                 if self._pinch_active and self._pinch_native_ok:
-                    b.pinch_native(0., 4, *self._pinch_last_pt)
+                    b.pinch_native(0., 4, *self._pinch_anchor)
                 self._pinch_active = False
                 return
         cx = sum(p[0] for p in pts) / len(pts)
@@ -1370,7 +1374,8 @@ class Engine(object):
                     if abs(self._pinch_acc) >= 0.015:
                         self._pinch_active = True
                         # 锚点固定在捏合开始的质心 —— 期间不再移动, 否则画面会跟着漂
-                        self._pinch_anchor = (b.ox + cx * b.w, b.oy + cy * b.h)
+                        mx, my = self._bounded_point(b, (cx, cy))
+                        self._pinch_anchor = (b.ox + mx * b.w, b.oy + my * b.h)
                         ax, ay = self._pinch_anchor
                         self.log("捏合开始 (锚点 %.0f,%.0f)" % (ax, ay))
                         if not b.pinch_native(0.0, 1, ax, ay):
@@ -1381,6 +1386,7 @@ class Engine(object):
                     ax, ay = self._pinch_anchor
                     if self._pinch_native_ok:
                         if not b.pinch_native(delta * 3.0, 2, ax, ay):
+                            b.pinch_native(0., 4, ax, ay)
                             self._pinch_native_ok = False
                         else:
                             self._pinch_n += 1
@@ -1463,7 +1469,8 @@ class Engine(object):
                 self.seen["tip"] += 1
                 if v:
                     self._touch_flush(b)   # 坐标已在缓冲里 -> 先把光标带过去再按
-                    if ((self._touch_contact.blocked or not self.panel_map.identity)
+                    if ((self._touch_contact.blocked or getattr(b, "mapped_target", False) or
+                         not self.panel_map.identity)
                             and not self._touch_contact.tip(True)):
                         return
                     self._pointer_device = device
@@ -1539,6 +1546,11 @@ class Engine(object):
                             self._cancel_pointer()
                         return
                     b.x, b.y = self._bounded_point(b, point)
+                elif getattr(b, "mapped_target", False) and not b.follow_cursor:
+                    # Normal landscape has no rotation or bars, but an HID
+                    # maximum still lies one point beyond the display rect.
+                    b.x, b.y = self._bounded_point(
+                        b, (nrm, b.y) if usage == 0x30 else (b.x, nrm))
                 elif usage == 0x30:
                     b.x = nrm
                 else:
@@ -1592,16 +1604,19 @@ class Engine(object):
     def live_snapshot(self):
         with self._live_lk:
             panel = self.panel_map
-            def projected(source):
+            correction = self._pen_correction if self._pro_devices else None
+            def projected(source, adjust=None):
                 data = dict(source)
-                if not panel.identity and data["x"] is not None and data["y"] is not None:
+                if (adjust or not panel.identity) and data["x"] is not None and data["y"] is not None:
                     p = panel.point(data["x"], data["y"])
+                    if p is not None and adjust:
+                        p = adjust.point(*p)
                     data["x"], data["y"] = p or (None, None)
                 return data
             return {
                 "now": time.time(),
                 "fingers": [projected(f) for f in self._live_fingers],
-                "pen": projected(self._live_pen),
+                "pen": projected(self._live_pen, correction),
                 "touch_iface": bool(self.touch_iface),
                 "native": bool(self._mode.get("native_touch")),
                 "running": bool(self.running),

@@ -237,6 +237,94 @@ class BridgeMappingTests(unittest.TestCase):
         send(13, 0x42, 0)
         self.assertEqual([k for k, _ in self.nav].count(H.LUP), 1)
 
+    def test_unrotated_edge_stays_inside_the_panel_for_move_tap_and_drag(self):
+        self.eng.update(pro_pen=False, touch_mode='legacy', legacy_touch_ack=True)
+        b = self.eng.b
+        b.fire = lambda *args: self.nav.append(('tap', args)) or True
+        for rid in (1, 3):
+            with self.subTest(report=rid):
+                self.nav.clear()
+                for axis in (0x30, 0x31):
+                    self.eng.feed(1, axis, 1000, 0, 1000, rid, device=10)
+                self.eng.feed(13, 0x42, 1, 0, 1, rid, device=10)
+                self.assertTrue(b.down)
+                self.assertEqual(b.pen_screen(), (-1., 835.))
+                self.assertEqual(b.tap_pos, b.pen_screen())
+                self.assertEqual(b.drag_pos(), b.pen_screen())
+                self.eng.feed(13, 0x42, 0, 0, 1, rid, device=10)
+                self.assertIn(('tap', ('left', -1., 835.)), self.nav)
+
+    def test_mouse_owned_by_system_remains_unchanged(self):
+        self.eng.update(pro_pen=False)
+        self.eng.feed(1, 0x30, 1000, 0, 1000, 3, device=11)
+        self.eng.feed(1, 0x31, 1000, 0, 1000, 3, device=11)
+        self.eng.feed(13, 0x42, 1, 0, 1, 3, device=11)
+        self.assertTrue(self.eng.b.follow_cursor)
+        self.assertEqual(self.eng.b.tap_pos, (0., 0.))
+        self.assertFalse(self.nav)
+
+    def test_bar_blocked_tip_cannot_restart_across_two_layout_changes(self):
+        for rid in (1, 3):
+            with self.subTest(report=rid):
+                self.infos[0].update(mirrored=True, mirror_of=9)
+                self.eng.update(pro_pen=False, touch_mode='legacy', legacy_touch_ack=True, panel_rotation=0)
+                def send(page, usage, value):
+                    self.eng.feed(page, usage, value, 0, 1000, rid, device=10)
+                send(1, 0x30, 500)
+                send(1, 0x31, 10)
+                send(13, 0x42, 1)
+                self.assertFalse(self.eng.b.down)
+                self.eng.update(panel_rotation=180)
+                self.infos[0].update(mirrored=False, mirror_of=0)
+                self.eng.update(panel_rotation=0)
+                self.nav.clear()
+                send(1, 0x30, 500)
+                send(1, 0x31, 510)
+                send(13, 0x42, 1)
+                self.assertFalse(self.eng.b.down)
+                self.assertFalse(self.nav)
+                send(13, 0x42, 0)
+
+    def test_pinch_keeps_same_anchor_on_release_interruption_and_bar_exit(self):
+        for stop in ('release', 'cancel', 'bar', 'failure'):
+            with self.subTest(reason=stop):
+                self.infos[0].update(mirrored=True, mirror_of=9)
+                self.eng.update(pro_pen=False, touch_mode='legacy', legacy_touch_ack=True)
+                e, b = self.eng, self.eng.b
+                calls = []
+                def pinch(delta, phase, x, y):
+                    calls.append((phase, x, y))
+                    return stop != 'failure' or phase != 2
+                b.pinch_native = pinch
+                b.zoom_step = lambda *args: None
+                e._fstate = [dict(down=True, x=.3, y=.5), dict(down=True, x=.6, y=.5)]
+                e._cookie2finger = {10: (0, 'tip'), 20: (1, 'tip')}
+                e._multi, e._pinch_native_ok, e._pinch_t = True, True, 0.
+                e._two_apply(b, [0, 1])
+                e._fstate[1]['x'] = .69
+                e._two_apply(b, [0, 1])
+                if stop == 'release':
+                    for cookie in (20, 10):
+                        e._route_finger(b, cookie, 'tip', 0)
+                elif stop == 'bar':
+                    e._fstate[1]['y'] = .02
+                    e._two_apply(b, [0, 1])
+                e._cancel_gesture()
+                self.assertEqual([c[0] for c in calls], [1, 2, 4])
+                self.assertEqual(len({c[1:] for c in calls}), 1)
+                self.assertAlmostEqual(calls[-1][1], 1920 * .495)
+                self.assertAlmostEqual(calls[-1][2], 540.)
+
+    def test_live_preview_includes_pro_alignment_only_for_pen(self):
+        self.eng.update(pen_alignment={'0': [1704, 1136, 1., 1., .006, -.004]})
+        self.eng._live_pen.update(x=.5, y=.45)
+        self.eng._live_fingers = [dict(x=.5, y=.45)]
+        snap = self.eng.live_snapshot()
+        self.assertEqual((snap['pen']['x'], snap['pen']['y']), (.506, .446))
+        self.assertEqual(snap['fingers'], [dict(x=.5, y=.45)])
+        self.eng.update(pro_pen=False)
+        self.assertEqual(self.eng.live_snapshot()['pen']['x'], .5)
+
     def test_legacy_touch_does_not_click_a_bar(self):
         self.infos[0].update(mirrored=True, mirror_of=9)
         self.eng.update(touch_mode='legacy', legacy_touch_ack=True)

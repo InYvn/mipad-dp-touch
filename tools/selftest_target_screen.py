@@ -89,6 +89,8 @@ class EngineStub(object):
         self._lk = threading.RLock()
         self.pending_target = None
         self._pro_devices = set()
+        self._nav_contact = EN.MAP.Contact()
+        self._touch_contact = EN.MAP.Contact()
 
     def _pen_seized(self):
         return False  # 这些用例测试非独占时的跟随光标行为
@@ -177,21 +179,26 @@ def test_engine_dispatch():
     st = EngineStub({"target_display": DP.TARGET_AUTO, "display_allow_unknown": False})
     st._sync_target(FULL)
     check("跟随光标: 不接管", st.b.takeover, False)
+    check("跟随光标保留系统落点", st.b.mapped_target, False)
     check("跟随光标: 也记一笔 rect (日志/调试用)", len(st.b.rect_calls), 1)
     check_true("跟随光标: 日志不吹牛说接管", "接管坐标" not in " ".join(st.logs), st.logs)
 
     st = EngineStub({"target_display": DP.TARGET_TABLET, "display_allow_unknown": False})
     st._sync_target(FULL)
     check("平板: 接管", st.b.takeover, True)
+    check("缺失厂商和型号时不强制使用平板落点", st.b.mapped_target, False)
     check("平板: 矩形铺到平板", st.b.rect_calls[-1][:4], (2560.0, 0.0, 1704.0, 1136.0))
     check("平板: 标签进 rect", st.b.rect_calls[-1][4], "MI DISPLAY")
     n = len(st.logs)
     st._sync_target(FULL)
     check("同一块屏不重复刷日志", len(st.logs), n)
+    st._sync_target([MAIN, dict(TAB, vendor=25001, model=4)])
+    check("默认横屏也使用平板实测落点", st.b.mapped_target, True)
 
     st = EngineStub({"target_display": "9", "display_allow_unknown": False})
     st._sync_target(FULL)
     check("指定的屏掉线 -> 不接管", st.b.takeover, False)
+    check("回退后不再沿用平板落点", st.b.mapped_target, False)
     check_true("指定的屏掉线 -> note 进日志", any("不在线" in m for m in st.logs), st.logs)
 
 
