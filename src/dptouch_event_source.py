@@ -57,6 +57,10 @@ def sender_identity(sender):
     return None
 
 
+def sender_id(event):
+    return Q.CGEventGetIntegerValueField(event, _SENDER_ID)
+
+
 def from_tablet(event, engine):
     # Engine publishes a fresh devices list on each device change. Never wait
     # for the HID thread's lock in a system event tap.
@@ -64,7 +68,7 @@ def from_tablet(event, engine):
     if not engine.running or not devices:
         return False
     try:
-        sender = Q.CGEventGetIntegerValueField(event, _SENDER_ID)
+        sender = sender_id(event)
         if sender <= 0:
             return False
         pair = sender_identity(sender)

@@ -2025,21 +2025,22 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def _page_keyboard(self, v, x, w, y):
-        """悬浮键盘：Mac 端滚动设置 + 触控板手势说明。"""
+        """悬浮键盘的触控板手势、滚动设置和功能键。"""
         y = self._settings_head(v, x, w, y, "keyboard", "悬浮键盘",
-                                "官方悬浮键盘的触控板手势与滚动。")
+                                "官方悬浮键盘的触控板手势、滚动与功能键。",
+                                "查看功能键", "onShowFunctionKeys:")
 
-        def smooth(rect):
+        def switch(rect, key, pref, label, action, tip):
             sw = _Switch.alloc().initWithFrame_(
                 NSMakeRect(rect.origin.x, rect.origin.y - 2, 36, 22))
             sw.setBordered_(False)
             sw.setTitle_("")
-            sw.setState_(1 if self.app.cfg.get("smooth_scroll") is True else 0)
+            sw.setState_(1 if self.app.cfg.get(pref) is True else 0)
             sw.setTarget_(self)
-            sw.setAction_("onSmoothScroll:")
-            sw.setAccessibilityLabel_("平滑滚动")
-            sw.setToolTip_("Mac 端对滚轮做像素级插值")
-            self.c["smooth"] = sw
+            sw.setAction_(action)
+            sw.setAccessibilityLabel_(label)
+            sw.setToolTip_(tip)
+            self.c[key] = sw
             return sw
 
         def zoom_hint(rect):
@@ -2063,7 +2064,8 @@ class SettingsWindow(_Pane):
 
         y = self._group(v, x, y, w, [
             {"title": "平滑滚动", "desc": "只平滑已识别的平板滚轮，保留其他鼠标的滚动方式",
-             "cw": 40, "control": smooth},
+             "cw": 40, "control": lambda r: switch(r, "smooth", "smooth_scroll", "平滑滚动",
+                                                    "onSmoothScroll:", "Mac 端对滚轮做像素级插值")},
         ], title="滚动")
 
         y = self._group(v, x, y, w, [
@@ -2085,10 +2087,23 @@ class SettingsWindow(_Pane):
             {"title": "右边缘双指左滑", "desc": "通知中心（需要 Mipad DP Touch 正在运行）"},
         ], title="边缘")
 
-        v.addSubview_(_label("手势在平板侧模块内识别，通过 HID 快捷键实现；"
-                             "用力点按、智能缩放、旋转与四/五指手势不支持。",
-                             self._r(x, y, w, 34), size=11, dim=True))
-        return y + 40
+        v.addSubview_(_label("触控板不支持用力点按、智能缩放、旋转与四指或五指手势。",
+                             self._r(x, y, w, 18), size=11, dim=True))
+        return self._group(v, x, y + 32, w, [
+            {"title": "用 Fn + F1–F6 触发图标功能",
+             "desc": "单按 F1–F6 无反应时可开启。关闭时，Fn + F1–F12 发送标准功能键。",
+             "cw": 40, "control": lambda r: switch(
+                 r, "keyboard_fn_icons", "keyboard_fn_icons", "用 Fn + F1–F6 触发图标功能",
+                 "onKeyboardFnIcons:", "仅影响小米悬浮键盘，带其他修饰键的组合仍按原样发送。")},
+            {"title": "F1 / F2　降低 / 提高亮度",
+             "desc": "优先调节 Mac 内建屏。无法调节时，只对已识别的小米平板画面做软件调光。"},
+            {"title": "F3 / F4　麦克风静音 / 截屏",
+             "desc": "切换默认输入设备的静音状态，或打开 Mac 截屏工具。"},
+            {"title": "F5 / F6　Siri / 勿扰模式",
+             "desc": "需要启用 Siri。切换勿扰模式时，请保持菜单栏时钟可见。"},
+            {"title": "F7–F12　媒体与音量",
+             "desc": "上一首、播放或暂停、下一首、静音、降低音量、提高音量。"},
+        ], title="功能键", note="单按 F1–F6 需要配套新版模块。部分固件不会上报所有图标键，可开启上方的 Fn 备用开关。")
 
     @objc.python_method
     def _section_label(self, v, x, y, title):
@@ -3306,7 +3321,7 @@ class SettingsWindow(_Pane):
                            ("wake_tablet", 1 if a.cfg.get("wake_with_tablet", True) else 0),
                            ("convenience_unlock", 1 if a.cfg.get("convenience_unlock") else 0),
                            ("enhanced", 1 if _on else 0),
-
+                           ("keyboard_fn_icons", int(a.cfg.get("keyboard_fn_icons") is True)),
                            ("edid_correct", 1 if a.cfg.get("edid_correct") else 0)):
                 if _k in self.c:
                     self.c[_k].setState_(_v)
@@ -3892,6 +3907,17 @@ class SettingsWindow(_Pane):
             return
         self.app.set_smooth_scroll(bool(sender.state()))
         self.refresh(force=True)
+
+    def onShowFunctionKeys_(self, sender):
+        scroll = self.c.get("settings_scroll")
+        if scroll and self.page == "keyboard":
+            scroll.contentView().scrollToPoint_((0, 0))
+            scroll.reflectScrolledClipView_(scroll.contentView())
+
+    def onKeyboardFnIcons_(self, sender):
+        if not self._syncing:
+            self.app.set_keyboard_fn_icons(bool(sender.state()))
+            self.refresh(force=True)
 
     def onGainDefault_(self, sender):
         self.app.set_gain(1.0)

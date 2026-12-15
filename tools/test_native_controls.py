@@ -1,12 +1,35 @@
 #!/usr/bin/env python3
 """Real AppKit control contracts; no HID, config or event posting."""
 import sys, unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from AppKit import NSApplication, NSSegmentedControl, NSSlider, NSMakeRect
 import dptouch_window as UI
 
 class NativeControls(unittest.TestCase):
+    def test_function_key_feedback_remains_noninteractive(self):
+        import dptouch_function_keys as keys
+        NSApplication.sharedApplication()
+        panel = keys._panel(NSMakeRect(0, 0, 300, 36), keys.A.NSStatusWindowLevel + 2)
+        self.assertTrue(panel.ignoresMouseEvents())
+        self.assertFalse(panel.canBecomeKeyWindow())
+        self.addCleanup(panel.close)
+        proxy = Mock(wraps=panel)
+        proxy.orderFrontRegardless = Mock()  # keep the actual NSPanel offscreen
+        actions = keys.FunctionKeys(Mock())
+        with patch.object(keys, "_panel", return_value=proxy) as create, \
+                patch.object(keys, "time") as clock:
+            clock.monotonic.return_value = 1
+            actions._feedback("Mac 亮度 38%")
+            actions._feedback("平板画面 95% · 软件调光")
+            self.assertEqual(create.call_count, 1)
+            self.assertEqual(panel.contentView().text, "平板画面 95% · 软件调光")
+            self.assertFalse(panel.isVisible())
+            clock.monotonic.return_value = 3
+            actions.sync(True)
+            self.assertIsNone(actions.hud)
+
     def test_direction_keeps_legacy_index_contract(self):
         NSApplication.sharedApplication()
         control = UI.direction_control(NSMakeRect(0,0,300,26))

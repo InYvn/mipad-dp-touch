@@ -83,6 +83,27 @@ def verify_native_controls(app, report):
             win.refresh(force=True)
             assert hint.isHidden() and button.isHiddenOrHasHiddenAncestor()
         report('悬浮键盘 AppKit 缩放提示随系统开关更新，读取失败隐藏，跳转按钮派发通过')
+        assert defaults['keyboard_fn_icons'] is False
+        assert scroll.documentVisibleRect().origin.y > 0
+        fire(win.c['head_btn'])
+        assert scroll.documentVisibleRect().origin.y == 0
+        icons = win.c['keyboard_fn_icons']
+        point = icons.convertPoint_toView_(NSMakePoint(18, 11), doc)
+        assert doc.hitTest_(point) == icons
+        assert 0 <= point.y <= scroll.documentVisibleRect().size.height
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / 'config.json'
+            with patch.object(module, 'CFG_PATH', str(config)), patch.object(module, '_migrate_legacy_paths'):
+                smooth = app.cfg['smooth_scroll']
+                for on in (True, False):
+                    icons.setState_(int(on))
+                    fire(icons)
+                    assert module.load_cfg()['keyboard_fn_icons'] is on
+                    assert bool(icons.state()) == on
+                    assert app.cfg['smooth_scroll'] == smooth
+                    assert win.c['settings_scroll'] is scroll
+                    assert scroll.documentVisibleRect().origin.y == 0
+        report('悬浮键盘功能键跳转与 Fn 备用开关派发、持久化通过')
         forbidden = ('测量', '标定', '校准', '无需逐人')
         def audit_view(view):
             for method in ('title', 'stringValue', 'toolTip'):

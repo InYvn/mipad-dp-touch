@@ -45,6 +45,7 @@ import dptouch_display as DP
 import dptouch_calibration as CAL
 import dptouch_edid as EDID
 import dptouch_engine as E
+from dptouch_function_keys import FunctionKeys
 import dptouch_update as UPD
 import dptouch_plugin as PLUG
 import dptouch_lock as LOCK
@@ -95,6 +96,7 @@ DEFAULTS = {
     "gain": 1.0,
     # Mac 端内置平滑滚动（像素级插值）。默认关，设置页可开。
     "smooth_scroll": False,
+    "keyboard_fn_icons": False,   # 仅对已识别的悬浮键盘启用备用图标功能
     # 每个滚轮步对应的像素距离（内置平滑引擎）
     "smooth_px": 28.0,
     # 手势 -> 动作 的按键绑定。默认 = 本工具一直以来的行为, 窗口里的「恢复默认」
@@ -425,6 +427,12 @@ class DPApp(NSObject):
         self.engine.update(**dict(self.cfg))
         self.enabled = bool(self.cfg.get("enabled", True))
         self._quitting = False
+        self.function_keys = FunctionKeys(log)
+        from AppKit import NSApplicationDidChangeScreenParametersNotification
+        from Foundation import NSNotificationCenter
+        NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self, "applicationDidChangeScreenParameters:",
+            NSApplicationDidChangeScreenParametersNotification, None)
         # 位置校正控制器 (EDID 几何 B): 状态/备份/日志落 CFG_DIR; 助手路径不写死。
         # 位置修正以平板屏身份和应用开关为准，不依赖触摸接口的枚举顺序。
         self.edid = EDID.EDIDController(state_dir=CFG_DIR, log=log,
@@ -2128,6 +2136,7 @@ class DPApp(NSObject):
         with self.engine._lk:
             self.engine._sync_target()
         st = self.engine.status()
+        self.function_keys.sync(self._keyboard_connected())
         self._tick_wake(st)
         self._tick_unlock(st)
         self._tick_lock(st)
@@ -2232,6 +2241,7 @@ class DPApp(NSObject):
             if rc != 0:
                 self._first_run_guide(rc)
         else:
+            self.function_keys.sync(False)
             self.engine.stop()
         self.cfg["enabled"] = self.enabled
         save_cfg(self.cfg)
@@ -2558,6 +2568,34 @@ class DPApp(NSObject):
     def _tablet_event(self, event):
         from dptouch_event_source import from_tablet
         return self.enabled and not self._quitting and from_tablet(event, self.engine)
+
+    @objc.python_method
+    def _keyboard_connected(self):
+        return (self.enabled and not self._quitting and self.engine.running and
+                any(known for _, _, _, known in self.engine.devices))
+
+    @objc.python_method
+    def _queue_function_key(self, number):
+        # Do not call AppKit, CoreAudio or Accessibility from the event tap.
+        from Foundation import NSOperationQueue
+        session = self.engine.started_at
+        queued = time.monotonic()
+
+        def perform():
+            if (time.monotonic() - queued < 1 and self._keyboard_connected() and
+                    self.engine.started_at == session):
+                self.function_keys.perform(number)
+
+        NSOperationQueue.mainQueue().addOperationWithBlock_(perform)
+
+    def applicationDidChangeScreenParameters_(self, notification):
+        # AppKit may relocate windows to another display during a disconnect.
+        self.function_keys.sync(False)
+
+    @objc.python_method
+    def set_keyboard_fn_icons(self, on):
+        self.cfg["keyboard_fn_icons"] = bool(on)
+        save_cfg(self.cfg)
 
     @objc.python_method
     def set_smooth_scroll(self, on):
@@ -3562,6 +3600,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        self.function_keys.sync(False)
         try:
             self._wake.close()
         except Exception:
@@ -3616,14 +3655,16 @@ def main():
         if delegate is None:
             log("初始化失败")
             return 1
-        # 触控板保留热键桥：F13（右边缘双指滑）-> Fn+N 通知中心。
+        # 只处理已识别平板的功能键和保留手势。
         try:
             import dptouch_gesture_bridge as _gb
             global _GESTURE_BRIDGE
-            _GESTURE_BRIDGE = _gb.GestureBridge(log, delegate._tablet_event)
+            _GESTURE_BRIDGE = _gb.GestureBridge(
+                log, delegate._tablet_event, delegate._queue_function_key,
+                lambda: delegate.cfg.get("keyboard_fn_icons") is True)
             _GESTURE_BRIDGE.start()
         except Exception as _e:
-            log("通知中心桥启动失败: %r" % (_e,))
+            log("悬浮键盘桥启动失败: %r" % (_e,))
         app.run()
     except Exception:
         import traceback

@@ -3,4 +3,4 @@ name=Mipad DP Touch 触控解锁
 version=2.4.1
 versionCode=20401
 author=InYvn
-description=笔/触控双接口，保留手指原生触控与笔压感/倾斜；悬浮键盘支持三指四向/拖移、双指右键/翻页/缩放、右边缘通知中心；Fn+F1-F12 功能键，普通 F7-F12 媒体键；与 App 2.4.1 配套。
+description=笔/触控双接口，保留手指原生触控与笔压感/倾斜。悬浮键盘支持触控板手势、Fn+F1-F12 与 F7-F12 媒体键。配套新版 App 可处理固件上报的 F1-F6 亮度、麦克风、截屏、Siri 与勿扰键。

@@ -1,6 +1,6 @@
 # 平板侧触控与悬浮键盘
 
-平板模块将笔和手指触控拆分为两个接口，支持触控板手势与部分功能键。只使用触控笔时无需安装平板模块。
+平板模块将笔和手指触控拆分为两个接口，支持触控板手势和悬浮键盘功能键。只使用触控笔时无需安装平板模块。
 
 ## 安装与启用
 
@@ -10,6 +10,14 @@
 2. 在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。安装只更新模块文件。如果仍显示待更新，使用设备已有的热重启方式切换文件，不要整机重启。
 3. 拔掉平板 USB-C 线，打开 KernelSU 的 Mipad DP Touch 模块页面，选择「启用双接口」。模块卡片的「操作」也会执行启用。
 4. 等页面提示「已准备，请接回 Mac」后再接线并进入 DP-in。在 Mac App 的「设备」页确认运行方式，在「手指触控」页检查接口。分别测试笔、触控和悬浮键盘。「已加载」仅表示 DP-in 服务加载了模块。
+
+## 悬浮键盘功能键（未发布）
+
+单按 F1–F6 时，当前源码版模块会转发固件明确上报的亮度、麦克风静音、截图、语音助手和勿扰事件。Mac 端须同时使用配套源码版 App。映射和使用条件见[悬浮键盘说明](../README.md#悬浮键盘)。
+
+模块复用原有键盘 HID 报告。图标键使用 Ctrl + Shift + Option + Command 加数字小键盘 1–6，与标准 F 键和原来的媒体快捷键分开。Mac 端按来源和按下、松开配对处理。模块不根据未知扫描码猜测操作，不修改 Android 的亮度，也不改变触控板、笔和手指的识别逻辑。
+
+部分固件在 DP-in 下不会上报普通 F3–F6。若 Fn + F1–F12 能正常发送标准功能键，可在新版 App「设置 → 悬浮键盘 → 查看功能键」打开 Fn 备用开关。默认关闭，保留已有快捷键。
 
 ## 回退与卸载
 
@@ -36,10 +44,12 @@ python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.
 ```sh
 python3 tablet/test_pen_split_activation.py
 node tablet/test_pen_split_webui.js
+cc -Wall -Wextra -Werror tablet/native/test-function-keys.c -o /tmp/test-function-keys
+/tmp/test-function-keys
 cc -Wall -Wextra -Werror tablet/native/test-trackpad-reader.c -o /tmp/test-trackpad-reader
 /tmp/test-trackpad-reader
 cc -Wall -Wextra -Werror tablet/native/test-pen-split.c -o /tmp/test-pen-split
 /tmp/test-pen-split
 ```
 
-键盘测试用管道模拟启动时设备缺失和反复重新连接。真机验收时，请分别检查进入 DP-in 后再接键盘、拔插后 Fn 功能键和媒体键恢复、按住修饰键时断开后不残留按键，以及三指拖移中断后鼠标释放。
+键盘测试覆盖 F1–F12 的组合键、图标键、长按与释放，并用管道模拟启动时设备缺失和反复重新连接。真机验收时，请分别检查进入 DP-in 后再接键盘、拔插后 Fn 功能键和媒体键恢复、按住修饰键时断开后不残留按键，以及三指拖移中断后鼠标释放。

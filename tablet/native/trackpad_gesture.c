@@ -492,10 +492,7 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
     }
 }
 
-/* The keyboard's F11/F12 keys are wired as Consumer volume up/down, which
- * Android consumes and the HAL never forwards. Grab the consumer node and
- * turn those two keys into real HID F11/F12 for the Mac; other common media
- * keys are forwarded as keyboard-page usages so grabbing does not lose them. */
+/* The keyboard and consumer nodes can be re-enumerated separately. */
 static int tg_find_event_by_name(const char *want) {
     for (int i = 0; i < 32; i++) {
         char path[40];
@@ -522,6 +519,7 @@ static int tg_open_keys(const char *name, int grab) {
 }
 
 #include "trackpad_reader.h"
+#include "function_keys.h"
 
 /* The keyboard stays shared with Android. Only the consumer node is grabbed. */
 static void *tg_keyboard_thread(void *arg) {
@@ -544,23 +542,11 @@ static void *tg_keyboard_thread(void *arg) {
                 else if (ev.value == 0 && mod_counts[bit] > 0) mod_counts[bit]--;
                 continue;
             }
-            if (ev.value != 1) continue;   /* press only; report sends its own up */
-            int usage = -1;
-            if (ev.code >= KEY_F1 && ev.code <= KEY_F10)
-                usage = 0x3A + (ev.code - KEY_F1);
-            else if (ev.code == KEY_F11) usage = 0x44;
-            else if (ev.code == KEY_F12) usage = 0x45;
-            if (usage >= 0) {
-                uint16_t mods = 0;
-                if (mod_counts[0]) mods |= 0x01;
-                if (mod_counts[1]) mods |= 0x02;
-                if (mod_counts[2]) mods |= 0x04;
-                if (mod_counts[3]) mods |= 0x08;
-                __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
-                                    "fn-key code=%u -> 0x%04x", ev.code,
-                                    (unsigned)((mods << 8) | usage));
-                tg_emit_action((uint16_t)((mods << 8) | usage));
-            }
+            uint8_t mods = 0;
+            for (int i = 0; i < 4; ++i)
+                if (mod_counts[i]) mods |= (uint8_t)(1u << i);
+            uint16_t act = tg_function_action(ev.code, ev.value, 0, mods);
+            if (act) tg_emit_action(act);
         } else {
             memset(mod_counts, 0, sizeof(mod_counts));
         }
@@ -574,26 +560,9 @@ static void *tg_consumer_thread(void *arg) {
     struct input_event ev;
     for (;;) {
         if (tg_next_event(&fd, "Xiaomi Consumer", 1, &ev)) {
-            if (ev.type == EV_KEY && ev.value == 1) {
-                uint16_t act = 0;
-                switch (ev.code) {
-                    case KEY_VOLUMEDOWN:     act = 0x0081; break;  /* volume down */
-                    case KEY_VOLUMEUP:       act = 0x0080; break;  /* volume up */
-                    case KEY_MUTE:           act = 0x007F; break;
-                    case KEY_PLAYPAUSE:      act = 0x006C; break;  /* reserved -> Mac play/pause */
-                    case KEY_NEXTSONG:       act = 0x006D; break;  /* reserved -> Mac next */
-                    case KEY_PREVIOUSSONG:   act = 0x006B; break;  /* reserved -> Mac prev */
-                    case KEY_STOPCD:         act = 0x00B7; break;
-                    case KEY_BRIGHTNESSDOWN: continue;  /* Android ignores brightness keys here */
-                    case KEY_BRIGHTNESSUP:   continue;
-                    default: break;
-                }
-                if (act) {
-                    __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
-                                        "consumer key=%d -> 0x%04x", ev.code, act);
-                    tg_emit_action(act);
-                }
-            }
+            if (ev.type != EV_KEY) continue;
+            uint16_t act = tg_function_action(ev.code, ev.value, 1, 0);
+            if (act) tg_emit_action(act);
         }
     }
     return NULL;

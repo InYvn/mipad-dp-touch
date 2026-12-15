@@ -1,14 +1,7 @@
-"""Reserved-hotkey bridge for trackpad gestures.
-
-The tablet HAL cannot express Apple's Fn key over standard USB HID, so a
-right-edge two-finger swipe arrives as F13. This bridge listens for F13 and
-posts Fn+N, which is macOS's official "Show Notification Center" shortcut.
-
-Listen-only: the event is never swallowed, and a missing permission only
-disables the bridge.
-"""
+"""Tablet-only gestures, media keys and function-row shortcuts."""
 import ctypes
 import threading
+import time
 
 try:
     import Quartz as Q
@@ -21,12 +14,20 @@ F17_KEYCODE = 64
 F18_KEYCODE = 79
 N_KEYCODE = 45
 FN_FLAG = 0x00800000  # kCGEventFlagMaskSecondaryFn
+FUNCTION_CODES = (122, 120, 99, 118, 96, 97)  # kVK_F1 ... kVK_F6
+ICON_CODES = (83, 84, 85, 86, 87, 88)  # kVK_ANSI_Keypad1 ... Keypad6
+ICON_MODS = 0x001e0000  # Shift + Control + Option + Command, see function_keys.h
 
 
 class GestureBridge:
-    def __init__(self, log, accept_event):
+    def __init__(self, log, accept_event, function_key=None, fn_icons=None):
         self._log = log
         self._accept_event = accept_event
+        self._function_key = function_key
+        self._fn_icons = fn_icons
+        self._claimed = {}
+        self._last_icon = None
+        self._active = function_key is not None
         self._thread = None
         self._tap = None
         self._running = False
@@ -35,7 +36,7 @@ class GestureBridge:
 
     def start(self):
         if Q is None:
-            self._log("通知中心桥: 缺少 Quartz，跳过")
+            self._log("悬浮键盘桥: 缺少 Quartz，跳过")
             return
         if self._running:
             return
@@ -44,38 +45,90 @@ class GestureBridge:
         self._thread.start()
 
     def _run(self):
+        down = Q.CGEventMaskBit(Q.kCGEventKeyDown)
+        tap = None
+        if self._active:
+            try:
+                tap = Q.CGEventTapCreate(
+                    Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionDefault,
+                    down | Q.CGEventMaskBit(Q.kCGEventKeyUp), self._callback, None)
+            except Exception as exc:
+                self._log("功能键拦截不可用 %r" % (exc,))
         try:
-            mask = Q.CGEventMaskBit(Q.kCGEventKeyDown)
-            tap = Q.CGEventTapCreate(
-                Q.kCGSessionEventTap,
-                Q.kCGHeadInsertEventTap,
-                Q.kCGEventTapOptionListenOnly,
-                mask,
-                self._callback,
-                None,
-            )
+            if not tap:
+                # Never fire a second action if we cannot consume the original F key.
+                self._active = False
+                tap = Q.CGEventTapCreate(
+                    Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap, Q.kCGEventTapOptionListenOnly,
+                    down, self._callback, None)
         except Exception as e:
-            self._log("通知中心桥: 创建失败 %r" % (e,))
+            self._log("悬浮键盘桥: 创建失败 %r" % (e,))
             return
         if not tap:
-            self._log("通知中心桥: 需要“输入监控”或“辅助功能”权限，未启动")
+            self._log("悬浮键盘桥: 需要“输入监控”或“辅助功能”权限，未启动")
             return
         self._tap = tap
         src = Q.CFMachPortCreateRunLoopSource(None, tap, 0)
         loop = Q.CFRunLoopGetCurrent()
         Q.CFRunLoopAddSource(loop, src, Q.kCFRunLoopCommonModes)
-        self._log("通知中心桥: 已启动（F13 -> Fn+N；F16-F18 -> 媒体键）")
+        self._log("悬浮键盘桥已启动，图标功能键%s" % ("可用" if self._active else "需要辅助功能权限"))
         Q.CFRunLoopRun()
+
+    def _function_event(self, type_, code, event):
+        from dptouch_event_source import sender_id
+        sender = sender_id(event)
+        if sender <= 0:
+            return event
+        # The module emits 12 ms down/up pairs. Never replay a stale press
+        # after sleep, a lost key-up or re-enumeration of the USB service.
+        now = time.monotonic()
+        self._claimed = {k: start for k, start in self._claimed.items() if now - start < 1}
+        key = (sender, code)
+        if type_ == Q.kCGEventKeyUp:
+            if self._claimed.pop(key, None) is None:
+                return event
+            # Run once per complete press, after releasing the transport modifiers.
+            if self._accept_event(event):
+                codes = ICON_CODES if code in ICON_CODES else FUNCTION_CODES
+                number = codes.index(code) + 1
+                # Some drivers can report one semantic key on both nodes.
+                # Avoid immediately undoing a toggle, but let brightness repeat.
+                if codes is ICON_CODES and number >= 3:
+                    if (self._last_icon and key == self._last_icon[0] and
+                            now - self._last_icon[1] < 0.08):
+                        return None
+                    self._last_icon = key, now
+                self._function_key(number)
+            return None
+        if Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventAutorepeat):
+            return None if key in self._claimed else event
+        self._claimed.pop(key, None)
+        flags = Q.CGEventGetFlags(event) & ICON_MODS
+        if code in ICON_CODES:
+            if flags != ICON_MODS:
+                return event
+        elif flags or not self._fn_icons or not self._fn_icons():
+            return event
+        if not self._accept_event(event):
+            return event
+        self._claimed[key] = now
+        return None
 
     def _callback(self, proxy, type_, event, refcon):
         try:
             if type_ in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
+                self._claimed.clear()
+                self._last_icon = None
                 if self._tap:
                     Q.CGEventTapEnable(self._tap, True)
                 return event
-            if type_ != Q.kCGEventKeyDown:
+            if type_ not in (Q.kCGEventKeyDown, Q.kCGEventKeyUp):
                 return event
             code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
+            if self._active and (code in ICON_CODES or code in FUNCTION_CODES):
+                return self._function_event(type_, code, event)
+            if type_ != Q.kCGEventKeyDown:
+                return event
             if code not in (F13_KEYCODE, F16_KEYCODE, F17_KEYCODE, F18_KEYCODE):
                 return event
             if not self._accept_event(event):

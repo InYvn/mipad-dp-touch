@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import Quartz as Q
@@ -17,7 +17,9 @@ class TabletSource(unittest.TestCase):
         self.engine = SimpleNamespace(running=True, devices=[("pad", 0x2717, 0x2D05, True)])
         def accept(event):
             return source.from_tablet(event, self.engine)
-        self.bridge = keys.GestureBridge(Mock(), accept)
+        self.fn_icons = False
+        self.action = Mock()
+        self.bridge = keys.GestureBridge(Mock(), accept, self.action, lambda: self.fn_icons)
         self.bridge._media = Mock()
         self.bridge._notify_center = Mock()
         self.scroll = ScrollSmoother(Mock(), accept)
@@ -30,10 +32,96 @@ class TabletSource(unittest.TestCase):
             mocker.start()
             self.addCleanup(mocker.stop)
 
-    def key(self, sender, code, flags=0, repeat=0):
+    def key(self, sender, code, flags=0, repeat=0, up=False, consumed=False):
         event = {87: sender, Q.kCGKeyboardEventKeycode: code, "flags": flags,
                  Q.kCGKeyboardEventAutorepeat: repeat}
-        self.assertIs(self.bridge._callback(None, Q.kCGEventKeyDown, event, None), event)
+        kind = Q.kCGEventKeyUp if up else Q.kCGEventKeyDown
+        self.assertIs(self.bridge._callback(None, kind, event, None), None if consumed else event)
+
+    def test_icons_require_a_complete_matching_tablet_press(self):
+        for number, code in enumerate((83, 84, 85, 86, 87, 88), 1):
+            self.key(1, code, up=True)
+            self.key(1, code, keys.ICON_MODS | keys.FN_FLAG, consumed=True)
+            self.key(1, code, keys.ICON_MODS, repeat=1, consumed=True)
+            self.key(2, code, up=True)
+            self.assertEqual(self.action.call_count, number - 1)
+            self.key(1, code, up=True, consumed=True)
+            self.key(1, code, up=True)
+        self.assertEqual(self.action.call_args_list, [call(i) for i in range(1, 7)])
+        self.bridge._media.assert_not_called()
+        self.bridge._notify_center.assert_not_called()
+
+    def test_fn_passthrough_and_opt_in(self):
+        self.assertEqual(keys.ICON_MODS, Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskCommand |
+                         Q.kCGEventFlagMaskAlternate | Q.kCGEventFlagMaskShift)
+        for code in (122, 120, 99, 118, 96, 97):
+            self.key(1, code, keys.FN_FLAG)
+            self.key(1, code, up=True)
+        self.fn_icons = True
+        for code in keys.FUNCTION_CODES:
+            for mods in range(1, 16):
+                self.key(1, code, mods << 17)
+                self.key(1, code, up=True)
+        for code in keys.ICON_CODES:
+            for mods in range(15):
+                self.key(1, code, mods << 17)
+                self.key(1, code, up=True)
+        for code in keys.FUNCTION_CODES + keys.ICON_CODES:
+            for sender in (0, 2, 3):
+                for mods in (0, keys.ICON_MODS):
+                    self.key(sender, code, mods)
+                    self.key(sender, code, up=True)
+            self.key(1, code, repeat=1)
+        for code in (98, 100, 101, 109, 103, 111):  # standard F7..F12
+            self.key(1, code)
+            self.key(1, code, up=True)
+        self.action.assert_not_called()
+        for code in keys.FUNCTION_CODES:
+            self.key(1, code, keys.FN_FLAG, consumed=True)
+            self.key(1, code, up=True, consumed=True)
+        self.assertEqual(self.action.call_args_list, [call(i) for i in range(1, 7)])
+
+    def test_disabled_disconnected_or_expired(self):
+        code = keys.ICON_CODES[2]
+        self.key(1, code, keys.ICON_MODS, consumed=True)
+        self.engine.running = False
+        self.key(1, code, up=True, consumed=True)
+        self.key(1, code, keys.ICON_MODS)
+        self.engine.running = True
+        self.key(1, code, keys.ICON_MODS, consumed=True)
+        self.bridge._callback(None, Q.kCGEventTapDisabledByTimeout, {}, None)
+        self.key(1, code, up=True)
+        with patch.object(keys, 'time') as clock:
+            clock.monotonic.side_effect = [5.0, 7.0]
+            self.key(1, code, keys.ICON_MODS, consumed=True)
+            self.key(1, code, up=True)
+        self.engine.devices = [('unverified', 0x2717, 0x2D05, False)]
+        self.key(1, code, keys.ICON_MODS)
+        self.action.assert_not_called()
+
+    def test_duplicate_semantic_toggle_but_repeating_brightness(self):
+        with patch.object(keys, 'time') as clock:
+            for number, when in ((3, 1), (3, 1.02), (3, 1.25), (1, 2), (1, 2.02)):
+                clock.monotonic.return_value = when
+                code = keys.ICON_CODES[number - 1]
+                self.key(1, code, keys.ICON_MODS, consumed=True)
+                self.key(1, code, up=True, consumed=True)
+        self.assertEqual(self.action.call_args_list, [call(3), call(3), call(1), call(1)])
+
+    def test_listen_only_fallback_preserves_media_and_gestures(self):
+        with patch.object(Q, 'CGEventTapCreate', side_effect=[RuntimeError('denied'), None]) as create:
+            self.bridge._run()
+            self.assertEqual(create.call_args_list[-1].args[2], Q.kCGEventTapOptionListenOnly)
+        self.assertFalse(self.bridge._active)
+        self.fn_icons = True
+        for code in keys.FUNCTION_CODES + keys.ICON_CODES:
+            self.key(1, code, keys.ICON_MODS)
+            self.key(1, code)
+        self.action.assert_not_called()
+        self.key(1, keys.F13_KEYCODE)
+        self.key(1, keys.F17_KEYCODE)
+        self.bridge._notify_center.assert_called_once()
+        self.bridge._media.assert_called_once_with(2)
 
     def wheel(self, sender, continuous=False, tag=0):
         event = {87: sender, Q.kCGScrollWheelEventDeltaAxis1: 1,
