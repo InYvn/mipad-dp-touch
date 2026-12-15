@@ -95,7 +95,23 @@ def verify_preview_files(pid, mod, ctl):
             while not publish.step():
                 pass
             assert mod.D.Deck(static).sizes==paper.sizes
-            return "ink copy + draft + 3-page PDF + 2 editable whiteboard pages"
+            source = ctl.deck
+            ctl.performAction_(ctl.controls["notes"])
+            assert ctl.deck.personal and ctl.output() is source
+            ctl.deck.board.strokes = board.strokes
+            personal = Path(tmp)/"lesson.mdpnotes"
+            ctl.deck.save(personal)
+            notes = mod.Notes.Notes.load(source,personal)
+            assert notes.board.strokes and notes.source is source and not notes.dirty
+            handout = mod.Notes.Handout(notes)
+            facing = Path(tmp)/"personal.pdf"
+            job = mod.D.Export(handout,facing)
+            while not job.step():
+                pass
+            assert mod.D.Deck(facing).sizes==handout.sizes and handout.sizes!=source.sizes
+            ctl.performAction_(ctl.controls["notes"])
+            assert ctl.deck is source and not ctl.unsaved
+            return "ink copy + draft + 3-page PDF + 2 whiteboard pages + private notes + handout"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

@@ -8,6 +8,7 @@ from . import _chrome as C
 from . import _toolbar as T
 from . import document as D
 from . import focus as F
+from . import notes as Notes
 
 ACCENT = 0x6654CF
 MIN_SIZE = (650,490)
@@ -15,6 +16,7 @@ SIZE = (1080,662)
 ACTIONS = {
     "demo": ("练习稿", "ghost"), "open": ("打开 PDF…", "plain"),
     "board": ("切到白板", "plain"),
+    "notes": ("对照笔记", "plain"),
     "save": ("导出副本…", "plain"), "start": ("开始放映", "primary"),
     "prev": ("上一页", "plain"), "next": ("下一页", "plain"),
     "pages": ("跳至页面", "ghost"), "marked": ("批注索引", "plain"),
@@ -25,13 +27,15 @@ ACTIONS = {
 }
 
 
-def layout(w,h,zoom=False):
+def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None):
     top = h-68
     compact = w<790
     r = {}
     cursor = w-16
-    widths = (88,80,84,68,57) if compact else (110,100,100,79,65)
-    for key,width in zip(("start","save","open","board","demo"),widths):
+    widths = (88,84,84,78,68,57) if compact else (110,100,100,88,79,65)
+    for key,width in zip(("start","save","open","notes","board","demo"),widths):
+        if (mode=="notes" and key in ("demo","board")) or (mode=="board" and key=="notes"):
+            continue
         cursor -= width
         r[key] = cursor,h-51,width,36
         cursor -= 5 if compact else 8
@@ -86,7 +90,14 @@ def layout(w,h,zoom=False):
     r["hold"] = x,y,(bw-6)//2,bh
     r["blank"] = x+(bw-6)//2+6,y,(bw-6)//2,bh
     (bw,bh), frames = T.grid(T.MARKS, shelf[2], max_cell=68)
+    reference,ink = None,canvas
+    if mode=="notes" and not zoom:
+        if live:
+            reference = thumb
+        else:
+            reference,ink = Notes.split(canvas,note_sizes)
     return dict(controls=r,text=text,card=card,shelf=shelf,canvas=canvas,thumb=thumb,
+                reference=reference,ink=ink,mode=mode,live=live,note_sizes=note_sizes,
                 toolbar=(frames,round(shelf[0]+(shelf[2]-bw)/2),shelf[1]))
 
 
@@ -133,10 +144,11 @@ class MDPStageWorkspace(A.NSView):
         C.box(C.R(x,y,cw,ch),14,C.rgb(0x15171C if night else 0x222632))
         accent = C.rgb(0xF45E4A if ctl.live else ACCENT)
         C.box(C.R(17,h-51,36,36),11,accent)
-        C.symbol("pencil.and.outline" if ctl.deck.whiteboard else "play.rectangle",
+        C.symbol("book" if ctl.deck.personal else
+                 "pencil.and.outline" if ctl.deck.whiteboard else "play.rectangle",
                  C.R(21,h-48,28,30),20,C.rgb(0xFFFFFF))
-        first = "board" if ctl.controls["demo"].isHidden() else "demo"
-        title_end = g["controls"][first][0]-6
+        title_end = min(g["controls"][k][0] for k in ("demo","board","notes","open")
+                        if k in g["controls"] and not ctl.controls[k].isHidden())-6
         title = ("•  " if ctl.deck.dirty else "")+ctl.deck.title
         C.text(title,C.R(64,h-34,title_end-64,23),16,bold=True)
         C.text(ctl.status(),C.R(64,h-54,title_end-64,20),11.5,
@@ -145,17 +157,21 @@ class MDPStageWorkspace(A.NSView):
         upcoming = ctl.deck.index+1 < len(ctl.deck)
         caption = (f"下一页  {ctl.deck.index+2:02d}" if upcoming else
                    "加一页" if ctl.can_append() else "已到最后一页")
+        linked = bool(ctl.deck.personal and ctl.live and not ctl.focus.active)
+        if linked:
+            caption = "本页原稿"
         if ctl.focus.active:
             C.text(f"{ctl.focus.level}×",C.R(*text["factor"]),13,bold=True,mono=True,align="center")
         else:
             C.text(caption,C.R(*text["peek"]),12,bold=True)
-        if not upcoming and not ctl.focus.active:
+        if not upcoming and not ctl.focus.active and not linked:
             C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
             C.symbol("plus.rectangle" if ctl.can_append() else "checkmark.circle",
                      C.R(*g["thumb"]),28,quiet)
         C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
         if text["hint"]:
-            tip = "拖动小图定位  ·  观众看整页" if ctl.focus.active else "← → 翻页    Esc 结束放映"
+            tip = ("个人笔记不投屏" if ctl.deck.personal else
+                   "拖动小图定位  ·  观众看整页" if ctl.focus.active else "← → 翻页    Esc 结束放映")
             C.text(tip,C.R(*text["hint"]),11,color=quiet,align="center")
         if "marked" in g["controls"]:
             x,y,w,_ = g["controls"]["marked"]
@@ -169,6 +185,7 @@ class MDPStagePage(A.NSView):
     def setup(self, owner, role):
         self.owner,self.role,self.cache = owner,role,D.PageCache()
         self.setAccessibilityLabel_({"stage":"当前页，按住并移动来批注",
+                                     "reference":"本页原稿与公开批注",
                                      "audience":"观众屏", "thumb":"下一页预览"}[role])
         return self
 
@@ -177,8 +194,16 @@ class MDPStagePage(A.NSView):
         return deck.index+int(self.role=="thumb" and not self.owner.focus.active)
 
     @objc.python_method
+    def content(self):
+        if self.role=="audience":
+            return self.owner.output()
+        if self.role=="reference":
+            return self.owner.public_page()
+        return self.owner.deck
+
+    @objc.python_method
     def paper(self):
-        deck = self.owner.output() if self.role == "audience" else self.owner.deck
+        deck = self.content()
         index = self.page_index(deck)
         if index >= len(deck):
             return None
@@ -203,14 +228,15 @@ class MDPStagePage(A.NSView):
         if not area:
             return
         scale = self.window().backingScaleFactor() if self.window() else 1.
-        deck = ctl.output() if output else ctl.deck
+        deck = self.content()
         index = self.page_index(deck)
         ctx = A.NSGraphicsContext.currentContext().CGContext()
         zoom = self.role=="stage" and ctl.focus.active
         Q.CGContextSaveGState(ctx)
         try:
             Q.CGContextClipToRect(ctx,self.bounds())
-            self.cache.draw(ctx,deck,index,area,scale,live=self.role!="thumb" and deck is ctl.deck,
+            self.cache.draw(ctx,deck,index,area,scale,
+                            live=self.role=="stage" or (output and deck is ctl.public_page()),
                             viewport=tuple(self.bounds().size) if zoom else None,
                             navigating=zoom and ctl.focus.tracking)
             if self.role=="stage":

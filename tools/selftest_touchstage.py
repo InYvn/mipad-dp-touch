@@ -455,6 +455,181 @@ class NotebookTests(unittest.TestCase):
             self.assertFalse(d.board.draft)
 
 
+class FacingNotes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.path = self.root/"unshared-name.pdf"
+        self.path.write_bytes(fixture())
+        self.pdf = D.Deck(self.path)
+        self.notes = mod.Notes.Notes(self.pdf)
+        self.file = self.root/"private.mdpnotes"
+        self.mark = I.Stroke("pen",0xDD00DD,.04,((.25,.5,.8),(.75,.5,.8)))
+
+    def export(self,d,name):
+        path = self.root/name
+        job = D.Export(d,path)
+        while not job.step():
+            pass
+        return D.Deck(path)
+
+    def test_shared_cursor_independent_pages_history_and_material(self):
+        pdf,notes = self.pdf,self.notes
+        self.assertEqual(len(notes),4)
+        self.assertNotEqual(pdf.sizes,notes.sizes)
+        draw(notes,(50,32),(140,80))
+        self.assertTrue(notes.dirty and not pdf.dirty)
+        self.assertFalse(pdf.board.strokes)
+        self.assertTrue(notes.goto(2))
+        self.assertEqual(pdf.index,2)
+        draw(pdf,(39,30),(87,60))
+        self.assertTrue(pdf.dirty)
+        self.assertFalse(notes.board.strokes)
+        pdf.goto(0)
+        self.assertTrue(notes.board.strokes)
+        self.assertFalse(pdf.board.strokes)
+        self.assertEqual(notes.index,0)
+        with self.assertRaises(ValueError):
+            D.HeldPage(notes)
+        with self.assertRaises(ValueError):
+            D.Export(notes,self.root/"accident.pdf")
+        self.assertFalse((self.root/"accident.pdf").exists())
+        with self.assertRaises(ValueError):
+            mod.Notes.Notes(mod.N.Notebook())
+        pdf.exportable = False
+        with self.assertRaises(ValueError):
+            mod.Notes.Notes(pdf)
+        with self.assertRaises(ValueError):
+            mod.Notes.Handout(notes)
+
+    def test_files_bound_to_pdf_bytes_and_cannot_be_loaded_as_public_ink(self):
+        notes = self.notes
+        notes.goto(3)
+        notes.board.strokes = (self.mark,)
+        notes.save(self.file)
+        self.assertFalse(notes.dirty)
+        blob = self.file.read_bytes()
+        for part in (b"%PDF",str(self.root).encode(),self.path.name.encode(),b"/AcroForm"):
+            self.assertNotIn(part,blob)
+        self.path.rename(self.root/"renamed.pdf")
+        pdf = D.Deck(self.root/"renamed.pdf")
+        pdf.goto(2)
+        loaded = mod.Notes.Notes.load(pdf,self.file)
+        self.assertEqual(mod.T.Draft.encode(loaded.surface,loaded.boards),blob)
+        self.assertEqual((loaded.index,pdf.index),(2,2))
+        self.assertFalse(loaded.dirty)
+        self.path.write_bytes(fixture(crop="25 50 260 164"))
+        another = D.Deck(self.path)
+        self.assertEqual(len(another),len(pdf))
+        with self.assertRaisesRegex(ValueError,"当前 PDF"):
+            mod.Notes.Notes.load(another,self.file)
+        for suffix,reader in ((".mdpink",lambda path:mod.T.Draft.load(path,pdf.surface)),
+                              (".mdpboard",mod.N.Notebook.load)):
+            path = self.file.with_suffix(suffix)
+            path.write_bytes(blob)
+            with self.assertRaises(ValueError):
+                reader(path)
+        self.file.write_bytes(blob[:-5])
+        with self.assertRaises(ValueError):
+            mod.Notes.Notes.load(pdf,self.file)
+        with self.assertRaisesRegex(ValueError,"已更改"):
+            loaded.save(self.file)
+        self.assertEqual(self.file.read_bytes(),blob[:-5])
+        self.assertEqual(mod.T.Draft.encode(loaded.surface,loaded.boards),blob)
+
+    def test_blank_notes_reopen_and_public_ink_never_misread(self):
+        self.notes.save(self.file)
+        self.assertFalse(mod.Notes.Notes.load(self.pdf,self.file).board.strokes)
+        draw(self.pdf,(40,30),(80,65))
+        self.file.write_bytes(mod.T.Draft.encode(self.pdf.surface,self.pdf.boards))
+        with self.assertRaises(ValueError):
+            mod.Notes.Notes.load(self.pdf,self.file)
+        for name in ("hard","soft"):
+            dest = self.root/(name+".mdpnotes")
+            if name=="soft":
+                dest.symlink_to(self.path)
+            else:
+                dest.hardlink_to(self.path)
+            with self.assertRaises(ValueError):
+                self.notes.save(dest)
+        self.assertEqual(self.path.read_bytes(),fixture())
+
+    def test_static_handout_draws_both_sides_with_frozen_ink(self):
+        public = I.Stroke("pen",0x009933,.065,((.25,.25,.75),(.75,.25,.75)))
+        for a,b in zip(self.pdf.boards,self.notes.boards):
+            a.strokes = (public,)
+            b.strokes = (self.mark,)
+        combined = mod.Notes.Handout(self.notes)
+        # Start a revision after the job is built. Neither export may pick it up.
+        self.notes.boards[1].strokes = ()
+        doc = self.export(combined,"personal.pdf")
+        self.assertEqual(doc.sizes,combined.sizes)
+        self.assertTrue(self.pdf.dirty and self.notes.dirty)
+        regular = self.export(self.pdf,"normal.pdf")
+        self.assertFalse(self.pdf.dirty)
+        self.assertTrue(self.notes.dirty)
+        for i,(shape,left,right) in enumerate(combined.columns):
+            self.assertLess(left[0]+left[2],right[0])
+            self.assertLessEqual(right[0]+right[2],shape[0])
+            pixel = raster(doc,i)
+            def center(box,ratio):
+                return pixel(int(box[0]+.5*box[2]),int(box[1]+ratio*box[3]))
+            r,g,b = center(right,.5)
+            self.assertTrue(r>165 and b>165 and g<70,(r,g,b))
+            r,g,b = center(left,.25)
+            self.assertTrue(g>95 and r<60 and b<95,(r,g,b))
+            w,h = regular.sizes[i]
+            ref = raster(regular,i)
+            r,g,b = ref(int(w/2),int(h/2))
+            self.assertFalse(r>165 and b>165 and g<70,(r,g,b))
+            self.assertEqual(regular.sizes[i],self.pdf.sizes[i])
+
+    def test_interrupted_personal_export_preserves_existing_files(self):
+        self.notes.board.strokes = (self.mark,)
+        p = self.root/"out.pdf"
+        p.write_bytes(b"existing")
+        job = D.Export(mod.Notes.Handout(self.notes),p)
+        self.assertFalse(job.step())
+        job.cancel()
+        self.assertFalse(job.temp.exists())
+        self.assertEqual(p.read_bytes(),b"existing")
+        self.assertTrue(self.notes.dirty)
+        with self.assertRaises(ValueError):
+            D.Export(mod.Notes.Handout(self.notes),self.path)
+
+    def test_fit_notes_to_the_actual_pages_and_available_canvas(self):
+        for w,h,horizontal,vertical in ((744,1080,True,False),(1220,714,False,False),
+                                        (720,1580,True,True)):
+            for sizes,stacked in ((((16,9),(4,3)),horizontal),(((210,297),(3,4)),vertical)):
+                g = mod.V.layout(w,h,mode="notes",note_sizes=sizes)
+                paper,notes = g["reference"],g["ink"]
+                self.assertEqual(paper[1]>notes[1],stacked,(w,h,sizes))
+                self.assertEqual(paper[0]<notes[0],not stacked,(w,h,sizes))
+
+    def test_portrait_and_landscape_layouts_have_disjoint_pages(self):
+        for w in (650,720,789,790,829,830,1080,1408,1704):
+            for h in (490,523,581,680,950,1580):
+                for live in (False,True):
+                    for zoom in (False,True):
+                        g = mod.V.layout(w,h,zoom,mode="notes",live=live)
+                        self.assertNotIn("board",g["controls"])
+                        self.assertIn("notes",g["controls"])
+                        def overlaps(a,b):
+                            return all(min(a[i]+a[i+2],b[i]+b[i+2])>max(a[i],b[i]) for i in (0,1))
+                        if zoom:
+                            self.assertIsNone(g["reference"])
+                        else:
+                            self.assertFalse(overlaps(g["reference"],g["ink"]))
+                            if live:
+                                self.assertEqual(g["reference"],g["thumb"])
+                        for box in [g["ink"],g["reference"]]:
+                            if box:
+                                self.assertGreater(min(box[2:]),50)
+                                for btn in g["controls"].values():
+                                    self.assertFalse(overlaps(box,btn))
+
+
 class Policy(unittest.TestCase):
     def test_focus_map_covers_only_visible_pixels_and_preserves_aspect(self):
         rng = random.Random(24172)
@@ -544,8 +719,15 @@ class Policy(unittest.TestCase):
                 return win
             ctl.win = panel((-1480,120,1080,710))
             original = ctl.win.frame()
+            ctl.deck = source = D.Deck()
+            def relocate(frame,display):
+                if frame == original and ctl.notes is not None:
+                    self.assertIs(ctl.deck,source)
+                    ctl.win.displayIfNeeded.assert_called_once()
+                ctl.win.frame.return_value = frame
+            ctl.win.setFrame_display_.side_effect = relocate
             ctl.screen = panel((0,0,640,360))
-            ctl.audience,ctl.thumb,ctl.stage,ctl.bar = Mock(),Mock(),Mock(),Mock()
+            ctl.audience,ctl.thumb,ctl.stage,ctl.bar,ctl.reference = (Mock() for _ in range(5))
             ctl.layout = LAYOUT
             calls.enter_context(patch.object(mod.MDPTouchStage,"arrange"))
             calls.enter_context(patch.object(mod.MDPTouchStage,"refresh"))
@@ -557,6 +739,7 @@ class Policy(unittest.TestCase):
             ctl.screen.orderFrontRegardless.assert_not_called()
             for index in (0,1):
                 ask.return_value = index
+                ctl.win.displayIfNeeded.reset_mock()
                 ctl.start()
                 self.assertTrue(ctl.located())
                 presenter,target = S.pair(LAYOUT,bool(index))
@@ -565,9 +748,14 @@ class Policy(unittest.TestCase):
                 self.assertEqual(ctl.reverse,bool(index))
                 ctl.screen.setAlphaValue_.assert_called_with(1.)
                 self.assertTrue(ctl.clock.running)
+                ctl.switch_notes()
+                self.assertIs(ctl.deck,ctl.notes)
+                self.assertIs(ctl.output(),source)
                 ctl.stop()
+                self.assertIs(ctl.deck,source)
                 self.assertFalse(ctl.clock.running or ctl.live or ctl.observing)
                 self.assertEqual(ctl.win.frame(),original)
+            ctl.notes = None
             layout.side_effect = [LAYOUT,None]
             ctl.start()
             self.assertFalse(ctl.live)

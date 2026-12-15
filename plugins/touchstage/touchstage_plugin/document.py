@@ -76,6 +76,7 @@ def _allow_export(doc):
 
 class Deck:
     whiteboard = False
+    personal = False
 
     def __init__(self, path=DEMO):
         self.path = Path(path).resolve()
@@ -309,6 +310,8 @@ def _normalize_copy(path, count):
 
 class Export:
     def __init__(self, deck, path):
+        if getattr(deck,"personal",False):
+            raise ValueError("请使用单独的对照导出。")
         if not deck.exportable:
             raise ValueError("含表单、签名或受限制的 PDF 不支持导出。")
         self.deck = deck

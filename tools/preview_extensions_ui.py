@@ -749,6 +749,141 @@ def stage(base, out, suffix):
     print("PASS","TouchStage",suffix)
 
 
+def personal_notes(base, out, suffix):
+    """Use real AppKit drawing with separate, hidden presenter and output views."""
+    mod = plugin("touchstage",base)
+    ctl = mod.create()
+    sample = Path(__file__).resolve().parents[1]/"assets/plugin-previews/沿海笔记.mdpnotes"
+
+    def event(x,y):
+        e = Mock()
+        u,v,w,h = ctl.stage.paper()
+        e.locationInWindow.return_value = ctl.stage.convertPoint_toView_(A.NSMakePoint(u+w*x,v+h*y),None)
+        e.subtype.return_value = 0
+        return e
+
+    def audience():
+        rep = render(ctl.audience,None,"public")
+        return bytes(rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{}))
+
+    def resize(size):
+        ctl.win.setContentSize_(A.NSMakeSize(*size))
+        ctl.arrange()
+        validate_buttons(b,ctl.view)
+        visible = [v for v in (ctl.stage,ctl.thumb,ctl.reference) if not v.isHidden()]
+        for i,v in enumerate(visible):
+            assert A.NSContainsRect(ctl.view.bounds(),v.frame())
+            for control in (*visible[:i],*b.values()):
+                if not control.isHidden():
+                    assert not A.NSIntersectsRect(v.frame(),control.frame()), (v.frame(),control.frame())
+
+    with patch.object(SDK,"dp_layout",return_value=LAYOUT), \
+            patch.object(mod.C,"alert",return_value=2) as alert, \
+            patch.object(mod.Paint,"save_location",return_value=None) as save, \
+            patch.object(A,"NSOpenPanel") as panel, \
+            patch.object(mod.MDPTouchStage,"located",return_value=True):
+        try:
+            ctl.build()
+            ctl.tick()
+            ctl.screen.setFrame_display_(A.NSMakeRect(0,0,800,450),False)
+            b = {**ctl.bar.buttons,**ctl.controls}
+            pdf = ctl.deck
+            click(b["notes"])
+            assert ctl.deck.personal and ctl.output() is pdf
+            assert b["board"].isHidden() and b["demo"].isHidden()
+            p = panel.openPanel.return_value
+            p.runModal.return_value = A.NSModalResponseOK
+            p.URL.return_value = A.NSURL.fileURLWithPath_(str(sample))
+            click(b["open"])
+            notes = ctl.notes
+            assert ctl.reference.content() is pdf and ctl.stage.content() is notes
+            assert not ctl.unsaved and [len(bd.strokes) for bd in notes.boards]==[42,21,21]
+            for size in (mod.V.MIN_SIZE,(808,530),(744,1080),(1220,714)):
+                resize(size)
+                if size[0]==744:
+                    render(ctl.view,out,"touchstageNotesVertical"+suffix)
+            render(ctl.view,out,"touchstageNotes"+suffix)
+            click(b["start"])
+            assert "个人笔记" in alert.call_args.args[1] and not ctl.live
+            click(b["notes"])
+            assert ctl.deck is pdf and not pdf.board.strokes
+            # Keep one public mark. Only that layer may accompany the PDF.
+            ctl.input("begin",event(.26,.308))
+            ctl.input("move",event(.325,.299))
+            ctl.input("end",event(.325,.299))
+            assert pdf.dirty
+            public = pdf.snapshot()
+            ctl.live = LAYOUT
+            ctl.refresh()
+            original = audience()
+            click(b["notes"])
+            assert ctl.thumb.isHidden() and ctl.reference.content() is pdf
+            assert ctl.output() is pdf and original==audience()
+            assert not any(b[k].isEnabled() for k in ("open","save","draft"))
+            resize((1120,725))
+            render(ctl.view,out,"touchstageNotesLive"+suffix)
+            for key in ("laser","spot","pen"):
+                click(b[key])
+                ctl.input("begin",event(.43,.52))
+                ctl.input("move",event(.54,.58))
+                with patch.object(SDK,"pen_pressure",return_value=.7):
+                    ctl.input("pressure",event(.54,.58))
+                assert audience()==original, key
+                ctl.input("end",event(.54,.58))
+                assert audience()==original and pdf.snapshot()==public
+            assert notes.dirty and len(notes.board.strokes)==43
+            click(b["focus"])
+            resize(mod.V.MIN_SIZE)
+            assert ctl.reference.isHidden() and not ctl.thumb.isHidden()
+            assert audience()==original
+            click(b["focus"])
+            click(b["hold"])
+            click(b["next"])
+            assert ctl.deck.index==pdf.index==1 and ctl.output().index==0
+            assert audience()==original
+            click(b["blank"])
+            black = audience()
+            assert black!=original
+            click(b["blank"])
+            assert audience()==original
+            click(b["hold"])
+            assert ctl.output() is pdf and audience() not in (original,black)
+            click(b["start"])
+            assert ctl.deck is pdf and not ctl.live and ctl.notes is notes
+            click(b["notes"])
+            click(b["prev"])
+            assert ctl.deck is notes and notes.dirty and notes.index==pdf.index==0
+            save.return_value = str(Path(base)/("handout-"+suffix+".pdf"))
+            click(b["save"])
+            assert "个人笔记" in save.call_args.args[2] and ctl.job
+            for _ in range(len(notes)):
+                ctl.writePage_(ctl.writer)
+            assert not ctl.job and notes.dirty and pdf.dirty
+            assert len(mod.D.Deck(save.return_value))==len(notes)
+            click(b["open"])  # cancel replacement of edited notes
+            assert ctl.deck is notes and notes.dirty
+            click(b["notes"])
+            ctl.open_doc(True)
+            assert ctl.deck is pdf and ctl.notes is notes and "个人笔记" in alert.call_args.args[0]
+            click(b["notes"])
+            save.return_value = str(Path(base)/("local-"+suffix+".mdpnotes"))
+            click(b["draft"])
+            assert not notes.dirty and pdf.dirty and pdf.snapshot()==public
+            assert len(mod.Notes.Notes.load(pdf,save.return_value).board.strokes)==43
+            ctl.suspend("display")
+            assert ctl.deck is pdf and ctl.notes is notes and not ctl.is_visible
+            click(b["notes"])
+            ctl.live = LAYOUT
+            ctl.suspend("sleep")
+            assert ctl.deck is pdf and not ctl.live and not ctl.is_visible
+            alert.return_value = 1
+            ctl.open_doc(True)
+            assert ctl.deck is not pdf and ctl.notes is None and not ctl.unsaved
+        finally:
+            ctl.close()
+    print("PASS","TouchStage","notes + private audience pixels",suffix)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path)
@@ -760,6 +895,7 @@ def main():
             port(base, args.out, title)
             ink(base, args.out, title)
             stage(base, args.out, title)
+            personal_notes(base, args.out, title)
 
 
 if __name__ == "__main__":
