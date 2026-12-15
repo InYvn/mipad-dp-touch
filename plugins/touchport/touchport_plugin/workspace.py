@@ -73,6 +73,14 @@ def tiles(work,count):
     raise L.Refused("最多可选 4 个不同的应用。")
 
 
+def overlap(preview):
+    for i,(side,a) in enumerate(preview):
+        for other,b in preview[:i]:
+            if side==other and all(a[j]<b[j]+b[j+2] and b[j]<a[j]+a[j+2] for j in (0,1)):
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class Member:
     bundle: str

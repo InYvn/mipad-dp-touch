@@ -113,7 +113,7 @@ class Library:
                 f.flush()
                 os.fsync(f.fileno())
             if _read(self.path)!=self.raw:
-                raise Refused("文件已在其他地方更改，重新打开插件后再试。")
+                raise Refused("文件已在其他地方更改，请重启 App 后再试。")
             os.replace(tmp,self.path)
             tmp = None
             self.plans,self.raw = plans,raw

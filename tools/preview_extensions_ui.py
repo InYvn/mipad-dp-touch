@@ -42,7 +42,7 @@ def validate_buttons(controls, view):
 
 def port(base, out, suffix):
     mod = plugin("touchport", base)
-    process = mod.W.App(771, 173., "预览")
+    process = mod.W.App(771, 173., "预览","org.example.Preview")
     window = Mock(app=process)
     window.read.return_value = (16, 66, 1240, 712)
     def put(attr, data):
@@ -73,7 +73,7 @@ def port(base, out, suffix):
             assert window.read() == (16, 66, 1240, 712) and not ctl.history
             click(b["pair"])
             assert ctl.paired and not b["columns"].isEnabled()
-            second = mod.W.App(773,181.,"备忘录")
+            second = mod.W.App(773,181.,"备忘录","org.example.Notes")
             ctl.picking_second = True
             ctl.offerings = [None,second]
             ctl.choose_(Mock(tag=lambda:1))
@@ -101,14 +101,16 @@ def port(base, out, suffix):
                 ctl.advance_(ctl.timer)
             assert not ctl.history
             assert window.read()==(16,66,1240,712) and other.read()==(30,70,840,620)
+            port_workspaces(mod,ctl,base,{process:window,second:other},out,suffix)
+            select.reset_mock()
             click(b["single"])
             validate_buttons(b,ctl.view)
             ctl.selected = None
             ctl.refresh(LAYOUT,process)
-            assert select.call_count==3
             front.return_value = mod.W.App(772, 183., "新应用")
             click(b["right"])
-            assert select.call_count == 3 and not ctl.task
+            select.assert_not_called()
+            assert not ctl.task
             layout.return_value = dict(LAYOUT, mirrored=True)
             ctl.tick()
             assert not b["left"].isEnabled()
@@ -117,6 +119,122 @@ def port(base, out, suffix):
         finally:
             ctl.close()
     print("PASS", "TouchPort", suffix)
+
+
+def port_workspaces(mod,ctl,base,windows,out,suffix):
+    b,desk = ctl.controls,ctl.desk
+    preview,notes = windows
+    third = mod.W.App(774,182.,"Safari 浏览器","org.example.Safari")
+    fourth = mod.W.App(775,183.,"访达","org.example.Finder")
+    def synthetic(app,rect):
+        target = Mock(app=app)
+        target.read.return_value = rect
+        def assign(attr,data):
+            prev = target.read.return_value
+            target.read.return_value = prev[:2]+data if attr=="size" else data+prev[2:]
+        target.write.side_effect = assign
+        return target
+    windows[third] = synthetic(third,(-1600,-30,860,600))
+    windows[fourth] = synthetic(fourth,(-710,80,610,650))
+    before = [w.read() for w in windows.values()]
+    for w in windows.values():
+        w.write.reset_mock()
+    def finish():
+        for _ in range(35):
+            ctl.advance_(ctl.timer)
+        assert not ctl.task and not ctl.timer, ctl.message
+    with tempfile.TemporaryDirectory(dir=base) as data, \
+            patch.object(SDK,"data_dir",return_value=data), \
+            patch.object(mod.W,"choices",return_value=list(windows)) as choices, \
+            patch.object(mod.W,"Window",side_effect=windows.__getitem__) as bind, \
+            patch.object(desk,"menu") as pick, patch.object(mod.WV,"_prompt",return_value="资料与笔记"), \
+            patch.object(mod.C,"alert",return_value=0) as alert:
+        click(b["workspace"])
+        validate_buttons(b,ctl.view)
+        render(ctl.view,out,"touchportEmpty"+suffix)
+        assert not b["apply"].isEnabled() and not b["save"].isEnabled()
+        assert desk.options==(notes,preview)
+        pick.return_value = desk.options
+        click(b["add"])
+        assert len(desk.plan.members)==2 and desk.dirty and ctl.unsaved
+        click(b["new"])
+        assert desk.dirty and alert.call_count==1
+        for app in (third,fourth):
+            pick.return_value = (app,)
+            click(b["add"])
+        click(b["tile"])
+        assert len(desk.plan.members)==4 and not b["add"].isEnabled()
+        click(b["save"])
+        assert desk.name=="资料与笔记" and not ctl.unsaved and not b["save"].isEnabled(),ctl.message
+        validate_buttons(b,ctl.view)
+        render(ctl.view,out,"touchportSpace"+suffix)
+        assert all(not w.write.called for w in windows.values())
+        choices.reset_mock()
+        bind.reset_mock()
+        def drag(target):
+            orig = next(r for _,r in mod.WV.diagram(18,"mac",desk.areas["mac"],desk.preview)[1])
+            start = A.NSMakePoint(A.NSMidX(orig),A.NSMidY(orig))
+            def event(position):
+                return Mock(locationInWindow=lambda:ctl.view.convertPoint_toView_(position,None))
+            ctl.view.mouseDown_(event(start))
+            assert desk.drag==0
+            ctl.view.mouseDragged_(event(target))
+            if desk.hover:
+                render(ctl.view,out,"touchportDrag"+suffix)
+            ctl.view.mouseUp_(event(target))
+        drag(A.NSMakePoint(215,20))
+        assert not desk.dirty
+        drag(A.NSMakePoint(304,396))
+        assert desk.plan.members[0].side=="tablet" and desk.dirty
+        pick.return_value = "side"
+        click(b["entry0"])
+        assert not desk.dirty
+        ctl.tick()
+        ctl.tick()
+        click(b["new"])
+        assert not desk.name and not desk.plan.members
+        pick.return_value = "资料与笔记"
+        click(b["plans"])
+        assert len(desk.plan.members)==4
+        choices.assert_not_called()
+        bind.assert_not_called()
+        click(b["apply"])
+        assert ctl.task and not b["tile"].isEnabled() and not b["apply"].isEnabled()
+        finish()
+        assert len(ctl.history)==1 and len(ctl.history[0].records)==4,ctl.message
+        for app,(_,rect) in zip((notes,preview,third,fourth),desk.preview):
+            assert windows[app].read()==rect
+        click(b["gather"])
+        assert not b["save"].isEnabled()
+        validate_buttons(b,ctl.view)
+        render(ctl.view,out,"touchportGather"+suffix)
+        click(b["apply"])
+        finish()
+        assert all(w.read()[0]>=0 for w in windows.values()) and len(ctl.history)==2
+        for _ in range(2):
+            click(b["undo"])
+            finish()
+        assert not ctl.history and [w.read() for w in windows.values()]==before
+        click(b["gather"])
+        click(b["tile"])
+        pick.return_value = "side"
+        click(b["entry1"])
+        assert desk.plan.members[1].side=="tablet"
+        pick.return_value = "left"
+        click(b["entry1"])
+        assert desk.plan.members[1].box=="left"
+        pick.return_value = "capture"
+        click(b["entry1"])
+        assert desk.plan.members[1].side=="mac"
+        click(b["remove3"])
+        assert len(desk.plan.members)==3 and desk.dirty
+        pick.return_value = "delete"
+        click(b["more"])
+        assert desk.name=="资料与笔记"
+        alert.return_value=1
+        click(b["more"])
+        assert not desk.name and not mod.Library(data).plans
+        assert not ctl.is_visible
 
 
 def ink_example(ctl,mod,out,suffix):

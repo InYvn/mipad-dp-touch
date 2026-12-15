@@ -15,7 +15,15 @@ def verify_preview_files(pid, mod, ctl):
         work = (-1024,35,1024,701)
         first,second = mod.L.split(work,vertical=True)
         assert first[1]+first[3]+8==second[1] and second[1]+second[3]==736
-        return "two-window geometry"
+        with TemporaryDirectory(prefix="mipad-workspace-check-") as tmp:
+            plan = mod.Space.Plan((mod.Space.Member("demo.reader","资料","tablet","fit"),
+                                   mod.Space.Member("demo.notes","笔记","mac","left")),True)
+            book = mod.Library(tmp)
+            book.save("练习",plan)
+            assert mod.Library(tmp).plans=={"练习":plan}
+            book.delete("练习")
+            assert not mod.Library(tmp).plans
+        return "two-window geometry + saved workspace round trip"
     if pid not in ("touchink","touchstage"):
         return ""
     pen = mod.I.Pen()

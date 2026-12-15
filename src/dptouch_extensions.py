@@ -64,18 +64,18 @@ def may_quit(app):
                if getattr(controllers.get(m["id"]), "unsaved", False) is True]
     if not unsaved:
         return True
-    return app._ask("还有未导出的批注",
-                    "、".join(unsaved) + "的批注只保留在本次运行中。退出会清除批注并取消正在进行的导出。"
-                    "如需保留，请返回插件导出。",
+    return app._ask("插件里还有未保存的内容",
+                    "、".join(unsaved) + "还有更改。退出会丢弃未保存的内容，并取消正在进行的导出。"
+                    "如需保留，请返回插件保存。",
                     ["返回", "放弃并退出"]) == 1
 
 
 def may_uninstall(app, meta):
-    """The three previews retain only in-memory sessions. Exports are independent."""
+    """Exports and explicitly saved plugin data are independent of installed code."""
     ctl = getattr(app,"_plug_ctls",{}).get(meta["id"])
     note = "将移除插件程序并结束本次会话。已导出的文件不受影响。"
     if meta["id"] == "touchport":
-        note = "将移除插件并清空撤回记录。已投送的窗口会保留在当前位置。"
+        note = "将移除插件并清空撤回记录和未保存的调整。已保存的工作区留在本机，窗口位置不变。"
     elif getattr(ctl, "unsaved", False) is True:
         note = "有未导出的批注。卸载将清除这些批注并取消正在进行的导出。已导出的文件不受影响。"
     return app._ask("卸载%s？" % meta["name"],note,["取消","卸载"]) == 1
