@@ -28,6 +28,7 @@ import Quartz  # Register CGColorRef and CALayer metadata before AppKit builds a
 import dptouch_preferences as PR
 import dptouch_settings_art as ART
 import dptouch_display_ui as DISPLAY_UI
+import dptouch_scale_ui as SCALE
 import dptouch_gesture_guide as GUIDE
 import dptouch_pen_settings as PEN
 import dptouch_panel_settings as PANEL
@@ -1753,6 +1754,8 @@ class SettingsWindow(_Pane):
             return          # 品牌动画在播: 重建会把动画打断并直接跳到终态
         if self.page != "keyboard":
             self.stopIconCheck_(None)
+        if self.page != "display":
+            SCALE.close(self)
         v = self.win.contentView()
         # Theme changes and live updates rebuild the native views. Preserve a
         # top-relative position on the same page even when its height changes.
@@ -3322,12 +3325,13 @@ class SettingsWindow(_Pane):
             return                      # 引导覆盖整窗时没有可刷新的设置控件
         if self.win is None:
             return
-        # 高级选项是独立小窗: 它自己判可见性 (主窗口关着、它开着的时候也得刷)
+        # 子窗口按可见性刷新，避免使用早先连接的平板档位。
         try:
+            SCALE.check(self)
             if self.adv is not None:
                 self.adv.refresh()
         except Exception as e:
-            self.app.log("高级选项窗口刷新失败: %r" % (e,))
+            self.app.log("设置子窗口刷新失败: %r" % (e,))
         if not force and not self.win.isVisible():
             return
         try:
@@ -3700,6 +3704,7 @@ class SettingsWindow(_Pane):
         self.c["disp"] = table
         self._disp_sig = None
         for key, title, x, width, action in (("mode_scan", "重新扫描", 20, 108, "onDispRescan:"),
+                                            ("mode_compare", "档位对照…", 139, 112, "onCompareModes:"),
                                             ("mode_cancel", "取消", 340, 90, "onModeCancel:"),
                                             ("mode_apply", "应用", 450, 90, "onModeApply:")):
             button = _button(title, NSMakeRect(x, 19, width, 30), self, action,
@@ -3709,6 +3714,15 @@ class SettingsWindow(_Pane):
         self.c["mode_apply"].setKeyEquivalent_("\r")
         self.c["mode_cancel"].setKeyEquivalent_("\x1b")
         self.c["mode_apply"].setEnabled_(False)
+
+    def onCompareModes_(self, sender):
+        preferred = None
+        if sender is self.c.get("mode_compare"):
+            i = self.c["disp"].indexOfSelectedItem()
+            opts = self.app._disp_opts
+            if 0 <= i < len(opts) and self._disp_sig == self._mode_signature():
+                preferred = opts[i]
+        SCALE.open_panel(self,preferred)
 
     def onModePanel_(self, sender):
         if self.app.mirror_preview.busy:
@@ -3730,7 +3744,9 @@ class SettingsWindow(_Pane):
     def onModeSelection_(self, sender):
         index = self.c["disp"].indexOfSelectedItem()
         opts = list(getattr(self.app, "_disp_opts", []) or [])
-        valid = getattr(self.app, "_disp_tgt", None) is not None and 0 <= index < len(opts)
+        valid = (getattr(self.app, "_disp_tgt", None) is not None and 0 <= index < len(opts)
+                 and self.c["disp"].isEnabled() and not self.app.mirror_preview.busy
+                 and self._disp_sig == self._mode_signature())
         pending = valid and index != getattr(self, "_mode_current_index", -1)
         self.c["mode_apply"].setEnabled_(pending)
         self.c["mode_status"].setStringValue_(
@@ -3738,15 +3754,29 @@ class SettingsWindow(_Pane):
             if valid else "未识别到平板屏；不会改变任何显示设置")
 
     def onModeApply_(self, sender):
-        if not self.c["mode_apply"].isEnabled():
+        if sender is not self.c.get("mode_apply") or not sender.isEnabled():
             return
         requested = self.c["disp"].indexOfSelectedItem()
+        signature = self._disp_sig
+        self.app._sync_display(force=True)
+        self._sync_display()
+        if (not sender.isEnabled() or requested < 0 or signature != self._disp_sig or
+                requested != self.c["disp"].indexOfSelectedItem()):
+            self.c["mode_status"].setStringValue_("档位或连接已变化，请核对后再选择")
+            return
         self.c["mode_status"].setStringValue_("正在应用…")
         self.onDisp_(self.c["disp"])
         self._sync_display()
         self.onModeSelection_(self.c["disp"])
         if requested != getattr(self, "_mode_current_index", -1):
             self.c["mode_status"].setStringValue_("未应用 · 当前档位未改变；可以重试或取消")
+
+    @objc.python_method
+    def _mode_signature(self):
+        import dptouch_display as DP
+        target = getattr(self.app, "_disp_tgt", None) or {}
+        return (tuple(target.get(k) for k in ("id","vendor","model","serial","rotation","mirrored")),
+                tuple(DP.mode_key(m) for m in (getattr(self.app, "_disp_opts", None) or [])))
 
     @objc.python_method
     def _sync_display(self):
@@ -3761,7 +3791,7 @@ class SettingsWindow(_Pane):
         has_popup = "disp" in self.c
         opts = list(getattr(self.app, "_disp_opts", []) or [])
         tgt = getattr(self.app, "_disp_tgt", None)
-        sig = (tgt.get("id") if tgt else None, tuple(DP.mode_key(o) for o in opts))
+        sig = self._mode_signature()
         target = getattr(getattr(self.app, "engine", None), "target", {}) or {}
         if self.app.mirror_preview.busy:
             if has_popup:
@@ -3815,8 +3845,9 @@ class SettingsWindow(_Pane):
         self._disp_name = tgt.get("name") or ""
         if not has_popup:
             return
-        self.c["disp_summary"].setStringValue_("%s × %s · %s · %s Hz" %
-            (cur["w"], cur["h"], "HiDPI" if cur.get("hidpi") else "标准", cur.get("hz", "—")))
+        rate = "%g Hz" % cur["hz"] if cur.get("hz") else "刷新率未知"
+        self.c["disp_summary"].setStringValue_("%s × %s · %s · %s" %
+            (cur["w"], cur["h"], "HiDPI" if cur.get("hidpi") else "标准", rate))
         self.c["mode_change"].setEnabled_(bool(opts))
         self.c["disp"].setEnabled_(bool(opts))
         changed = sig != self._disp_sig
@@ -4154,9 +4185,10 @@ class SettingsWindow(_Pane):
         self.refresh(force=True)
 
     def onDisp_(self, sender):
-        if self._syncing:
+        if (self._syncing or sender is not self.c.get("disp") or sender.indexOfSelectedItem()<0
+                or not sender.isEnabled() or self._disp_sig!=self._mode_signature()):
             return
-        self.app.apply_display_index(max(0, sender.indexOfSelectedItem()))
+        self.app.apply_display_index(sender.indexOfSelectedItem())
         self.refresh(force=True)
 
     def onDispRescan_(self, sender):

@@ -933,6 +933,21 @@ def verify_native_controls(app, report):
         app._disp_opts = [dict(current), dict(current, hz=120),
                           dict(w=1280,h=800,pw=2560,ph=1600,hz=60,hidpi=True)]
         with patch.object(app, '_sync_display'), patch.object(DP,'current',side_effect=lambda _:dict(current)), patch.object(DP,'panel_native',return_value=(3408,2272)), patch.object(app,'apply_display_index') as apply:
+            with patch.object(UI.SCALE, "open_panel") as compare:
+                fire(win.c["scale_compare"])
+                compare.assert_called_once_with(win,None)
+            board = UI.SCALE.MDPScaleComparison.alloc().init().configure(win)
+            board.prepare(None)
+            assert board.example and not board.buttons["apply"].isEnabled()
+            for idx in range(3):
+                fire(board.buttons["s"+str(idx)])
+                assert board.scene==idx
+                rep = board.root.bitmapImageRepForCachingDisplayInRect_(board.root.bounds())
+                board.root.cacheDisplayInRect_toBitmapImageRep_(board.root.bounds(),rep)
+                assert rep and rep.pixelsWide()>=UI.SCALE.W
+            assert not board.win.isVisible() and not UI.check_layout(board.root)
+            board.hide()
+            report("分辨率档位对照 AppKit 阅读、表格与点按示例通过 · 未切换档位")
             fire(win.c['mode_change'])
             assert win.mode_panel.isVisible()
             assert '1704 × 1136' in win.c['disp_summary'].stringValue()
@@ -943,6 +958,9 @@ def verify_native_controls(app, report):
             assert apply.call_count == 0
             assert win.c['mode_apply'].isEnabled()
             assert '待应用' in win.c['mode_status'].stringValue()
+            with patch.object(UI.SCALE, "open_panel") as compare:
+                fire(win.c["mode_compare"])
+                compare.assert_called_once_with(win,app._disp_opts[1])
             win._sync_display()
             assert win.c['disp'].indexOfSelectedItem() == 1
             fire(win.c['mode_apply'])
