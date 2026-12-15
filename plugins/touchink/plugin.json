@@ -1,0 +1,18 @@
+{
+  "id": "touchink",
+  "name": "屏幕批注",
+  "brand": "TouchInk",
+  "entry": "touchink_plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.4.1",
+  "symbol": "pencil.tip",
+  "blurb": "在平板画面上标记重点，切换穿透继续操作，可导出透明笔迹。",
+  "access": "仅在你打开后覆盖平板的可用画面。无需截屏，批注保存在内存中，只有手动导出才写入文件。",
+  "shared": [
+    "_chrome.py",
+    "_ink.py",
+    "_paint.py",
+    "_toolbar.py"
+  ]
+}

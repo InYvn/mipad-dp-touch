@@ -83,6 +83,71 @@ def port(base, out, suffix):
     print("PASS", "TouchPort", suffix)
 
 
+def ink(base, out, suffix):
+    mod = plugin("touchink", base)
+    ctl = mod.create()
+    with patch.object(SDK, "dp_layout", return_value=LAYOUT) as layout, \
+            patch.object(mod.C, "alert", return_value=1) as alert, \
+            patch.object(mod.Paint, "save_location", return_value=None) as save:
+        try:
+            ctl.build()
+            ctl.layout = ctl.saved_layout = LAYOUT
+            assert not ctl.is_visible
+            controls = ctl.bar.buttons
+            for width in (600, 960):
+                ctl.place(dict(visible=(0,0,width,540)), resize=True)
+                validate_buttons(controls, ctl.strip)
+            render(ctl.strip,out,"touchink"+suffix)
+            assert not controls["save"].isEnabled()
+            def event(x,y):
+                e = Mock()
+                e.locationInWindow.return_value = ctl.layer.convertPoint_toView_(A.NSMakePoint(x,y),None)
+                e.subtype.return_value = 0
+                return e
+            ctl.input("begin",event(60,40))
+            ctl.input("move",event(430,310))
+            ctl.input("end",event(430,310))
+            assert len(ctl.board.strokes)==1 and controls["save"].isEnabled()
+            click(controls["marker"])
+            assert ctl.bar.pen.tool == "marker"
+            ctl.input("begin",event(100,100))
+            ctl.input("move",event(500,100))
+            ctl.input("end",event(500,100))
+            assert len(ctl.board.strokes)==2
+            click(controls["pass"])
+            assert ctl.passing and ctl.overlay.ignoresMouseEvents()
+            ctl.input("begin",event(88,11))
+            assert ctl.board.tool is None
+            click(controls["undo"])
+            assert len(ctl.board.strokes)==1 and ctl.overlay.ignoresMouseEvents()
+            click(controls["redo"])
+            assert len(ctl.board.strokes)==2
+            click(controls["pen"])
+            assert not ctl.passing and not ctl.overlay.ignoresMouseEvents()
+            click(controls["dock"])
+            assert ctl.top
+            render(ctl.layer, None,"inkLayer")
+            click(controls["laser"])
+            ctl.input("begin",event(89,22))
+            ctl.input("end",event(89,22))
+            assert ctl.timer
+            layout.return_value=None
+            ctl.tick()
+            assert ctl.overlay.ignoresMouseEvents() and not ctl.timer and not ctl.layout
+            assert len(ctl.board.strokes)==2
+            ctl.export()
+            save.assert_called_once()
+            assert not ctl.is_visible
+            layout.return_value=dict(LAYOUT,mirrored=True,drawing=1)
+            ctl.show()
+            alert.assert_called_once()
+            assert not ctl.is_visible and not ctl.layout
+            assert ctl.overlay.ignoresMouseEvents()
+        finally:
+            ctl.close()
+    print("PASS", "TouchInk", suffix)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path)
@@ -92,6 +157,7 @@ def main():
         for title, style in (("Light", A.NSAppearanceNameAqua), ("Dark", A.NSAppearanceNameDarkAqua)):
             app.setAppearance_(A.NSAppearance.appearanceNamed_(style))
             port(base, args.out, title)
+            ink(base, args.out, title)
 
 
 if __name__ == "__main__":

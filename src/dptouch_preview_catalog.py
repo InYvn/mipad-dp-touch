@@ -21,5 +21,29 @@ PREVIEWS = [
         "source": "preview",
         "symbol": "rectangle.on.rectangle",
         "version": "0.1.0"
+    },
+    {
+        "access": "仅在你打开后覆盖平板的可用画面。无需截屏，批注保存在内存中，只有手动导出才写入文件。",
+        "asset": "touchink-plugin-0.1.0.zip",
+        "blurb": "在平板画面上标记重点，切换穿透继续操作，可导出透明笔迹。",
+        "brand": "TouchInk",
+        "entry": "touchink_plugin",
+        "files": {
+            "plugin.json": "b005ec6b9830d46681d549473108efdd89f10a136d7245988dc65da20f23a059",
+            "touchink_plugin/__init__.py": "ce5d2cc21ac915238cc28621c5966fd844c06c97f2d48a9e3df9a50cdc5366a3",
+            "touchink_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
+            "touchink_plugin/_ink.py": "000bfbdf2013fdb87e18dc64dd68bf73f0de13be4db305614daab59093717c9f",
+            "touchink_plugin/_paint.py": "07092428946db73ad7a1ca61811a78c8d9b903fbbaf7b2e1af82294658ca0ec4",
+            "touchink_plugin/_toolbar.py": "771c02d370d871f026c05c6160bfaa6e8a839e1ebb0f3bc75beb60a39f312412",
+            "touchink_plugin/views.py": "db6601a11f8670932cf8a951872bcaa98a10d58d2e347fd19ac23bb73ffeb4b1"
+        },
+        "id": "touchink",
+        "min_host": "2.4.1",
+        "name": "屏幕批注",
+        "sha256": "280e34ac80e4d783d413dc5956fd150b20453d609aa6ab8a47cb98bf5daab0f6",
+        "size": 41135,
+        "source": "preview",
+        "symbol": "pencil.tip",
+        "version": "0.1.0"
     }
 ]
