@@ -51,7 +51,8 @@ class Checks(unittest.TestCase):
                         points = [norm(screen,(x+rng.uniform(-4,4),y+rng.uniform(-4,4)),raw)
                                   for x,y in screen.targets]
                         check.observe(snapshot(points))
-                        check.clicks = 9
+                        for p in check.targets:
+                            check.click(p)
                         result = check.result()
                         self.assertTrue(check.complete)
                         if raw==angle:
@@ -69,7 +70,8 @@ class Checks(unittest.TestCase):
         self.assertTrue(e.complete)
         self.assertIn("未见窗口点击",e.result().title)
         self.assertFalse(e.result().complete)
-        e.clicks = 9
+        for p in e.targets:
+            e.click(p)
         self.assertTrue(e.result().complete)
         e.raw[2] = (.5,.5)
         self.assertFalse(e.result().complete)
@@ -79,6 +81,20 @@ class Checks(unittest.TestCase):
         e.observe(snapshot([(.05,.5)]))
         self.assertFalse(e.raw)
         self.assertIn("范围",e.message)
+
+    def test_misplaced_duplicate_and_mouse_only_clicks(self):
+        e = C.Exercise(SOURCE,C.GRID)
+        for x,y in e.targets:
+            e.click((x-50,y-37))
+        self.assertFalse(e.complete or e.result().complete)
+        e.observe(snapshot([norm(SOURCE.screen,t) for t in e.targets]))
+        self.assertEqual(e.clicks,9)
+        self.assertIn("窗口落点偏离",e.result().title)
+        for _ in range(500):
+            e.click((120,130))
+        self.assertEqual(len(e.window_points),9)
+        self.assertIn("次数偏多",e.result().title)
+        self.assertFalse(e.result().complete)
 
     def test_pair_pressure_isolation_and_memory_cap(self):
         e = C.Exercise(SOURCE,C.PAIR)

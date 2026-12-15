@@ -55,6 +55,7 @@ import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
 import dptouch_placement_ui as PLACEMENT
 import dptouch_digitizer_ui as DIGITIZER
+import dptouch_check_ui as INPUT_CHECK
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_pen_guide as PEN_GUIDE
@@ -1887,6 +1888,7 @@ class DPApp(NSObject):
         self._mk(m, "打开主界面…", "actOpenWindow:", key=",")
         self._mk(m, "打开日志", "actOpenLog:")
         self.mi_viz = self._mk(m, "触控可视化", "actToggleViz:")
+        self.mi_input_check = self._mk(m, "触控检查…", "actInputCheck:")
         self._mk(m, "无障碍键盘设置…", "actOpenKeyboardSettings:")
 
         # --- 插件: 默认不装, 用户点了才从 GitHub 现场拉 ---
@@ -2195,6 +2197,7 @@ class DPApp(NSObject):
             DIGITIZER.tick(self)
         except Exception as e:
             log("数位板模式已中止: %r" % (e,))
+        INPUT_CHECK.tick(self)
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
         if self.icon_check.snapshot()[0] is not None and (
@@ -2313,6 +2316,7 @@ class DPApp(NSObject):
         EXT.notify(self, "exit" if exiting else "pause", log)
         self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
+                                    ("触控检查", INPUT_CHECK.close, (self,)),
                                     ("数位板模式", DIGITIZER.close, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
@@ -2332,6 +2336,9 @@ class DPApp(NSObject):
 
     def actDigitizer_(self, sender):
         DIGITIZER.toggle(self)
+
+    def actInputCheck_(self, sender):
+        INPUT_CHECK.open_panel(self)
 
     def actToggleProPen_(self, sender):
         on = self.cfg.get("pro_pen") is not True
@@ -2732,6 +2739,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        INPUT_CHECK.close(self)
         DIGITIZER.close(self)
         EXT.notify(self, "display", log)
         self._disp_tick = self._tgt_tick = 0

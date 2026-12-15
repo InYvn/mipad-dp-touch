@@ -687,6 +687,15 @@ def verify_native_controls(app, report):
                                                        native_apply={'adopted_existing': True}))
         assert '重新连接' in detail
         report('位置修正 AppKit: 默认自动/真实状态/测量入口全部撤除且启动/分析 fail-closed 通过')
+        win.page = 'runtime'
+        win._relayout(animate=False)
+        assert not UI.check_layout(win.c['settings_scroll'].documentView())
+        with patch.object(module.INPUT_CHECK,"open_panel") as opening:
+            fire(win.c['input_check'])
+            fire(app.mi_input_check)
+            assert opening.call_count==2 and all(c.args==(app,) for c in opening.call_args_list)
+            assert app.engine._input_check is None
+        report('触控检查设置与菜单入口通过 · 检查窗口和输入读取均已拦截')
         win.page = 'gestures'
         win._relayout(animate=False)
         if app.cfg.get('pro_pen') is True:

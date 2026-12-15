@@ -209,6 +209,7 @@ class Exercise:
         self.task = task
         self.targets = source.screen.targets
         self.raw = []
+        self.window_points = []
         self.contacts = ()
         self.clicks = self.rejected = self.peak = 0
         self.hold = 0.
@@ -261,6 +262,14 @@ class Exercise:
         self.levels.add(0 if value<.25 else 1 if value<.6 else 2)
         self.trail.append((*p,value))
 
+    def click(self,p):
+        """Separate window evidence. A mouse click can never supply a missing contact."""
+        if self.task!=GRID or not all(0<=v<=n for v,n in zip(p,self.source.screen.size)):
+            return
+        self.clicks += 1
+        if len(self.window_points)<len(self.targets):
+            self.window_points.append(p)
+
     def errors(self,angle):
         mapping = MAP.PanelMap(angle,self.source.mapping.viewport)
         errors = []
@@ -304,9 +313,17 @@ class Exercise:
                        f"请核对输入方向，{alt[1]}° 更接近这组落点。")
                 return Result("检查方向",count,tip)
             return Result("落点偏离靶心",count,"请核对平板方向、缩放与画面范围，按顺序重试。")
-        if max(errors)>threshold*1.8 or self.clicks<9:
+        if self.clicks>9:
+            return Result("窗口点击次数偏多",count,"请勿同时使用鼠标，重试时注意有无重复点击。")
+        if len(self.window_points)<9:
+            return Result("窗口点击次数偏少",count,"请检查触控模式和权限，再单指逐点轻点。")
+        observed = [math.dist(target,p) for target,p in zip(self.targets,self.window_points)]
+        window = median(observed)
+        if window>threshold:
+            return Result("窗口落点偏离靶心",count,f"接口较接近，窗口偏差中位数 {window:.1f} 点。")
+        if max(*errors,*observed)>threshold*1.8:
             return Result("请再核对个别位置",count,"部分点偏远或窗口响应较少，建议再试一次。")
-        return Result("已完成九点",count,f"预计落点距靶心中位数 {avg:.1f} 点，最远 {max(errors):.1f} 点。",True)
+        return Result("已完成九点",count,f"偏差中位数  ·  接口 {avg:.1f} 点，窗口 {window:.1f} 点。",True)
 
 
 def mode_name(source):

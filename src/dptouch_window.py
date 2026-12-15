@@ -1986,9 +1986,9 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def _settings_head(self, v, x, w, y, symbol, title, subtitle,
-                       btn_title=None, btn_act=None):
+                       btn_title=None, btn_act=None, extra=None):
         """One clear heading. Its symbol already appears in the persistent sidebar."""
-        inset = 138 if btn_title else 0
+        inset = 250 if extra else 138 if btn_title else 0
         title_field = _label(title, self._r(x, y-2, w-inset, 32), size=25, bold=True)
         detail = _label(subtitle, self._r(x, y+33, w-inset, 19), size=12.5, dim=True)
         self.c.update(page_title=title_field, page_subtitle=detail)
@@ -1998,6 +1998,10 @@ class SettingsWindow(_Pane):
             self.c["head_btn"] = _button(btn_title, self._r(x+w-108, y+9, 108, 30),
                                          self, btn_act)
             v.addSubview_(self.c["head_btn"])
+        if extra:
+            key,label,selector = extra
+            self.c[key] = _button(label,self._r(x+w-224,y+9,108,30),self,selector)
+            v.addSubview_(self.c[key])
         return y + 68
 
     @objc.python_method
@@ -2675,7 +2679,8 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _page_runtime(self, v, x, w, y):
         y = self._settings_head(v, x, w, y, "waveform.path", "诊断",
-                                "查看输入状态，检查触点或排查连接问题。", "查看日志", "onLog:")
+                                "查看输入状态，检查触点或排查连接问题。", "查看日志", "onLog:",
+                                extra=("input_check","触控检查…","onInputCheck:"))
         plate = ART.StatusPlate.alloc().initWithFrame_(self._r(x, y, w, 147))
         plate.kind = "input"
         plate.setIdentifier_("bg")
@@ -4027,6 +4032,9 @@ class SettingsWindow(_Pane):
     def onTouchViz_(self, sender):
         """开/关系统级触控覆盖层。"""
         self.app.toggle_viz()
+
+    def onInputCheck_(self,sender):
+        self.app.actInputCheck_(sender)
 
     def set_viz_state(self, on):
         btn = self.c.get("viz")
