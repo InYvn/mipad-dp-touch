@@ -3054,7 +3054,7 @@ class DPApp(NSObject):
             self._warn("插件加载失败", "%s\n\n可以在「插件与工具」里卸载后重装。" % e)
             return
         try:
-            ctl.toggle()
+            EXT.toggle(self,pid,ctl)
         except Exception as e:
             self._warn("插件未能打开", str(e))
             return

@@ -170,6 +170,28 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(self.app._plug_ctls[PID].unsaved)
         self.app._plug_ctls[PID].close.assert_not_called()
 
+    def test_switch_preserves_sessions_and_never_stops_live_output(self):
+        with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchstage","touchink","touchport")]):
+            stage = Mock(is_visible=True,live=True,job=None)
+            ink = Mock(is_visible=False,exporting=False)
+            other = Mock(is_visible=True)
+            self.app._plug_ctls = dict(touchstage=stage,touchink=ink,other=other)
+            X.toggle(self.app,"touchink",ink)
+            self.app._warn.assert_called_once()
+            ink.toggle.assert_not_called()
+            stage.live = False
+            X.toggle(self.app,"touchink",ink)
+            ink.toggle.assert_called_once()
+            stage.hide.assert_not_called()  # cancelled before display
+            ink.toggle.side_effect = lambda:setattr(ink,"is_visible",True)
+            X.toggle(self.app,"touchink",ink)
+            stage.hide.assert_called_once()
+            stage.close.assert_not_called()
+            other.hide.assert_not_called()
+            stage.live = True
+            X.toggle(self.app,"touchstage",stage)
+            stage.toggle.assert_called_once()
+
 
 class CatalogTests(unittest.TestCase):
     def test_deterministic_zip_and_bundled_pins(self):

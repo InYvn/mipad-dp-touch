@@ -81,6 +81,31 @@ def may_uninstall(app, meta):
     return app._ask("卸载%s？" % meta["name"],note,["取消","卸载"]) == 1
 
 
+def toggle(app, pid, ctl):
+    """Keep the presenter and full-screen drawing layer from covering each other.
+
+    Only switch after the requested window actually opens. A cancelled mirror
+    prompt, an unavailable display or a failed load must not hide previous work.
+    """
+    if not PLUG.preview(pid) or ctl.is_visible:
+        ctl.toggle()
+        return
+    visible = [(key,active) for key,active in app._plug_ctls.items()
+               if key != pid and PLUG.preview(key) and active.is_visible]
+    for key,active in visible:
+        if key == "touchstage" and active.live:
+            app._warn("放映正在进行", "请先在双屏演示里结束放映，再打开其他屏幕插件。")
+            return
+        if ((key == "touchstage" and active.job) or (key == "touchport" and active.task)
+                or (key == "touchink" and active.exporting)):
+            app._warn("插件正在处理", "请等当前操作结束，再切换屏幕插件。")
+            return
+    ctl.toggle()
+    if ctl.is_visible:
+        for _,active in visible:
+            active.hide()
+
+
 def add_menu(app):
     app._preview_menu = {}
     for meta in PLUG.PREVIEWS:
