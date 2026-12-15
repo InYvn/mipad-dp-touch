@@ -13,13 +13,14 @@ import tempfile
 import AppKit as A
 import Quartz as Q
 from . import _ink as I
+from . import _draft as Draft
 from . import _paint as Paint
 
 MAX_BYTES = 96 * 1024 * 1024
 MAX_OUTPUT = 384 * 1024 * 1024
-MAX_PAGES = 500
-MAX_POINTS = 240_000
-MAX_STROKES = 10_000
+MAX_PAGES = Draft.MAX_PAGES
+MAX_POINTS = Draft.MAX_POINTS
+MAX_STROKES = Draft.MAX_STROKES
 DEMO = Path(__file__).with_name("practice.pdf")
 
 
@@ -88,6 +89,7 @@ class Deck:
             raise ValueError("请选择包含 1 到 500 页的 PDF。")
         self.exportable = _allow_export(self.doc)
         self.sizes = tuple(dimensions(self.page(i)) for i in range(count))
+        self.surface = Draft.document(self.data,count)
         self.boards = [I.Board() for _ in self.sizes]
         self.index = 0
         self.saved = self.snapshot()
@@ -207,9 +209,9 @@ class PageCache:
         self.renderer.draw(ctx,deck.boards[index],area,live=live)
 
 
-def _target(path, deck):
-    if path.suffix.lower() != ".pdf" or path.is_symlink() or path.resolve() == deck.path:
-        raise ValueError("请使用新文件名保存为 PDF，原稿将保留。")
+def _target(path, deck, suffix=".pdf"):
+    if path.suffix.lower() != suffix or path.is_symlink() or path.resolve() == deck.path:
+        raise ValueError("请使用新文件名保存，原稿将保留。")
     try:
         info = path.lstat()
     except FileNotFoundError:

@@ -7,11 +7,12 @@
   "api": 1,
   "min_host": "2.4.1",
   "symbol": "play.rectangle",
-  "blurb": "平板翻页和批注，另一块屏幕只放当前 PDF。支持单屏预演。",
-  "access": "只读取你选择的本地 PDF 和内置练习稿。确认后在另一块屏幕放映，手动导出才保存带批注的副本。",
+  "blurb": "用平板或 Mac 控场，观众屏显示当前页和批注。支持单屏预演。",
+  "access": "读取你选择的 PDF、笔迹文件和内置练习稿。确认后再放映。可手动保存独立笔迹或带批注的 PDF 副本。",
   "shared": [
     "_chrome.py",
     "_ink.py",
+    "_draft.py",
     "_paint.py",
     "_toolbar.py"
   ]

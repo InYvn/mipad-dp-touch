@@ -25,7 +25,7 @@ def layout(w,h):
     r = dict(start=(w-126,h-51,110,36), save=(w-234,h-51,100,36),
              open=(w-342,h-51,100,36), demo=(w-410,h-51,60,36))
     text = {}
-    if h > w*1.12 or w < 760:
+    if h > w*1.12 or w < 784:
         sh = 142 if h > 600 else 114
         card = 16,16,w-32,sh
         shelf = 16,26+sh,w-32,73

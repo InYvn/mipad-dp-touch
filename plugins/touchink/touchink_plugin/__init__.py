@@ -84,8 +84,10 @@ class MDPTouchInk(A.NSObject):
         screen = drawing_screen(layout)
         if not screen:
             if self.board.strokes:
-                if C.alert("平板尚未就绪", "仍保有上次的批注，可单独导出笔迹。", ("导出笔迹…","稍后")) == 0:
-                    self.export()
+                choice = C.alert("平板尚未就绪", "仍保有上次的批注，可单独保存笔迹。",
+                                 ("导出透明 PNG…","保存可编辑笔迹…","稍后"))
+                if choice in (0,1):
+                    self.export(draft=choice==1)
             else:
                 C.alert("请先连接平板", "请开启桥接，确认已识别平板并完成屏幕布局切换。")
             return
@@ -233,8 +235,8 @@ class MDPTouchInk(A.NSObject):
         self.stop_draw()
         if key == "pass":
             self.passing = not self.passing
-        elif key == "save":
-            self.export()
+        elif key in ("save","draft"):
+            self.export(draft=key=="draft")
             return
         elif key == "dock":
             self.top = not self.top
@@ -247,8 +249,8 @@ class MDPTouchInk(A.NSObject):
             self.refresh()
 
     @objc.python_method
-    def export(self):
-        if self.exporting or not self.board.strokes:
+    def export(self, *, draft=False):
+        if self.exporting or (not draft and not self.board.strokes):
             return
         self.exporting = True
         layout = self.layout
@@ -256,12 +258,22 @@ class MDPTouchInk(A.NSObject):
         self.overlay.orderOut_(None)
         self.win.orderOut_(None)
         try:
-            path = Paint.save_location("屏幕批注.png", "png", "仅保存透明笔迹，不包含桌面画面。")
-            if path:
-                Paint.write_file(path, Paint.png(self.board,self.size))
-                self.saved_strokes = self.board.strokes
+            if draft:
+                result = T.draft_file(T.Draft.overlay(self.size),[self.board],save_only=not layout)
+                if result:
+                    self.board = result[0]
+                    self.saved_strokes = self.board.strokes
+                    self.renderer = Paint.Renderer()
+                    self.refresh()
+            else:
+                path = Paint.save_location("屏幕批注.png", "png", "仅保存透明笔迹，不包含桌面画面。")
+                if path:
+                    Paint.write_file(path, Paint.png(self.board,self.size))
+                    self.saved_strokes = self.board.strokes
+        except ValueError as exc:
+            C.alert("未能处理批注",str(exc))
         except Exception:
-            C.alert("导出失败", "请检查保存位置和可用空间。笔迹仍保留在本次批注中。")
+            C.alert("未能处理批注", "请检查文件、保存位置和可用空间。原有笔迹已保留。")
         finally:
             self.exporting = False
             if layout and self.layout == layout and SDK.dp_layout() == layout:

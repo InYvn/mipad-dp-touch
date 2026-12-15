@@ -126,6 +126,10 @@ class MDPTouchStage(A.NSObject):
         C.state(b["hold"],enabled=bool(self.live and not self.blank),active=self.held is not None,
                 caption="回到当前页" if self.held is not None else "定格")
         self.bar.update(d.board)
+        C.state(self.bar.buttons["draft"],enabled=bool(local and d.exportable))
+        self.bar.buttons["draft"].setToolTip_("请结束放映后再打开或保存笔迹" if self.live else
+                                             "保存或打开这份 PDF 的可编辑笔迹" if d.exportable else
+                                             "此文档仅支持预演和放映")
         if not ready:
             for button in self.bar.buttons.values():
                 C.state(button,enabled=False)
@@ -427,6 +431,8 @@ class MDPTouchStage(A.NSObject):
                 self.open_doc(key == "demo")
             elif key == "save" and not self.live:
                 self.export()
+            elif key == "draft" and not self.live and self.deck.exportable:
+                self.draft()
             elif key == "start":
                 self.stop() if self.live else self.start()
             elif key == "blank" and self.live:
@@ -485,6 +491,22 @@ class MDPTouchStage(A.NSObject):
         self.deck = deck
         if not deck.exportable:
             self.note = "含表单、签名或受限制 · 无法导出"
+
+    @objc.python_method
+    def draft(self):
+        d = self.deck
+        result = T.draft_file(d.surface,d.boards,
+                              protect=lambda path:D._target(path,d,"."+T.Draft.EXT))
+        if result:
+            if result is not d.boards:
+                d.boards = result
+                d.index = next(i for i,b in enumerate(result) if b.strokes)
+                self.stage.cache.reset()
+                self.thumb.cache.reset()
+                self.note = "笔迹已打开 · 可继续修改"
+            else:
+                self.note = "已保存可编辑笔迹 · 不含 PDF 正文"
+            d.saved = d.snapshot()
 
     @objc.python_method
     def export(self):

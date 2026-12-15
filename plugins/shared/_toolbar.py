@@ -1,7 +1,10 @@
 """Touch-sized AppKit tools used by both independent pen plugins."""
+from pathlib import Path
 import AppKit as A
 from . import _chrome as C
 from . import _ink as I
+from . import _draft as Draft
+from . import _paint as Paint
 
 
 ACTIONS = {
@@ -13,11 +16,51 @@ ACTIONS = {
     "weight": ("粗细", "lineweight"), "undo": ("撤回", "arrow.uturn.backward"),
     "redo": ("重做", "arrow.uturn.forward"), "clear": ("清屏", "trash"),
     "pass": ("穿透", "cursorarrow.rays"), "save": ("导出", "square.and.arrow.up"),
+    "draft": ("笔迹", "folder"),
     "dock": ("上移", "chevron.up"), "close": ("收起", "xmark"),
 }
 MARKS = ("pen", "marker", "shape", "erase", "laser", "spot", "style", "weight",
-         "undo", "redo", "clear")
+         "undo", "redo", "clear", "draft")
 ACCENT = 0xCE4736
+
+
+def draft_file(surface, boards, *, save_only=False, protect=None):
+    """Return the saved or imported boards after the entire operation succeeds."""
+    pdf = surface[0] == "pdf"
+    message = ("只保存各页笔迹和原稿校验值，不含 PDF 正文。下次请先打开同一份原稿。" if pdf
+               else "只保存笔迹和画面比例，不含截图。下次请先对齐底图。")
+    choice = 0 if save_only else 1
+    if not save_only and any(b.strokes for b in boards):
+        choice = C.alert("可编辑的笔迹",message,("保存笔迹…","打开笔迹…","取消"))
+    if choice == 0:
+        path = Paint.save_location(("演示笔迹." if pdf else "屏幕笔迹.")+Draft.EXT,
+                                   Draft.EXT,message)
+        if not path:
+            return None
+        target = Path(path)
+        if target.suffix.lower()!="."+Draft.EXT or target.is_symlink():
+            raise ValueError("请使用新的 .mdpink 文件名。")
+        if protect:
+            protect(target)
+        Paint.write_file(path,Draft.encode(surface,boards))
+        return boards
+    if choice != 1:
+        return None
+    panel = A.NSOpenPanel.openPanel()
+    panel.setMessage_(message)
+    panel.setAllowedFileTypes_([Draft.EXT])
+    panel.setAllowsMultipleSelection_(False)
+    panel.setCanChooseDirectories_(False)
+    if (panel.runModal()!=A.NSModalResponseOK or not panel.URL()
+            or not panel.URL().isFileURL()):
+        return None
+    incoming = Draft.load(str(panel.URL().path()),surface)
+    if any(b.strokes or b.past or b.future for b in boards):
+        count = sum(len(b.strokes) for b in incoming)
+        if C.alert("替换当前批注？",f"将打开 {count} 笔批注。当前的批注和撤回记录会被替换。",
+                   ("取消","替换")) != 1:
+            return None
+    return incoming
 
 
 def grid(keys, space, max_cell=51):
@@ -73,6 +116,7 @@ class Toolbar:
         self.buttons["erase"].setToolTip_("划过笔迹以整笔擦除")
         self.buttons["laser"].setToolTip_("按住并移动，松开后自动消失")
         self.buttons["spot"].setToolTip_("按住聚焦，松开后恢复画面")
+        self.buttons["draft"].setToolTip_("保存或打开可继续编辑的笔迹文件")
 
     def place(self, frames, dx=0, dy=0):
         for key, (x,y,w,h) in frames.items():

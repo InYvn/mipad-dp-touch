@@ -224,6 +224,11 @@ def ink(base, out, suffix):
             ctl.export()
             save.assert_called_once()
             assert not ctl.is_visible
+            assert ctl.unsaved
+            save.return_value = str(Path(base)/"ink.mdpink")
+            ctl.export(draft=True)
+            assert not ctl.unsaved and not ctl.is_visible
+            assert len(mod.T.Draft.load(save.return_value,mod.T.Draft.overlay(ctl.size))[0].strokes)==2
             layout.return_value=dict(LAYOUT,mirrored=True,drawing=1)
             ctl.show()
             alert.assert_called_once()
@@ -311,6 +316,16 @@ def stage(base, out, suffix):
             assert not ctl.job and not ctl.writer and not ctl.deck.dirty
             assert len(mod.D.Deck(save.return_value))==3
             Path(save.return_value).unlink()
+            before = ctl.deck.boards
+            archive = mod.T.Draft.encode(ctl.deck.surface,before)
+            draft_path = Path(base)/"deck.mdpink"
+            draft_path.write_bytes(archive)
+            click(b["clear"])
+            assert ctl.unsaved
+            with patch.object(mod.T,"draft_file",
+                              return_value=mod.T.Draft.load(draft_path,ctl.deck.surface)):
+                click(b["draft"])
+            assert ctl.deck.boards is not before and ctl.deck.board.strokes and not ctl.unsaved
             layout.return_value = dict(LAYOUT,mirrored=True)
             ctl.tick()
             assert not b["start"].isEnabled() and "镜像" in ctl.status()
@@ -320,7 +335,7 @@ def stage(base, out, suffix):
             with patch.object(mod.MDPTouchStage,"located",return_value=True):
                 ctl.live = LAYOUT
                 ctl.refresh()
-                assert not b["open"].isEnabled() and not b["save"].isEnabled()
+                assert not any(b[k].isEnabled() for k in ("open","save","draft"))
                 click(b["hold"])
                 click(b["next"])
                 assert ctl.deck.index==1 and ctl.output().index==0
