@@ -558,11 +558,20 @@ class Engine(object):
             self._end_pro_pen()
         self._pen_correction = correction
         if target_changed:
-            if (getattr(self.b, "down", False) or getattr(self, "_multi", False)
-                    or getattr(self, "_pinch_active", False)):
+            held = getattr(self.b, "down", False)
+            was_touch = held and self.b.src_touch
+            if held or getattr(self, "_multi", False) or getattr(self, "_pinch_active", False):
                 self._cancel_gesture()
+            # Even at rest, one axis can be buffered while its counterpart
+            # is still in flight. Never assemble one sample from two layouts.
+            self._tsx = self._tsy = None
+            for finger in getattr(self, "_fstate", ()):
+                finger.update(x=None, y=None, down=False)
             self._nav_contact = MAP.Contact()
             self._touch_contact = MAP.Contact()
+            if held:
+                contact = self._touch_contact if was_touch else self._nav_contact
+                contact.blocked = contact.down = True
             self._two_outside = False
             if CT.mailbox().interested():
                 CT.mailbox().remove()
@@ -1203,7 +1212,13 @@ class Engine(object):
         x, y = self._tsx, self._tsy
         self._tsx = self._tsy = None
         if x == 0.0 and y == 0.0:
+            if not self._touch_contact.down:
+                # A fresh all-zero sample cannot authorize a press at the
+                # previous touch's location, especially inside mirror bars.
+                self._touch_contact = MAP.Contact()
             return                        # 抬手归零的伪坐标
+        if self._touch_contact.blocked:
+            return
         if self.panel_map.identity:
             x = b.x if x is None else x
             y = b.y if y is None else y
@@ -1448,7 +1463,8 @@ class Engine(object):
                 self.seen["tip"] += 1
                 if v:
                     self._touch_flush(b)   # 坐标已在缓冲里 -> 先把光标带过去再按
-                    if not self.panel_map.identity and not self._touch_contact.tip(True):
+                    if ((self._touch_contact.blocked or not self.panel_map.identity)
+                            and not self._touch_contact.tip(True)):
                         return
                     self._pointer_device = device
                     self._want_down = True
@@ -1466,7 +1482,8 @@ class Engine(object):
                 return
             self.seen["ev"] += 1
             self.seen["tip"] += 1
-            if not self.panel_map.identity and not b.follow_cursor and not self._nav_contact.tip(v):
+            if ((self._nav_contact.blocked or (not self.panel_map.identity and not b.follow_cursor))
+                    and not self._nav_contact.tip(v)):
                 return
             if v:
                 self._pointer_device = device
@@ -1511,6 +1528,8 @@ class Engine(object):
             if rid == TOUCH_REPORT_ID:
                 self._touch_stage(usage, nrm, b)   # 触摸: 先缓冲, 成对到齐才落位
             else:
+                if self._nav_contact.blocked:
+                    return
                 if not self.panel_map.identity and not b.follow_cursor:
                     point = self._nav_contact.move(
                         self.panel_map, nrm if usage == 0x30 else None,

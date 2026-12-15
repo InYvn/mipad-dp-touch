@@ -118,7 +118,8 @@ class Contact:
 
 def for_target(target, cfg):
     rect = target.get('rect')
-    if not target.get('panel') or not target.get('takeover') or not rect or len(rect) != 4:
+    if (not target.get('panel') or not target.get('takeover') or target.get('kind') == 'auto'
+            or not rect or len(rect) != 4):
         return PanelMap()
     w, h = rect[2:]
     if not all(isinstance(i, (int, float)) and math.isfinite(i) and i > 0 for i in (w, h)):

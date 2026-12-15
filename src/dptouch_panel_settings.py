@@ -95,7 +95,9 @@ def refresh_mapping(owner):
     c['panel_rotation'].setSelectedSegment_(M.ROTATIONS.index(angle))
     c['panel_fit'].setSelectedSegment_(M.FITS.index(fit))
     target = getattr(getattr(owner.app, "engine", None), "target", {}) or {}
-    if target.get('panel') and target.get('takeover') and target.get('rect'):
+    live = (target.get('panel') and target.get('takeover') and target.get('rect')
+            and target.get('kind') != 'auto')
+    if live:
         panel = M.for_target(target, cfg)
         caption = ("镜像" if panel.mirrored else "平板屏幕") + " · %d°" % panel.angle
         caption += " · %d × %d" % tuple(target['rect'][2:])
@@ -109,7 +111,7 @@ def refresh_mapping(owner):
         detail = ("左右" if left else "上下") + "各忽略 %.1f%% 黑边" % (100 * max(left, top))
     else:
         detail = "整块屏幕均可落笔"
-    if not target.get('panel') or not target.get('takeover'):
+    if not live:
         detail += " · 以已识别的平板为目标时生效"
     elif angle != "auto" and angle != M.system_angle(target.get("rotation")):
         detail += " · 输入方向已覆盖系统角度"

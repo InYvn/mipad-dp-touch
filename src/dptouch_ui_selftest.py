@@ -448,10 +448,19 @@ def verify_native_controls(app, report):
         win._apply_gesture_lock()
         assert not win.c['bind_tap'].isEnabled()
         assert win.c['bind_tap'].alphaValue() < 0.6
+        fallback_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('', 'onBindPick:', '')
+        fallback_item.setTarget_(win)
+        fallback_item.setRepresentedObject_('tap|left')
+        with patch.object(type(app), 'set_bind') as set_binding:
+            fire(fallback_item)
+            set_binding.assert_not_called()
         # 选中专业笔但未接管 -> 引擎回退导航, 手势必须仍然可用, 文案要如实说
         win._last_st = dict(win._last_st or {}, pro_pen_ready=False)
         win._apply_gesture_lock()
         assert win.c['bind_tap'].isEnabled() and win.c['bind_tap'].alphaValue() > 0.9
+        with patch.object(type(app), 'set_bind') as set_binding, patch.object(type(win), 'refresh_all'):
+            fire(fallback_item)
+            set_binding.assert_called_once_with('tap', 'left')
         import dptouch_preferences as PRF
         PRF._refresh_pen(win, dict(win._last_st, devices=[('小米平板', 1, 2, True)]))
         assert win.c['prefs_pen_hint'].stringValue().startswith('专业笔未接管，已回退至导航交互')

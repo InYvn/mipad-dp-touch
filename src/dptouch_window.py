@@ -3874,7 +3874,7 @@ class SettingsWindow(_Pane):
         """动作按钮: 按语义分组弹出原生菜单 (设计稿的行内选择, 不用下拉框)。"""
         from AppKit import NSMenu, NSMenuItem
         g = getattr(sender, "gesture", "")
-        if not g:
+        if not g or not PR.pen_gestures_active(self, self._last_st or {}):
             return
         opts = set(HB.gesture_actions(g))
         current = HB.binds_from_cfg(self.app.cfg).get(g)
@@ -3906,7 +3906,7 @@ class SettingsWindow(_Pane):
             g, a = str(sender.representedObject()).split("|", 1)
         except Exception:
             return
-        if self.app.cfg.get("pro_pen") is True:
+        if not PR.pen_gestures_active(self, self._last_st or {}):
             return                      # 专业笔接管时导航手势不可改
         self.app.set_bind(g, a)
         self.refresh_all()

@@ -27,13 +27,29 @@ class DisplayModes(unittest.TestCase):
 
     def test_noop_only_for_exact_mode(self):
         for current, expected in [(mode(), 1), (mode(120, False), 1), (mode(120), 0)]:
-            a = Mock(_disp_tgt=self.tablet, _disp_opts=[mode(120)], cfg={"display_allow_unknown": False})
+            a = Mock(_disp_tgt=self.tablet, _disp_opts=[mode(120)], cfg={"display_allow_unknown": False},
+                     mirror_preview=app.MIRROR.Preview())
             with patch.object(DP, "current", return_value=current), patch.object(app, "log"), \
                     patch.object(DP, "apply", return_value={"ok": True, "msg": "", "prev": current}) as apply:
                 self.assertTrue(app.DPApp.apply_display_index(a, 0))
                 self.assertEqual(apply.call_count, expected)
                 if expected:
                     self.assertTrue(apply.call_args.kwargs["hidpi"])
+
+    def test_every_temporary_layout_phase_blocks_permanent_changes(self):
+        preview = app.MIRROR.Preview()
+        original = dict(self.tablet, vendor=25001, model=4)
+        a = Mock(_disp_tgt=original, _disp_opts=[mode(120)], mirror_preview=preview,
+                 cfg={"display_allow_unknown": False, "display_saved": dict(original, **mode())})
+        with patch.object(DP, "current") as current, patch.object(DP, "apply") as apply, \
+                patch.object(DP, "find_mode") as find:
+            for phase in ('starting', 'preview', 'confirming', 'kept', 'stopping'):
+                preview.phase = phase
+                self.assertFalse(app.DPApp.apply_display_index(a, 0))
+                app.DPApp.actDisplayRestore_.callable(a, None)  # exercise the selector with stand-ins
+            current.assert_not_called()
+            apply.assert_not_called()
+            find.assert_not_called()
 
     def test_verify_scale_and_rollback(self):
         for restored in (True, False):

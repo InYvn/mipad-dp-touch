@@ -255,6 +255,58 @@ class BridgeMappingTests(unittest.TestCase):
         self.eng._two_apply(self.eng.b, [0, 1])
         self.assertEqual(self.eng._two_prev, (.75, .5))
 
+    def test_legacy_zero_pair_cannot_reuse_previous_mirrored_tap(self):
+        self.eng.b.fire = lambda *args: self.nav.append(("tap", args)) or True
+        self.infos[0].update(mirrored=True, mirror_of=9)
+        self.eng.update(touch_mode='legacy', legacy_touch_ack=True)
+        def touch(x, y):
+            self.eng.feed(1, 0x31, y, 0, 1000, 1)
+            self.eng.feed(1, 0x30, x, 0, 1000, 1)
+            self.eng.feed(13, 0x42, 1, 0, 1, 1)
+        touch(500, 500)
+        self.assertTrue(self.eng.b.down)
+        self.eng.feed(13, 0x42, 0, 0, 1, 1)
+        self.nav.clear()
+        touch(0, 0)
+        self.assertFalse(self.eng.b.down)
+        self.eng.feed(13, 0x42, 0, 0, 1, 1)
+        self.assertFalse(self.nav)
+        touch(210, 480)
+        self.assertTrue(self.eng.b.down)
+
+    def test_half_received_axis_cannot_cross_rotation(self):
+        self.eng.update(touch_mode='legacy', legacy_touch_ack=True, panel_rotation=90)
+        self.eng.feed(1, 0x31, 250, 0, 1000, 1)
+        self.eng.update(panel_rotation=180)
+        self.eng.feed(1, 0x30, 375, 0, 1000, 1)
+        self.assertFalse(self.nav)
+        self.eng.feed(1, 0x31, 300, 0, 1000, 1)
+        self.assertEqual((self.eng.b.x, self.eng.b.y), (.625, .7))
+
+    def test_change_back_to_landscape_cannot_restart_held_contact(self):
+        for finger in (True, False):
+            with self.subTest(finger=finger):
+                self.eng.update(pro_pen=False, touch_mode="legacy", legacy_touch_ack=True,
+                                panel_rotation=180)
+                def send(page, usage, value):
+                    self.eng.feed(page, usage, value, 0, 1000, 1 if finger else 3, device=10)
+                def tap_start():
+                    send(1, 0x31, 310)
+                    send(1, 0x30, 420)
+                    send(13, 0x42, 1)
+                tap_start()
+                self.assertTrue(self.eng.b.down)
+                self.eng.update(panel_rotation=0)
+                self.assertFalse(self.eng.b.down)
+                self.nav.clear()
+                tap_start()
+                send(13, 0x42, 0)
+                self.assertFalse(self.eng.b.down)
+                self.assertFalse(self.nav)
+                tap_start()
+                self.assertTrue(self.eng.b.down)
+                self.eng._cancel_gesture()
+
     def test_native_route_only_adjusts_the_plugin_and_live_preview(self):
         self.eng.update(touch_mode="native", panel_rotation=270)
         self.eng._fstate = [dict(down=False, x=None, y=None)]
