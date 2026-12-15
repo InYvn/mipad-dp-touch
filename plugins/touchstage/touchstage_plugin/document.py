@@ -7,6 +7,7 @@ never edits the source. A step writes at most one page.
 import math
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 
@@ -223,6 +224,48 @@ def _target(path, deck, suffix=".pdf"):
     return identity, info.st_mtime_ns, info.st_size
 
 
+def _has_empty_offset(path):
+    """Only inspect the traditional cross-reference table of our own output."""
+    with path.open("rb") as f:
+        length = os.fstat(f.fileno()).st_size
+        f.seek(max(0,length-4096))
+        match = re.search(rb"startxref\s+(\d{1,12})\s+%%EOF\s*\Z",f.read())
+        if not match or int(match[1])>=length:
+            return False
+        f.seek(int(match[1]))
+        if f.read(4)!=b"xref":
+            return False
+        tail = b""
+        while chunk := f.read(65536):
+            block = tail+chunk
+            if re.search(rb"(?:^|[\r\n])0000000000 00000 n\b",block):
+                return True
+            tail = block[-24:]
+        return False
+
+
+def _normalize_copy(path, count):
+    # Quartz may reserve an unused font object as an in-use object at byte
+    # zero. Some readers warn on that entry. PDFKit can rebuild the index
+    # without flattening the artwork or editing the original document.
+    if not _has_empty_offset(path):
+        return
+    doc = Q.PDFDocument.alloc().initWithURL_(A.NSURL.fileURLWithPath_(str(path)))
+    if not doc or doc.pageCount()!=count:
+        raise ValueError("导出页数不完整，已保留原文件。")
+    fd,name = tempfile.mkstemp(prefix=".mipad-index-",suffix=".pdf",dir=path.parent)
+    os.close(fd)
+    new = Path(name)
+    try:
+        if (not doc.writeToURL_(A.NSURL.fileURLWithPath_(name))
+                or not 0<new.stat().st_size<=MAX_OUTPUT or _has_empty_offset(new)):
+            raise ValueError("未能核对导出文件的索引，已保留原文件。")
+        new.chmod(0o600)
+        os.replace(new,path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 class Export:
     def __init__(self, deck, path):
         if not deck.exportable:
@@ -276,6 +319,8 @@ class Export:
             if self.index < len(self.deck):
                 return False
             self._finish()
+            if 0<self.temp.stat().st_size<=MAX_OUTPUT:
+                _normalize_copy(self.temp,len(self.deck))
             self._check()
             if _target(self.path,self.deck) != self.target:
                 raise ValueError("目标文件发生变化，已停止导出。")

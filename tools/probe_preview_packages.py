@@ -37,9 +37,11 @@ def probe(bundle, artifacts):
             log = test_dir/"selftest.log"
             report = log.read_text(encoding="utf-8") if log.exists() else ""
             passed = "PLUGIN OK " + pid + " "
-            if run.returncode or passed not in report or "Traceback" in report:
+            checked = "PLUGIN CHECK " + pid + " "
+            if run.returncode or passed not in report or checked not in report or "Traceback" in report:
                 raise RuntimeError(f"{pid}: {run.returncode}\n{report[-1800:]}\n"
                                    +run.stderr.decode("utf-8","replace")[-800:])
+            print(next(line for line in report.splitlines() if checked in line))
             print(next(line for line in report.splitlines() if passed in line))
 
 

@@ -7,6 +7,46 @@ import dptouch_engine as E
 import dptouch_window as UI
 
 
+def verify_preview_files(pid, mod, ctl):
+    """Exercise the frozen interpreter, PyObjC bridges and one disposable export."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    if pid == "touchport":
+        work = (-1024,35,1024,701)
+        first,second = mod.L.split(work,vertical=True)
+        assert first[1]+first[3]+8==second[1] and second[1]+second[3]==736
+        return "two-window geometry"
+    if pid not in ("touchink","touchstage"):
+        return ""
+    pen = mod.I.Pen()
+    stage = pid == "touchstage"
+    board = ctl.deck.board if stage else ctl.board
+    size = ctl.deck.sizes[0] if stage else (640,480)
+    board.begin(pen,size,(40,60),.22,0.)
+    board.move((320,240),.9,.32)
+    board.end()
+    with TemporaryDirectory(prefix="mipad-preview-files-") as tmp:
+        draft = mod.T.Draft
+        surface = ctl.deck.surface if stage else draft.overlay(size)
+        notes = Path(tmp)/"notes.mdpink"
+        points = ctl.deck.boards if stage else [board]
+        notes.write_bytes(draft.encode(surface,points))
+        assert len(draft.load(notes,surface)[0].strokes)==1
+        if stage:
+            path = Path(tmp)/"annotated.pdf"
+            job = mod.D.Export(ctl.deck,path)
+            while not job.step():
+                pass
+            result = mod.D.Deck(path)
+            assert result.sizes==ctl.deck.sizes and not mod.D._has_empty_offset(path)
+            return "ink draft + 3-page PDF round trip"
+        data = mod.Paint.png(board,size)
+        image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
+        assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960
+        assert image.colorAtX_y_(8,8).alphaComponent()==0
+        return "ink draft + transparent PNG"
+
+
 def _verify_pen_guide(app, module, fire):
     import AppKit as A
     import Quartz as Q

@@ -205,6 +205,33 @@ class Document(unittest.TestCase):
             self.assertFalse(self.dst.exists())
         self.assertEqual(len(D.Deck()),3)
 
+    def test_embedded_font_export_has_a_readable_index_and_no_extra_files(self):
+        d = D.Deck()
+        draw(d,(60,40),(182,202))
+        job = D.Export(d,self.dst)
+        while not job.step():
+            pass
+        self.assertFalse(D._has_empty_offset(self.dst))
+        self.assertEqual(D.Deck(self.dst).sizes,d.sizes)
+        self.assertFalse(list(self.root.glob(".mipad*")))
+        # Only an in-use zero offset in the generated index qualifies.
+        for row,expected in ((b"0000000000 00000 n",True),(b"0000000000 65535 f",False),
+                             (b"0000000008 00000 n",False)):
+            self.dst.write_bytes(b"marked!\nxref\n0 1\n"+row+b" \ntrailer\nstartxref\n8\n%%EOF\n")
+            self.assertEqual(D._has_empty_offset(self.dst),expected)
+        self.dst.write_bytes(b"earlier document")
+        with patch.object(D,"_has_empty_offset",return_value=True), \
+                patch.object(D.Q,"PDFDocument") as kit:
+            copy = kit.alloc.return_value.initWithURL_.return_value
+            copy.pageCount.return_value = len(d)
+            copy.writeToURL_.return_value = False
+            job = D.Export(d,self.dst)
+            with self.assertRaises(ValueError):
+                while not job.step():
+                    pass
+            self.assertEqual(self.dst.read_bytes(),b"earlier document")
+            self.assertFalse(list(self.root.glob(".mipad*")))
+
     def test_mark_budget_excludes_effects(self):
         d = self.deck
         with patch.object(D,"MAX_POINTS",4):

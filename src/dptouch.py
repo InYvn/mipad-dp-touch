@@ -599,6 +599,10 @@ class DPApp(NSObject):
                 _mod = PLUG.load(_sp)
                 _ctl = _mod.create(log=log)
                 _ctl.build()
+                if PLUG.preview(_sp):
+                    from dptouch_ui_selftest import verify_preview_files
+                    _details = verify_preview_files(_sp,_mod,_ctl)
+                    print("PLUGIN CHECK %s %s" % (_sp,_details),flush=True)
                 print("PLUGIN OK %s %r" % (_sp, _ctl.win.title()), flush=True)
                 _ctl.close()
                 _rc = 0
