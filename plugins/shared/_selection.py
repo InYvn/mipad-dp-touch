@@ -67,12 +67,15 @@ class Selection:
 
     def abort(self):
         self.origin = self.tip = None
+        self.preview = None
         self.moving = False
         self.offset = (0.,0.)
 
     def _choose(self,marks):
         self.base = self.board.strokes
         self.marks = tuple(marks)
+        if self.marks==self.base:
+            self.marks = self.base
         self.hint = ""
         self.abort()
 
@@ -207,15 +210,19 @@ class Selection:
                 c,d = self.tip
                 a,b,c,d = min(a,c),min(b,d),max(a,c),max(b,d)
             elif self.marks:
-                a,b,c,d = bounds(self.marks,(w,h))
+                a,b,c,d = self.extent if self.moving else bounds(self.marks,(w,h))
                 dx,dy = self.offset
                 a,b,c,d = a+dx-4,b+dy-4,c+dx+4,d+dy+4
                 if self.moving and math.hypot(dx,dy)>1:
+                    if self.preview is None:
+                        self.preview = Paint.Renderer()
                     Q.CGContextSaveGState(ctx)
-                    Q.CGContextTranslateCTM(ctx,dx,dy)
-                    Q.CGContextSetAlpha(ctx,.72)
-                    renderer._plot(ctx,self.marks,(w,h))
-                    Q.CGContextRestoreGState(ctx)
+                    try:
+                        Q.CGContextTranslateCTM(ctx,dx,dy)
+                        Q.CGContextSetAlpha(ctx,.72)
+                        renderer.show_selection(ctx,self.marks,(w,h),self.preview)
+                    finally:
+                        Q.CGContextRestoreGState(ctx)
             else:
                 a=b=c=d=0
             if c>a and d>b:

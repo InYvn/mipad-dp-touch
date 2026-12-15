@@ -342,6 +342,49 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.T.Edit.cutout((),SIZE)
 
+    def test_large_drag_reuses_layers_until_release_without_changing_final_pixels(self):
+        q = P.Q
+        b = self.b
+        for i in range(105):
+            x = 110+i*3
+            stroke(b,"pen",(x,112),(x+20,312))
+        original = b.strokes
+        renderer = P.Renderer()
+        def pixels(engine,*,drag=False):
+            raw = bytearray(800*600*4)
+            ctx = q.CGBitmapContextCreate(raw,800,600,8,800*4,
+                    q.CGColorSpaceCreateWithName(q.kCGColorSpaceSRGB),q.kCGImageAlphaPremultipliedLast)
+            engine.draw(ctx,b,(0,0,*SIZE))
+            if drag:
+                self.sel.draw(ctx,engine,(0,0,*SIZE))
+            q.CGContextFlush(ctx)
+            return raw
+        fixed = pixels(renderer)
+        image = renderer._image
+        for all_marks in (True,False):
+            self.act("selNone")
+            if all_marks:
+                self.act("selAll")
+            else:
+                self.drag((105,103),(465,355))
+                self.assertEqual(len(self.sel.marks),105)
+            self.sel.pointer("begin",(162,164),SIZE)
+            self.sel.pointer("move",(203,231),SIZE)
+            self.assertTrue(pixels(renderer,drag=True)!=fixed)
+            layer = self.sel.preview._image
+            self.assertEqual(layer is None,all_marks)
+            self.sel.pointer("move",(220,260),SIZE)
+            pixels(renderer,drag=True)
+            self.assertIs(layer,self.sel.preview._image)
+            self.assertIs(image,renderer._image)
+            self.assertIs(original,b.strokes)
+            self.sel.abort()
+            self.assertIsNone(self.sel.preview)
+            self.assertTrue(pixels(renderer)==fixed)
+        self.drag((192,180),(243,237))
+        self.assertIsNot(b.strokes,original)
+        self.assertTrue(pixels(renderer)==pixels(P.Renderer()))
+
     def test_copy_only_explicit_and_uses_local_png_without_readback(self):
         self.act("selAll")
         with patch.object(mod.T.Edit,"publish") as send:

@@ -201,6 +201,17 @@ class Renderer:
             return True
         return False
 
+    def show_selection(self,ctx,marks,size,preview):
+        """Drawing a drag ghost must not evict the committed layer.
+
+        Reuse an existing bitmap for Select All. For a dense subset, keep at
+        most one separate layer until release. Short selections share paths.
+        """
+        if self._fixed is marks and self._image is not None and not self._partial:
+            Q.CGContextDrawImage(ctx,Q.CGRectMake(0,0,*size),self._image)
+        elif not preview._backing(ctx,marks,size,False):
+            self._plot(ctx,marks,size)
+
     def draw(self, ctx, board, area, *, live=True, now=None):
         x, y, w, h = area
         if min(w,h) <= 0:
