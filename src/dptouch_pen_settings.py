@@ -3,6 +3,7 @@ from collections import deque
 import math
 
 import AppKit as A
+import dptouch_settings_art as art
 import Quartz as Q
 import objc
 
@@ -125,14 +126,17 @@ class PenTestPad(A.NSView):
         from dptouch_window import brand_color
         w, h = self.bounds().size
         ink = brand_color()
-        _fill(A.NSColor.textBackgroundColor(), 0, 0, w, h, 10)
+        paper = art.box(.5, .5, w-1, h-1, 11)
+        art.gradient(paper, art.rgb(0x211F24 if art.dark() else 0xFAF5F0),
+                     art.rgb(0x262327 if art.dark() else 0xFEFBF7), 15)
+        art.stroke(art.border(), paper, .8)
         if getattr(self, "grid_size", None) != (w, h):
             self.grid_size = (w, h)
             self.grid = A.NSBezierPath.bezierPath()
             for x in range(14, int(w - 7), 18):
                 for y in range(30, int(h - 7), 18):
                     self.grid.appendBezierPathWithOvalInRect_(A.NSMakeRect(x, y, 1.5, 1.5))
-        A.NSColor.separatorColor().setFill()
+        art.wash(art.tint("gestures"), .23).setFill()
         self.grid.fill()
         if not self.ink:
             for i in range(80):
@@ -156,14 +160,17 @@ class PenTestPad(A.NSView):
             ring.stroke()
             if tilt:
                 _line(ink, 2, (x, y), (x+18*tilt[0], y-18*tilt[1]))
-        _text(self.caption or "用笔试写，或用鼠标从左向右模拟轻到重", A.NSMakeRect(0, 5, w, 16), 11)
+        _text(self.caption or "在这里试写，也可以用鼠标从左向右体验压感", A.NSMakeRect(0, 5, w, 16), 11)
 
 
 class PenCurve(A.NSView):
     def drawRect_(self, dirty):
         from dptouch_window import brand_color
         w, h = self.bounds().size
-        _fill(A.NSColor.textBackgroundColor(), 0, 0, w, h, 10)
+        paper = art.box(.5, .5, w-1, h-1, 11)
+        art.gradient(paper, art.rgb(0x211F24 if art.dark() else 0xFAF5F0),
+                     art.rgb(0x262327 if art.dark() else 0xFEFBF7), 15)
+        art.stroke(art.border(), paper, .8)
         left, bottom, dx, dy = 14, 27, w - 28, h - 40
         for i in range(5):
             x, y = left + dx * i / 4, bottom + dy * i / 4
@@ -187,7 +194,7 @@ def build(owner, v, x, w, y):
     from dptouch_window import _button, _label, _ThresholdSlider
     c = owner.c
     y = owner._section_label(v, x, y, "笔感与试写")
-    owner._card(v, y, 260, x=x, w=w)
+    owner._card(v, y, 275, x=x, w=w)
     for index, (key, name, desc, low) in enumerate((
             ("pen_pressure", "压感曲线", "向左更易出墨，向右需要更大力度", -4),
             ("pen_steady", "稳笔", "减少慢写时的抖动，调高后笔迹会略微滞后", 0))):
@@ -206,19 +213,23 @@ def build(owner, v, x, w, y):
         _add(owner, v, key, slider)
         _add(owner, v, key + "_value",
              _label("", owner._r(x + w - 101, top + 9, 82, 18), size=12, right=True))
-    _add(owner, v, "pen_curve", PenCurve.alloc().initWithFrame_(owner._r(x + 18, y + 108, 134, 103)))
-    _add(owner, v, "pen_pad", PenTestPad.alloc().initWithFrame_(owner._r(x + 162, y + 108, w - 180, 103)))
+    _add(owner, v, "pen_curve", PenCurve.alloc().initWithFrame_(owner._r(x + 18, y + 108, 134, 118)))
+    _add(owner, v, "pen_pad", PenTestPad.alloc().initWithFrame_(owner._r(x + 162, y + 108, w - 180, 118)))
     c["pen_pad"].chart = c["pen_curve"]
-    v.addSubview_(_label("仅专业笔生效。试写内容不会保存。", owner._r(x + 18, y + 224, w - 267, 17),
+    c["pen_pad"].setAccessibilityLabel_("试写区，内容不会保存")
+    c["pen_curve"].setAccessibilityElement_(True)
+    c["pen_curve"].setAccessibilityRole_("AXImage")
+    v.addSubview_(_label("笔感仅影响专业笔，试写内容不会保存。", owner._r(x + 18, y + 239, w - 267, 17),
                          size=11.5, dim=True))
-    _add(owner, v, "pen_reset", _button("恢复笔感", owner._r(x + w - 198, y + 219, 90, 26),
+    _add(owner, v, "pen_reset", _button("恢复笔感", owner._r(x + w - 198, y + 234, 90, 26),
                                        owner, "onPenReset:", small=True))
-    _add(owner, v, "pen_clear", _button("清空试写", owner._r(x + w - 105, y + 219, 90, 26),
+    _add(owner, v, "pen_clear", _button("清空试写", owner._r(x + w - 105, y + 234, 90, 26),
                                        owner, "onPenClear:", small=True))
-    y += 272
+    y += 289
     owner._card(v, y, 68, x=x, w=w)
-    v.addSubview_(_label("笔尖对齐", owner._r(x+18, y+13, w-260, 18), bold=True))
-    _add(owner, v, "pen_align_status", _label("", owner._r(x+18, y+36, w-258, 18), size=11.5, dim=True))
+    art.tile(v, owner._r(x+16, y+18, 32, 32), "scope", "gestures", 19)
+    v.addSubview_(_label("笔尖对齐", owner._r(x+60, y+13, w-302, 19), bold=True))
+    _add(owner, v, "pen_align_status", _label("", owner._r(x+60, y+36, w-300, 18), size=11.5, dim=True))
     _add(owner, v, "pen_align_reset", _button("重置此档位", owner._r(x+w-231, y+20, 101, 28),
                                              owner, "onPenAlignReset:", small=True))
     c["pen_align_reset"].setToolTip_("只清除当前方向和画面尺寸的笔尖对齐")
@@ -258,6 +269,7 @@ def refresh(owner):
     if getattr(c['pen_curve'], 'feel', None) == feel:
         return
     c['pen_curve'].feel = feel
+    c['pen_curve'].setAccessibilityLabel_("压感曲线，半压输出 %d%%" % round(feel.curve(.5)*100))
     c['pen_curve'].setNeedsDisplay_(True)
     c['pen_pad'].configure(owner.app.cfg)
     c['pen_pressure'].setIntegerValue_(feel.pressure)

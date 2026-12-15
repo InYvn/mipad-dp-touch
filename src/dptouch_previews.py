@@ -1,5 +1,6 @@
 """Small source-owned AppKit diagrams. Read-only: never resolve or apply settings."""
 import objc
+import dptouch_settings_art as art
 from AppKit import (NSView, NSBezierPath, NSColor, NSFont, NSAttributedString,
                     NSFontAttributeName, NSForegroundColorAttributeName, NSMakeRect,
                     NSImage, NSImageSymbolConfiguration)
@@ -12,9 +13,11 @@ def monitor_regions(infos, w, h):
     bounds = [i.get('bounds', (0, 0, i.get('w', 1), i.get('h', 1))) for i in infos]
     minx = min(b[0] for b in bounds); miny = min(b[1] for b in bounds)
     maxx = max(b[0]+b[2] for b in bounds); maxy = max(b[1]+b[3] for b in bounds)
-    scale = min((w-20)/max(1, maxx-minx), (h-30)/max(1, maxy-miny))
-    return [(info['id'], (10+(b[0]-minx)*scale, 23+(maxy-b[1]-b[3])*scale,
-                         max(3,b[2]*scale-3), max(3,b[3]*scale-3)))
+    extent_w, extent_h = max(1, maxx-minx), max(1, maxy-miny)
+    scale = min((w-18)/extent_w, (h-20)/extent_h)
+    ox, oy = (w-extent_w*scale)/2, (h-extent_h*scale)/2
+    return [(info['id'], (ox+3+(b[0]-minx)*scale, oy+3+(maxy-b[1]-b[3])*scale,
+                         max(3,b[2]*scale-6), max(3,b[3]*scale-6)))
             for info,b in zip(infos,bounds)]
 
 
@@ -22,6 +25,9 @@ class SettingPreview(NSView):
     """A bounded, accessible semantic diagram, not a second interactive control."""
     @objc.python_method
     def update(self, kind, data, description):
+        if (getattr(self, "kind", None) == kind and self.data == data
+                and self.description == description):
+            return
         self.kind, self.data, self.description = kind, data, description
         self.setAccessibilityElement_(True)
         self.setAccessibilityRole_("AXImage")
@@ -92,20 +98,33 @@ class SettingPreview(NSView):
                          'none':'nosign'}.get(action, 'cursorarrow'), 67, cy-9)
         elif self.kind == 'scroll':
             natural, gain, usable = d
-            self.arrow(13, h/2, True)
-            self.text('笔', 0, 0)
-            self.text('→', 30, h/2-6, 14)
-            self.arrow(58, h/2, natural)
-            self.text('内容', 48, 0)
-            self.text('×%g' % gain if usable else '未绑定', 80, h/2-6, 11)
+            ink = art.tint("gestures")
+            art.fill(art.wash(ink, .09), 0, 0, w, h, 11)
+            if not usable:
+                art.text("先把快速滑动设为滚动翻页", 6, h/2-8, w-12, 12,
+                         NSColor.secondaryLabelColor(), center=True)
+                return
+            art.text("笔尖向上", 10, h/2-8, w*.29, 12, ink, True, True)
+            art.text("→", w*.30, h/2-10, w*.12, 15, ink, center=True)
+            art.text("内容向上" if natural else "内容向下", w*.42, h/2-8, w*.28, 12, ink, True, True)
+            x = w*.82
+            for i in range(3):
+                dx = x+i*10
+                length = min(29, 9+gain*9)
+                y = h/2-length/2
+                art.fill(art.wash(ink, .22+.33*i), dx, y, 3, length, 1.5)
+            top = h/2+(length/2+2)*(1 if natural else -1)
+            dy = -4 if natural else 4
+            art.line(ink, 2, (x+17, top+dy), (x+21.5, top), (x+26, top+dy))
         elif self.kind == 'timeline':
             ms, maximum = d
             left, right, cy = 9, w-10, h-5
             self.line([(left, cy), (right, cy)], NSColor.separatorColor())
             if ms:
                 marker = left + (right-left)*min(ms/maximum, 1)
-                self.line([(left, cy), (marker, cy)])
-                self.dot(marker, cy, 3)
+                ink = art.tint("gestures")
+                self.line([(left, cy), (marker, cy)], ink)
+                art.dot(ink, marker, cy, 3)
                 self.text('%d ms' % ms, w/2-25, 0)
                 self.text('短', left, 0); self.text('长', right-10, 0)
             else:
@@ -121,21 +140,3 @@ class SettingPreview(NSView):
             on, name = d
             self.symbol(name if on else 'pause.circle', 2, h/2-9)
             self.text('已开启' if on else '已关闭', 28, h/2-7, 11)
-        elif self.kind == 'monitors':
-            infos, resolved = d
-            if not infos:
-                self.symbol('display.trianglebadge.exclamationmark', 5, 30, 30)
-                self.text('未读取到在线显示器', 50, 40, 12)
-                return
-            # Diagram is proportional to the live global bounds, not invented screens.
-            for display_id, (x, y, bw, bh) in monitor_regions(infos, w, h):
-                selected = display_id == resolved
-                color = NSColor.controlAccentColor() if selected else NSColor.secondaryLabelColor()
-                color.setStroke()
-                box = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(NSMakeRect(x,y,bw,bh), 3, 3)
-                box.setLineWidth_(2.5 if selected else 1); box.stroke()
-                if selected:
-                    color.colorWithAlphaComponent_(0.12).setFill(); box.fill()
-                    self.symbol('cursorarrow', x+bw/2-8, y+bh/2-8, 16)
-                self.text(str(display_id), x+5, y+4, 9)
-            self.text('高亮 = 引擎当前光标基准屏 · 示意比例', 10, 3, 10)

@@ -5,34 +5,84 @@ import AppKit as A
 import dptouch_mapping as M
 import dptouch_mirror as MIRROR
 import dptouch_audio as AUDIO
+import dptouch_settings_art as art
 import dptouch_pen_guide as GUIDE
 import dptouch_viewport as VP
-from dptouch_preferences import _add, _fill, _line
+from dptouch_preferences import _add
+
+
+def build_sections(owner, parent, x, w, y, build_screen):
+    """Mount all three panes once to keep native focus, preview state and callbacks."""
+    from dptouch_window import _TouchModeSegments
+    labels = ("屏幕与光标", "方向与镜像", "亮度与声音")
+    tabs = _TouchModeSegments.alloc().initWithFrame_(owner._r(x, y, w, 32))
+    tabs.setSegmentCount_(len(labels))
+    tabs.setTrackingMode_(0)
+    tabs.setSegmentStyle_(5)
+    tabs.setAccessibilityLabel_("显示器设置分区")
+    for i, title in enumerate(labels):
+        tabs.setLabel_forSegment_(title, i)
+        tabs.setWidth_forSegment_(w/len(labels), i)
+    tabs.setTarget_(owner)
+    tabs.setAction_("onDisplaySection:")
+    _add(owner, parent, "display_sections", tabs)
+    y += 46
+    height = 435
+    area = A.NSView.alloc().initWithFrame_(owner._r(x, y, w, height))
+    _add(owner, parent, "display_area", area)
+    # The host's _r uses window coordinates. This fixed offset converts that
+    # convention to each smaller pane without changing global layout state.
+    start = owner._H-height
+    for idx in range(len(labels)):
+        pane = A.NSView.alloc().initWithFrame_(area.bounds())
+        pane.setHidden_(True)
+        pane.setAccessibilityLabel_(labels[idx])
+        _add(owner, area, "display_section_%d" % idx, pane)
+        if idx == 0:
+            build_screen(owner, pane, 0, w, start)
+        elif idx == 1:
+            build_mapping(owner, pane, 0, w, start)
+        else:
+            top = build_dimming(owner, pane, 0, w, start)
+            build_audio(owner, pane, 0, w, top)
+    select_section(owner, 1 if owner.app.mirror_preview.busy else getattr(owner, "_display_section", 0))
+    return y+height
+
+
+def select_section(owner, index):
+    if "display_sections" not in owner.c or index not in range(3):
+        return
+    owner._display_section = index
+    owner.c["display_sections"].setSelectedSegment_(index)
+    for idx in range(3):
+        owner.c["display_section_%d" % idx].setHidden_(idx != index)
 
 
 class PanelPreview(A.NSView):
-    """Render the oriented tablet, its physical top edge and the active image."""
+    """The white camera mark indicates the physical top, independent of viewport."""
+    def isFlipped(self):
+        return True
+
     def drawRect_(self, dirty):
-        from dptouch_window import brand_color
         panel = getattr(self, "panel", M.PanelMap())
         w, h = self.bounds().size
         portrait = panel.angle in (90, 270)
-        pw, ph = (h * 2/3, h) if portrait else (h * 1.5, h)
-        px = (w - pw) / 2
-        _fill(A.NSColor.colorWithWhite_alpha_(.15, 1), px, 0, pw, ph, 7)
+        ph = h-16
+        pw = ph * (2/3 if portrait else 1.5)
+        px, py = (w-pw)/2, 8
+        border = art.box(px, py, pw, ph, 9)
+        art.shadow(border, 5)
+        art.fill(art.rgb(0x161620), px, py, pw, ph, 9)
+        art.stroke(art.rgb(0x74727B), border, .8)
         left, top, width, height = panel.viewport
-        iw, ih = (pw - 10) * width, (ph - 10) * height
-        ix, iy = px + 5 + left * (pw - 10), 5 + top * (ph - 10)
-        _fill(A.NSColor.colorWithWhite_alpha_(.97, 1), ix, iy, iw, ih, 3)
-        _fill(brand_color(), ix + 3, iy + ih - 6, iw - 6, 3, 1)
-        ink = A.NSColor.colorWithWhite_alpha_(.73, 1)
-        for idx in range(3):
-            ty = iy + ih * (.66 - .16 * idx)
-            _line(ink, 1.5, (ix + iw * .11, ty), (ix + iw * (.65 if idx == 2 else .87), ty))
-        # The camera marks the physical top edge even at 180°.
-        cx, cy = {0: (w/2, ph-2.5), 90: (px+pw-2.5, ph/2),
-                  180: (w/2, 2.5), 270: (px+2.5, ph/2)}[panel.angle]
-        _fill(A.NSColor.whiteColor(), cx-1.4, cy-1.4, 2.8, 2.8, 1.4)
+        iw, ih = (pw-12)*width, (ph-12)*height
+        ix, iy = px+6+left*(pw-12), py+6+top*(ph-12)
+        art.wallpaper(ix, iy, iw, ih, 3)
+        art.fill(art.rgb(0xFFFFFF, .72), ix, iy, iw, 4, 2)
+        art.pointer(ix+iw*.46, iy+ih*.44, .65)
+        cx, cy = {0: (w/2, py+3), 90: (px+pw-3, h/2),
+                  180: (w/2, py+ph-3), 270: (px+3, h/2)}[panel.angle]
+        art.dot(art.rgb(0xFFFFFF), cx, cy, 1.65)
 
 
 def build_mapping(owner, v, x, w, y):
@@ -55,17 +105,17 @@ def build_mapping(owner, v, x, w, y):
         return make
 
     def preview(parent, top, inner_w):
-        view = PanelPreview.alloc().initWithFrame_(owner._r(x+20, top+14, 148, 86))
+        view = PanelPreview.alloc().initWithFrame_(owner._r(x+12, top+11, 220, 145))
         view.setAccessibilityElement_(True)
         view.setAccessibilityRole_("AXImage")
         _add(owner, parent, "panel_preview", view)
-        _add(owner, parent, "panel_status", _label("", owner._r(x+190, top+13, w-210, 18),
+        _add(owner, parent, "panel_status", _label("", owner._r(x+246, top+31, w-266, 20),
                                                     size=13, bold=True))
-        _add(owner, parent, "panel_detail", _label("", owner._r(x+190, top+36, w-210, 17),
+        _add(owner, parent, "panel_detail", _label("", owner._r(x+246, top+59, w-266, 19),
                                                     size=11.5, dim=True))
-        strip = A.NSView.alloc().initWithFrame_(owner._r(x+190, top+65, w-366, 28))
+        strip = A.NSView.alloc().initWithFrame_(owner._r(x+246, top+99, w-422, 28))
         parent.addSubview_(strip)
-        _add(owner, strip, "panel_help", _label("", A.NSMakeRect(0, 5, w-366, 18),
+        _add(owner, strip, "panel_help", _label("", A.NSMakeRect(0, 5, w-422, 18),
                                                size=11.5, dim=True))
         _add(owner, strip, "mirror_measure", _button(
             "实测黑边…", A.NSMakeRect(0, 0, 106, 28), owner, "onMirrorMeasure:", small=True))
@@ -73,7 +123,7 @@ def build_mapping(owner, v, x, w, y):
             "恢复估算", A.NSMakeRect(114, 0, 102, 28), owner, "onMirrorReset:", small=True))
         owner.c["mirror_reset"].setToolTip_("只清除当前方向和画面尺寸的实测黑边")
         _add(owner, parent, "panel_settings", _button("打开显示器设置…",
-             owner._r(x+w-165, top+65, 145, 28), owner.app, "actOpenDisplaySettings:", small=True))
+             owner._r(x+w-165, top+99, 145, 28), owner.app, "actOpenDisplaySettings:", small=True))
 
     def mirror(parent, top, inner_w):
         parent.addSubview_(_label("临时镜像与扩展", owner._r(x+20, top+10, w-264, 18), 13.5))
@@ -85,12 +135,12 @@ def build_mapping(owner, v, x, w, y):
             "试用镜像", owner._r(x+w-135, top+16, 115, 28), owner, "onMirrorAction:", small=True))
 
     end = owner._group(v, x, y, w, [
-        dict(title="输入方向", desc="跟随系统旋转，或指定平板顺时针转过的角度", cw=320,
+        dict(title="输入方向", h=62, desc="跟随系统旋转，或指定平板顺时针转过的角度", cw=320,
              control=control("panel_rotation", "输入方向", ("自动", "0°", "90°", "180°", "270°"))),
-        dict(title="画面范围", desc="自动仅在镜像时按比例排除黑边", cw=320,
+        dict(title="画面范围", h=62, desc="自动仅在镜像时按比例排除黑边", cw=320,
              control=control("panel_fit", "画面范围", ("自动", "铺满屏幕", "等比留边"))),
-        dict(h=114, full=preview),
-        dict(h=60, full=mirror),
+        dict(h=168, full=preview),
+        dict(h=66, full=mirror),
     ], title="方向与镜像", note="调整桥接笔、兼容触控和画布插件的落点。系统原生手指触控仍由 macOS 处理。")
     refresh_mapping(owner)
     return end + 10
@@ -250,7 +300,7 @@ def build_dimming(owner, v, x, w, y):
         _add(owner, parent, "dp_brightness_check", _button(
             "读取亮度", owner._r(x+w-130, top+16, 110, 28), owner, "onPanelBrightness:", small=True))
 
-    end = owner._group(v, x, y, w, [dict(h=78, full=row), dict(h=60, full=hardware)],
+    end = owner._group(v, x, y, w, [dict(h=84, full=row), dict(h=67, full=hardware)],
                        title="平板画面亮度",
                        note="滑杆只调暗画面，不改变硬件背光。断开、暂停、显示布局变化或退出时恢复。")
     refresh_dimming(owner)
@@ -324,8 +374,8 @@ def build_audio(owner, v, x, w, y):
             "选择输出…", owner._r(x + w - 148, top + 16, 128, 26), owner, "onPanelAudioChoices:", small=True))
 
     end = owner._group(v, x, y, w, [
-        dict(title="连接时切换播放设备", desc="仅切换 Mac 默认声音输出，不调节音量", cw=36, control=toggle),
-        dict(h=60, full=route),
+        dict(title="连接时切换播放设备", h=62, desc="仅切换 Mac 默认声音输出，不调节音量", cw=36, control=toggle),
+        dict(h=66, full=route),
     ], title="DP 音频", note="断开或暂停时尝试恢复原输出。手动切到耳机等其他设备后，本次连接不再自动切换。")
     refresh_audio(owner)
     return end + 10
