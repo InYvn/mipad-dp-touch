@@ -36,16 +36,62 @@ static void contact(int i, int flags, int id, int x) {
 }
 
 static enum InkResult report(int64_t t, int count) {
-    unsigned char tmp[REPORT_LEN], snapshot[REPORT_LEN];
+    unsigned char snapshot[REPORT_LEN];
     in[61] = (unsigned char)count;
     memcpy(snapshot, in, sizeof(in));
-    enum InkResult action = ink_touch(&guard, in, sizeof(in), t, tmp);
+    InkFrame frame = { .guard = guard, .slots = rx };
+    ssize_t rc = ink_send(&frame, 1, 7, in, t, sink);
+    assert(rc == REPORT_LEN);
+    ink_settle(&guard, &rx, &frame, rc);
     assert(!memcmp(snapshot, in, sizeof(in)));
-    if (action != INK_SKIP) {
-        ssize_t rc = rx_send(&rx, 1, 7, action == INK_MASK ? tmp : in, sizeof(in), sink);
-        assert(rc == REPORT_LEN);
+    return frame.action;
+}
+
+static ssize_t failure;
+static ssize_t fail_write(int fd, const void *buf, size_t n) {
+    assert(fd == 7 && n == REPORT_LEN && buf);
+    errno = EAGAIN;
+    return failure;
+}
+
+static void drop(int64_t t, int count) {
+    in[61] = (unsigned char)count;
+    InkFrame frame = { .guard = guard, .slots = rx };
+    ssize_t rc = ink_send(&frame, 1, 7, in, t, fail_write);
+    assert(rc == failure);
+    ink_settle(&guard, &rx, &frame, rc);
+}
+
+static void interrupted_writes(void) {
+    for (failure = -1; failure < REPORT_LEN; ++failure) {
+        start();
+        contact(0, 3, 17, 110);
+        drop(10, 1);  /* a rejected down is not an ongoing gesture */
+        ink_pen(&guard, 9, 11);
+        assert(report(12, 1) == INK_SKIP && !sent);
+        assert(report(13, 0) == INK_PASS);
+
+        start();
+        contact(0, 3, 18, 111);
+        assert(report(20, 1) == INK_PASS);
+        contact(0, 3, 18, 222);
+        drop(21, 1);
+        ink_pen(&guard, 8, 22);
+        contact(0, 3, 30, 92);
+        drop(23, 1);  /* release failed while a palm remained */
+        assert(guard.had_contacts && !guard.visible[18] && !guard.visible[30]);
+        assert(report(2000, 1) == INK_MASK && sent == 2);
+        assert(last[61] == 0 && !last[1] && last[2] == 18 && last[3] == 111);
+        assert(report(2001, 1) == INK_SKIP && sent == 2);
+        assert(report(2002, 0) == INK_PASS && !guard.holding);
     }
-    return action;
+    start();
+    InkFrame frame = { .guard = guard, .slots = rx };
+    ssize_t rc = ink_send(&frame, 1, 7, in, 100, sink);
+    ink_pen(&guard, 8, 102);  /* concurrent pen hover during delivery */
+    ink_settle(&guard, &rx, &frame, rc);
+    contact(0, 3, 3, 123);
+    assert(report(110, 1) == INK_SKIP);
 }
 
 static void palm_first(void) {
@@ -134,6 +180,7 @@ static void unrelated(void) {
 }
 
 int main(void) {
+    interrupted_writes();
     palm_first();
     pinch_then_palm();
     expiry_and_reconnect();

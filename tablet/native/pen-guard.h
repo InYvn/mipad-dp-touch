@@ -1,5 +1,5 @@
 /* Optional split-only palm protection. No timer, extra threads or synthetic
- * touches. Called with split_lock held. The stock v4 slotter still emits all
+ * touches. The stock v4 slotter still emits all
  * releases, including the final one when only rejected contacts remain. */
 #ifndef MIPAD_PEN_GUARD_H
 #define MIPAD_PEN_GUARD_H
@@ -51,5 +51,37 @@ static enum InkResult ink_touch(InkGuard *g, const unsigned char *b, size_t n,
     memcpy(g->visible, visible, sizeof(visible));
     if (!hidden) return INK_PASS;
     return (allowed || before) ? INK_MASK : INK_SKIP;
+}
+
+/* Stage both the visibility map and the v4 slotter until a whole report
+ * reaches the endpoint. The slow write must not hold the pen routing lock. */
+typedef struct {
+    InkGuard guard;
+    RX slots;
+    enum InkResult action;
+} InkFrame;
+
+static ssize_t ink_send(InkFrame *frame, int enabled, int fd, const unsigned char *input,
+                        int64_t now, writer send) {
+    unsigned char masked[REPORT_LEN];
+    frame->action = enabled ? ink_touch(&frame->guard, input, REPORT_LEN, now, masked) : INK_PASS;
+    if (frame->action == INK_SKIP) return REPORT_LEN;
+    const unsigned char *data = frame->action == INK_MASK ? masked : input;
+    return rx_send(&frame->slots, 1, fd, data, REPORT_LEN, send);
+}
+
+static void ink_settle(InkGuard *current, RX *slots, const InkFrame *frame, ssize_t sent) {
+    if (sent != REPORT_LEN) {
+        /* Preserve the host's last coordinates and need for a release. Don't
+         * admit a contact the host never saw or resurrect one that was lifted. */
+        current->holding |= frame->guard.holding;
+        for (size_t i = 0; i < sizeof(current->visible); ++i)
+            current->visible[i] &= frame->guard.visible[i];
+        return;
+    }
+    int64_t deadline = current->until;  /* pen packets can arrive during write */
+    *current = frame->guard;
+    current->until = deadline;
+    *slots = frame->slots;
 }
 #endif

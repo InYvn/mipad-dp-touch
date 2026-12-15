@@ -32,6 +32,14 @@ static int64_t now_ms(void) {
 #include "pen-guard.h"
 __attribute__((used)) static const char ink_variant[] = "MipadPenGuard";
 static InkGuard ink;
+static uint64_t ink_epoch;
+static pthread_mutex_t ink_writer = PTHREAD_MUTEX_INITIALIZER;
+/* Called with split_lock held. Never commit an old write into a new session. */
+static void reset_ink_session(void) {
+    ++ink_epoch;
+    ink_reset(&ink);
+    rx_reset(&state);
+}
 #endif
 #include "pen-split-gadget.c"
 #endif
@@ -71,13 +79,16 @@ static int target_fd(int fd, struct stat *s) {
 static void reset(const char *why, int fd) {
     int e = errno;
     __android_log_print(ANDROID_LOG_INFO, "FullSplitBounded", "reset=%s fd=%d", why, fd);
-    rx_reset(&state);
-    state.generation++;
 #ifdef MIPAD_INK_GUARD
     /* The first touch write may follow a pen hover on a newly opened fd. */
     pthread_mutex_lock(&split_lock);
-    if (strcmp(why, "target-generation") || owner_fd >= 0) ink_reset(&ink);
+    int64_t until = (!strcmp(why, "target-generation") && owner_fd < 0) ? ink.until : 0;
+    reset_ink_session();
+    ink.until = until;
     pthread_mutex_unlock(&split_lock);
+#else
+    rx_reset(&state);
+    state.generation++;
 #endif
     errno = e;
 }
@@ -117,18 +128,23 @@ ssize_t write(int fd, const void *b, size_t n) {
         rdevice = s.st_rdev;
     }
 #ifdef MIPAD_INK_GUARD
-    unsigned char masked[REPORT_LEN];
     if (n == REPORT_LEN && b && ((const unsigned char *)b)[0] == 1) {
+        pthread_mutex_lock(&ink_writer);
         pthread_mutex_lock(&split_lock);
-        enum InkResult decision = split_active ?
-            ink_touch(&ink, b, n, now_ms(), masked) : INK_PASS;
+        InkFrame frame = { .guard = ink, .slots = state };
+        uint64_t epoch = ink_epoch;
+        int active = split_active;
         pthread_mutex_unlock(&split_lock);
-        if (decision == INK_SKIP) {
-            entered = 0;
-            errno = saved;
-            return (ssize_t)n;
-        }
-        if (decision == INK_MASK) b = masked;
+        errno = saved;
+        ssize_t sent = ink_send(&frame, active, fd, b, now_ms(), raw_write);
+        int err = sent >= 0 ? saved : errno;
+        pthread_mutex_lock(&split_lock);
+        if (epoch == ink_epoch) ink_settle(&ink, &state, &frame, sent);
+        pthread_mutex_unlock(&split_lock);
+        pthread_mutex_unlock(&ink_writer);
+        entered = 0;
+        errno = err;
+        return sent;
     }
 #else
     if (n == 62 && ((const unsigned char *)b)[0] == 1 && ((const unsigned char *)b)[61] <= 2) {

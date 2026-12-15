@@ -200,7 +200,7 @@ static ssize_t split_udc_write(int fd, const void *buf, size_t n) {
     ssize_t r;
     int unbound = udc_unbound();
 #ifdef MIPAD_INK_GUARD
-    if (unbound) ink_reset(&ink);
+    if (unbound) reset_ink_session();
 #endif
     if (unbound) recover_split();
     if (unbound && owns_pen && cleanup_split()) {
@@ -229,7 +229,7 @@ static ssize_t split_udc_write(int fd, const void *buf, size_t n) {
     int saved = errno;
     if (off && udc_unbound()) {
 #ifdef MIPAD_INK_GUARD
-        ink_reset(&ink);
+        reset_ink_session();
 #endif
         recover_split();
         if (owns_pen && cleanup_split())
