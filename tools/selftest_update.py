@@ -91,7 +91,11 @@ def test_sha_and_notes():
     check("模块行在前也不误取",
           U.parse_sha256("SHA256  %s  mipad-dp-touch-module-v1.0.zip\nSHA256  %s  Mipad-DP-Touch-1.2.dmg"
                          % ("0" * 64, HEX)), HEX)
-    ok("更新说明是截断过的", len(U.short_notes("x" * 5000)) <= 1000)
+    check("保留完整的短说明", U.short_notes("x" * 5000), "x" * 5000)
+    check("超过 6000 字符才截断", U.short_notes("x" * 6001), "x" * 6000 + "…")
+    check("不使用模块的摘要", U.parse_sha256("SHA256 " + HEX + " module.zip"), None)
+    check("不使用另一安装包的摘要", U.parse_sha256("b.dmg SHA256 " + HEX, "a.dmg"), None)
+    check("不匹配同名后缀", U.parse_sha256("beta.dmg SHA256 " + HEX, "a.dmg"), None)
 
 
 def test_assets():
@@ -131,8 +135,14 @@ def test_check():
     ok("返回不是 JSON -> 失败不崩", not r["ok"])
 
     r = U.check("1.0.0", opener=opener_for(rel(body="这次没写校验段")))
-    ok("正文没写 SHA256 时照样能更新, 只是校验值缺失", r["ok"] and r["newer"]
-       and r["sha256"] is None)
+    ok("缺少 SHA256 时保留版本信息但不自动下载", not r["ok"] and r["newer"]
+       and r["sha256"] is None and not r["url"] and "SHA-256" in r["why"])
+    assets = [dict(name="a.dmg", browser_download_url="https://example.invalid/a.dmg",
+                   digest="sha256:" + HEX)]
+    r = U.check("1.0.0", opener=opener_for(rel(body="", assets=assets)))
+    ok("支持 GitHub 安装包摘要", r["ok"] and r["sha256"] == HEX)
+    r = U.check("1.0.0", opener=opener_for(rel(body="a.dmg SHA256 " + "b"*64, assets=assets)))
+    ok("安装包与正文摘要冲突时拒绝", not r["ok"] and not r["url"])
 
 
 def test_download():
@@ -141,6 +151,11 @@ def test_download():
     data = b"Mipad" * 1000
     import hashlib
     real = hashlib.sha256(data).hexdigest()
+    try:
+        U.download("u", dest, opener=lambda *_: FAILED.append("不应请求下载"))
+        FAILED.append(("缺少摘要必须抛 UpdateError", "UpdateError", "没抛"))
+    except U.UpdateError:
+        ok("缺少摘要不落盘", not os.path.exists(dest))
     prog = []
     p, sha = U.download("u", dest, progress=lambda g, t: prog.append((g, t)),
                         opener=opener_for(data), expected_sha=real)
@@ -160,7 +175,7 @@ def test_download():
        and not os.path.exists(os.path.join(tmp, "y.dmg")))
     try:
         U.download("u", os.path.join(tmp, "z.dmg"), opener=opener_for(None,
-                   urllib.error.URLError("no net")))
+                   urllib.error.URLError("no net")), expected_sha=real)
         FAILED.append(("下载失败必须抛 UpdateError", "UpdateError", "没抛"))
     except U.UpdateError:
         PASSED[0] += 1

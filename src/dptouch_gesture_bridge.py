@@ -24,8 +24,9 @@ FN_FLAG = 0x00800000  # kCGEventFlagMaskSecondaryFn
 
 
 class GestureBridge:
-    def __init__(self, log):
+    def __init__(self, log, accept_event):
         self._log = log
+        self._accept_event = accept_event
         self._thread = None
         self._tap = None
         self._running = False
@@ -72,7 +73,18 @@ class GestureBridge:
                 if self._tap:
                     Q.CGEventTapEnable(self._tap, True)
                 return event
+            if type_ != Q.kCGEventKeyDown:
+                return event
             code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
+            if code not in (F13_KEYCODE, F16_KEYCODE, F17_KEYCODE, F18_KEYCODE):
+                return event
+            if not self._accept_event(event):
+                return event
+            if Q.CGEventGetFlags(event) & (Q.kCGEventFlagMaskControl | Q.kCGEventFlagMaskAlternate |
+                                           Q.kCGEventFlagMaskCommand | Q.kCGEventFlagMaskShift):
+                return event
+            if Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventAutorepeat):
+                return event
             if code == F13_KEYCODE:
                 self._notify_center()
             elif code == F16_KEYCODE:

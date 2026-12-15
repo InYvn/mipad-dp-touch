@@ -298,9 +298,9 @@ def find_helper():
         pass
     here = os.path.dirname(os.path.abspath(__file__))
     cands += [
+        os.path.normpath(os.path.join(here, "..", "build", "native", HELPER_NAME)),
         os.path.normpath(os.path.join(here, "..", "tools", "native", "build", HELPER_NAME)),
         os.path.normpath(os.path.join(here, "..", "tools", "native", HELPER_NAME)),
-        os.path.normpath(os.path.join(here, "..", "build", "native", HELPER_NAME)),
     ]
     for c in cands:
         try:
@@ -392,9 +392,9 @@ def _run_helper(helper, argv, timeout=20):
 class EDIDController(object):
     """管理位置校正 override 的完整生命周期 (guard 子进程 + 备份 + 会话状态)。
 
-    状态机: disabled / unsupported / ambiguous / checking / applied / failed。
+    状态机: disabled / unsupported / ambiguous / checking / applied / restore_pending / failed。
     规则 (与报告约束一一对应):
-      · 只有 app 启用 + 原生触控 + 校正开关三者同时为真才管理;
+      · App 启用且位置修正开启时管理。接管既有校正时只能读回，不能跨句柄恢复。
       · 应用以**有效几何读回**为准; API rc=0 但读回没变 -> 判失败并恢复;
       · 恢复后也要读回验证 (尺寸回到工厂值, EDID 与备份逐字节一致);
       · 应用前对照工厂备份, 有第三方残留 override 一律拒绝覆盖;
@@ -445,6 +445,8 @@ class EDIDController(object):
         self._last_error = ""
         self._apply_report = None
         self._restore_report = None
+        self._restore_sig = None
+        self._restore_retry_at = 0.0
         os.makedirs(self.state_dir, exist_ok=True)
 
     # ---------------- 环境 (真实实现) ----------------
@@ -579,13 +581,16 @@ class EDIDController(object):
         # 「接入后过一会儿才闪/断一次」); 先改几何, 这次重配置并进初次接入。
         want = self._app_enabled and self._correct
         if not want:
-            if self._proc is not None:
-                self._restore("开关已关闭")
+            if self._proc is not None or self._adopted:
+                return self._restore("开关已关闭")
+            elif self._state == "restore_pending":
+                # 系统可能在重新连接后恢复，只有读回工厂数据才清除提示。
+                self._confirm_existing_restore()
             elif self._state not in ("disabled", "failed"):
                 self._set_state("disabled", "未启用")
             return self.status()
         if not self.helper_ok():
-            if self._proc is not None:
+            if self._proc is not None or self._adopted:
                 self._restore("助手不可用")
             return self._set_state("unsupported",
                                    "原生助手不可用 (vedid 未打包/无法执行)")
@@ -955,13 +960,46 @@ class EDIDController(object):
             return self._set_state("disabled", "guard 已退出并确认恢复")
         return self._set_state("failed", "guard 报告恢复, 但读回验证不一致")
 
+    def _confirm_existing_restore(self, force=False):
+        """只读复核原平板。重启前遗留的校正没有可用于安全回滚的原始句柄。"""
+        if not self._target:
+            return False
+        # 屏幕尺寸可能比 EDID 先稳定。拓扑/尺寸变化立刻复核，读回失败则限频重试。
+        size = self._safe_size(self._target["id"])
+        sig = (self._displays_sig(), size)
+        if not force and sig == self._restore_sig:
+            if self._clock() < self._restore_retry_at or size == self._readback_after:
+                return False
+        self._restore_sig = sig
+        self._restore_retry_at = self._clock() + 5.0
+        tgt, _ = self._same_target_now()
+        if not tgt or tgt["serial"] != self._target["serial"]:
+            return False
+        self._target = tgt
+        if not self._verify_restored():
+            return False
+        self._sig = None
+        self._readback_after = None
+        self._last_error = ""
+        self._restore_report = {"stage": "restored", "restored": True, "read_only": True}
+        self._set_state("disabled", "已读回工厂 EDID 和原始尺寸")
+        return True
+
     def _restore(self, reason, verify=True):
         """主动关掉 guard: 助手经原保留句柄恢复工厂 EDID, 再读回验证。"""
         if self._proc is None:
             if self._adopted:
                 self._adopted = False
-                self.log("EDID 校正: 接管的 override 没有 guard 句柄，"
-                         "无法主动恢复；拔插或重启后由系统恢复工厂 EDID")
+                self._debounce_until = 0.0
+                if self._confirm_existing_restore(force=True):
+                    return self.status()
+                self._last_error = "没有原始校正句柄，无法确认已恢复工厂尺寸"
+                self._restore_report = {"stage": "restore_pending", "restored": False,
+                                        "read_only": True, "error": self._last_error}
+                self.log("EDID 校正: %s" % self._last_error)
+                return self._set_state("restore_pending", "先前的校正可能仍生效，请重新连接平板后检查")
+            if self._state in ("restore_pending", "failed"):
+                return self.status()
             return self._set_state("disabled", reason)
         self.log("EDID 校正: 恢复工厂 EDID (%s)" % reason)
         doc = self._close_and_collect() or {}
@@ -982,8 +1020,12 @@ class EDIDController(object):
         bp = self.backup_path()
         if tgt is None or not os.path.exists(bp):
             return False
-        with open(bp, "rb") as f:
-            factory = f.read()
+        try:
+            with open(bp, "rb") as f:
+                factory = f.read()
+        except OSError as e:
+            self._last_error = str(e)
+            return False
         ok_size = False
         size = self._safe_size(tgt["id"])
         cm = (factory[21], factory[22]) if len(factory) > 22 else (0, 0)
@@ -1007,8 +1049,6 @@ class EDIDController(object):
     def shutdown(self, reason="App 退出"):
         """App 退出/重启前必须调用: 关 guard -> 助手经原句柄恢复 -> 读回验证。"""
         try:
-            if self._proc is not None:
-                return self._restore(reason)
-            return self._set_state("disabled", reason)
+            return self._restore(reason)
         finally:
             self.status()

@@ -261,7 +261,11 @@ def _dict(pairs):
     for i, (k, v) in enumerate(pairs):
         keys[i] = H.cfstr(k)
         vals[i] = H.cfnum(v)
-    return H.cf.CFDictionaryCreate(None, keys, vals, n, H.CF_KB(), H.CF_VB())
+    try:
+        return H.cf.CFDictionaryCreate(None, keys, vals, n, H.CF_KB(), H.CF_VB())
+    finally:
+        for ref in (*keys, *vals):
+            H.cf.CFRelease(ref)
 
 
 def _cfstr_to_str(ref):
@@ -421,6 +425,7 @@ class Engine(object):
         self._pro_pen = PP.ProPen()
         self.reset_counters()
         self._want_down = False
+        self._pointer_device = None   # 触发本次按下的 IOHIDDeviceRef
         self._touch_cookies = set()   # 「触摸+笔」接口里第 1 根手指的元素 cookie
         self._finger_map = []         # 全部触点的 cookie 表 (双指滚动用)
         self._cookie2finger = {}      # cookie -> (手指序号, 类型)
@@ -603,7 +608,7 @@ class Engine(object):
                        legacy_ack=self.cfg.get("legacy_touch_ack", False))
 
     def _pen_seized(self):
-        """笔接口是否会被独占 —— 与 _hid_thread 里建 pen manager 的条件保持一致。"""
+        """只独占已验证的笔接口。允许未知机型时仍以共享模式接收笔事件。"""
         return (PEN_USAGE in H.match_usages(self.cfg.get("input_mode", "auto"))
                 and not self.cfg["allow_unknown"])
 
@@ -618,6 +623,38 @@ class Engine(object):
         return (self.cfg.get("touch_mode") == "legacy"
                 and bool(self.cfg.get("legacy_touch_ack")))
 
+    def _cancel_pointer(self):
+        """中断时只配对已发出的 Down，不能把未完成的按压判成轻点或长按。"""
+        self._want_down = False
+        self._pointer_device = None
+        self.pres_cur = 0
+        b = self.b
+        try:
+            if b.dragging:
+                b.post(H.LUP, at=b.drag_pos())
+        except Exception as e:
+            self._log_err_once("中断拖拽时释放按键失败", e)
+        finally:
+            b.reset_state()
+
+    def _cancel_gesture(self):
+        self._cancel_pointer()
+        if self._pinch_active and self._pinch_native_ok:
+            try:
+                self.b.pinch_native(0.0, 4, *self._pinch_last_pt)
+            except Exception as e:
+                self._log_err_once("中断捏合时结束手势失败", e)
+        self._fstate = [{"down": False, "x": None, "y": None} for _ in self._fstate]
+        self._touch_clear()
+        self._multi = False
+        self._two_prev = None
+        self._two_pend = [0.0, 0.0]
+        self._latch_until = 0.0
+        self._pinch_prev = None
+        self._pinch_acc = self._pinch_pend = self._pinch_fb = 0.0
+        self._pinch_dist_s = None
+        self._pinch_active = False
+
     def _update_locked(self, kw):
         before_mode = self._mode["selected_mode"]
         before_seize = self._seize_wanted()
@@ -629,42 +666,20 @@ class Engine(object):
                   self.cfg.get("input_mode", "auto"),
                   self._mode["native_touch"])
         self.cfg.update(kw)
-        if before_pro != (self.cfg.get("pro_pen") is True):
+        pro_changed = before_pro != (self.cfg.get("pro_pen") is True)
+        if pro_changed:
             self._end_pro_pen()
             self.pres_cur = 0
-            if not self.b.src_touch:
-                if self.b.dragging:
-                    self.b.post(H.LUP, at=self.b.drag_pos())
-                self._want_down = False
-                self.b.reset_state()
         self._mode = self._resolve_mode()
         self.cfg["native_touch"] = self._mode["native_touch"]
-        self._apply()
         after = (tuple(sorted(H.binds_from_cfg(self.cfg).items())),
                  self.cfg["allow_unknown"], bool(self.cfg.get("drag_pen")),
                  self.cfg.get("input_mode", "auto"),
                  self._mode["native_touch"])
-        if self._mode["selected_mode"] != before_mode and self.b.src_touch:
-            # End only synthetic gestures already begun, before clearing state.
-            # This is not a new click or a native touch-up.
-            if self.b.src_touch and self.b.dragging:
-                self.b.post(H.LUP)
-            if self._pinch_active and self._pinch_native_ok:
-                self.b.pinch_native(0.0, 4, *self._pinch_last_pt)
-            self._fstate = [{"down": False, "x": None, "y": None} for _ in self._fstate]
-            self._touch_clear()
-            self._multi = False
-            self._two_prev = None
-            self._two_pend = [0.0, 0.0]
-            self._latch_until = 0.0
-            self._pinch_prev = None
-            self._pinch_acc = self._pinch_pend = self._pinch_fb = 0.0
-            self._pinch_dist_s = None
-            self._pinch_active = False
-            self._want_down = False
-            self.b.reset_state()
-        if before[:4] != after[:4] or (before != after and self.b.src_touch):
-            self.b.reset_state()      # 绑定变了: 残留不能带到下一笔
+        if (before[:4] != after[:4] or (pro_changed and not self.b.src_touch) or
+                (self.b.src_touch and (before != after or self._mode["selected_mode"] != before_mode))):
+            self._cancel_gesture()   # 仍使用原来的坐标和拖拽设置配对抬起
+        self._apply()
         if (after[1] != before[1] or after[3] != before[3] or
                 self._seize_wanted() != before_seize) and (self.mgr is not None or self.mgr_pen is not None):
             return True                # stop/join 必须在释放 _lk 后进行
@@ -689,12 +704,7 @@ class Engine(object):
     def reset_transient(self):
         """丢掉中间状态 (菜单关掉时调用): 半按 / 划动中的残留不能带到下一次。"""
         with self._lk:
-            self._want_down = False
-            self.pres_cur = 0
-            b = self.b
-            b.down = False
-            b.scrolled = False
-            b.pend = 0.0
+            self._cancel_gesture()
 
     def _log_err_once(self, what, e):
         """同一个异常只写一次日志 (回调每秒可能触发上百次, 不能刷屏)"""
@@ -736,24 +746,39 @@ class Engine(object):
           但只按 0x18D1 匹配又会撞上机器上别的 Android 设备 —— 所以一起上。
         usage 认哪几个由 input_mode 决定（auto 模式下 0x02 笔 / 0x04 触摸+笔 都认；
         没做平板侧解锁的用户只会出现 0x02，所以 auto 与他们原来的行为完全一致）。
-        「允许未验证设备」时退化成 VID 白名单（给未验证机型 / 接口布局不同的机型留门）。
+        「允许未验证设备」只放宽 ProductID，保留接口过滤，防止两个管理器重复接收。
         """
         dicts = []
         mode = self.cfg.get("input_mode", "auto")
-        if self.cfg["allow_unknown"]:
-            for v in SUPPORTED_VENDOR_IDS:
-                dicts.append(_dict([(b"VendorID", v)]))
-        else:
-            for v in SUPPORTED_VENDOR_IDS:
-                for usage in (H.match_usages(mode) if usages is None else usages):
-                    dicts.append(_dict([(b"VendorID", v), (b"ProductID", PRODUCT_ID),
-                                        (b"PrimaryUsagePage", PEN_USAGE_PAGE),
-                                        (b"PrimaryUsage", usage)]))
+        for v in SUPPORTED_VENDOR_IDS:
+            identity = [(b"VendorID", v)]
+            if not self.cfg["allow_unknown"]:
+                identity.append((b"ProductID", PRODUCT_ID))
+            for usage in (H.match_usages(mode) if usages is None else usages):
+                dicts.append(_dict(identity + [(b"PrimaryUsagePage", PEN_USAGE_PAGE),
+                                               (b"PrimaryUsage", usage)]))
         arr = (ctypes.c_void_p * len(dicts))(*dicts)
         ret = H.cf.CFArrayCreate(None, arr, len(dicts), CF_AB())
         for d in dicts:
             H.cf.CFRelease(d)
         return ret
+
+    def _create_manager(self, usage):
+        manager = H.iokit.IOHIDManagerCreate(None, 0)
+        if not manager:
+            raise RuntimeError("无法创建 HID 管理器 (usage=%d)" % usage)
+        try:
+            matches = self._match([usage])
+            if not matches:
+                raise RuntimeError("无法创建 HID 匹配表")
+            try:
+                H.iokit.IOHIDManagerSetDeviceMatchingMultiple(manager, matches)
+            finally:
+                H.cf.CFRelease(matches)
+        except Exception:
+            H.cf.CFRelease(manager)
+            raise
+        return manager
 
     def start(self):
         """打开 HID。返回 IOHIDManagerOpen 的 rc (0 = 成功, 负值 = 缺权限)。
@@ -768,44 +793,47 @@ class Engine(object):
         self._ready.clear()
         self._th = threading.Thread(target=self._hid_thread, name="dptouch-hid", daemon=True)
         self._th.start()
-        self._ready.wait(5.0)         # 等 open 出结果, 好把 rc 报给界面
+        if not self._ready.wait(5.0):
+            self._stop_flag = True
+            self.last_error = "HID 启动超时"
+            return -1
         return self.rc
 
     def _hid_thread(self):
         """HID 线程: 建 manager -> 开 -> 跑自己的 run loop -> 收尾。"""
         try:
             usages = H.match_usages(self.cfg.get("input_mode", "auto"))
-            touch_usages = [u for u in usages if u == TOUCH_USAGE]
-            pen_usages = [u for u in usages if u == PEN_USAGE]
             self.mgr = None
             self.mgr_pen = None
             self.rc = 0
             value_cb = self._value_cb()
             touch_seized = self._seize_wanted()
-            pen_dev_cb = self._device_cb(True, exclusive=True)
+            pen_seized = self._pen_seized()
+            pen_dev_cb = self._device_cb(True, exclusive=pen_seized)
             touch_dev_cb = self._device_cb(True, exclusive=touch_seized)
             rm_cb = self._device_cb(False)
             # Keep callbacks alive until both managers are closed.
             pen_report_cb = self._report_cb(exclusive=True)
             touch_report_cb = self._report_cb(exclusive=touch_seized)
-            # 触摸接口单独一个 manager（0x04）；笔接口（0x02）用另一个 manager 独占，
+            # 触摸接口单独一个 manager（0x04），已验证的笔接口（0x02）由另一个 manager 独占，
             # 这样 macOS 27.3 的原生数位板处理不会和 App 合成叠加成两个落点，
             # 又不会像以前那样把触摸一起 seize 掉。
-            if touch_usages:
-                self.mgr = H.iokit.IOHIDManagerCreate(None, 0)
-                H.iokit.IOHIDManagerSetDeviceMatchingMultiple(self.mgr, self._match(touch_usages))
+            if TOUCH_USAGE in usages:
+                self.mgr = self._create_manager(TOUCH_USAGE)
                 H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr, value_cb, None)
                 if touch_seized:
                     H.iokit.IOHIDManagerRegisterInputReportCallback(self.mgr, touch_report_cb, None)
                 H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr, touch_dev_cb, None)
                 H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr, rm_cb, None)
-            if pen_usages and not self.cfg["allow_unknown"]:
-                self.mgr_pen = H.iokit.IOHIDManagerCreate(None, 0)
-                H.iokit.IOHIDManagerSetDeviceMatchingMultiple(self.mgr_pen, self._match([PEN_USAGE]))
+            if PEN_USAGE in usages:
+                self.mgr_pen = self._create_manager(PEN_USAGE)
                 H.iokit.IOHIDManagerRegisterInputValueCallback(self.mgr_pen, value_cb, None)
-                H.iokit.IOHIDManagerRegisterInputReportCallback(self.mgr_pen, pen_report_cb, None)
+                if pen_seized:
+                    H.iokit.IOHIDManagerRegisterInputReportCallback(self.mgr_pen, pen_report_cb, None)
                 H.iokit.IOHIDManagerRegisterDeviceMatchingCallback(self.mgr_pen, pen_dev_cb, None)
                 H.iokit.IOHIDManagerRegisterDeviceRemovalCallback(self.mgr_pen, rm_cb, None)
+            if self.mgr is None and self.mgr_pen is None:
+                raise RuntimeError("没有可用的 HID 管理器")
             self._rl = H.cf.CFRunLoopGetCurrent()
             self._mode_str = H.cfstr(H.DEFAULT_MODE)
             if self.mgr is not None:
@@ -816,13 +844,14 @@ class Engine(object):
                     self.log("HID 独占模式 (seize) rc=%d" % self.rc)
             if self.mgr_pen is not None:
                 H.iokit.IOHIDManagerScheduleWithRunLoop(self.mgr_pen, self._rl, self._mode_str)
-                rcp = H.iokit.IOHIDManagerOpen(self.mgr_pen, 1)
-                self.log("笔接口独占 (seize) rc=%d" % rcp)
+                rcp = H.iokit.IOHIDManagerOpen(self.mgr_pen, int(pen_seized))
+                self.log("笔接口%s rc=%d" % ("独占" if pen_seized else "共享", rcp))
                 if self.rc == 0:
                     self.rc = rcp
-            self.running = (self.rc == 0)
+            self.running = self.rc == 0 and not self._stop_flag
             self.started_at = time.time()
-            self.log("HID 线程已就绪 (独立 run loop, 界面操作不会影响它)")
+            if self.running:
+                self.log("HID 线程已就绪 (独立 run loop, 界面操作不会影响它)")
         except Exception as e:
             self.last_error = "启动失败: %r" % (e,)
             self._log_err_once("HID 启动失败", e)
@@ -831,7 +860,7 @@ class Engine(object):
         finally:
             self._ready.set()
         try:
-            while not self._stop_flag:
+            while self.running and not self._stop_flag:
                 H.cf.CFRunLoopRunInMode(self._mode_str, 0.2, False)
         except Exception as e:
             self.last_error = "HID 线程异常: %r" % (e,)
@@ -851,12 +880,16 @@ class Engine(object):
                         self._log_err_once("HID 收尾异常", e)
             finally:
                 with self._lk:
+                    self._cancel_gesture()
                     self._end_pro_pen()
                     self._pro_devices.clear()
                 self.mgr = None
                 self.mgr_pen = None
                 self.running = False
                 self._rl = None
+                if self._mode_str:
+                    H.cf.CFRelease(self._mode_str)
+                    self._mode_str = None
 
     def stop(self):
         self._stop_flag = True
@@ -871,6 +904,7 @@ class Engine(object):
             if not th.is_alive():
                 self._th = None
         with self._lk:
+            self._cancel_gesture()
             self._end_pro_pen()
             self.devices = []
             self._device_records.clear()
@@ -882,8 +916,6 @@ class Engine(object):
             self._finger_map = []
             self._fstate = []
             self._update_locked({})
-            if self.b is not None:
-                self.b.reset_state()
 
     def restart(self):
         self.stop()
@@ -893,6 +925,7 @@ class Engine(object):
         """显示模式变了 (分辨率 / HiDPI 缩放) -> 重建 Bridge, 让绝对坐标按新的
         CGDisplayBounds 归一化。只换 Bridge 对象, 不碰 IOHIDManager, 笔桥接不中断。"""
         with self._lk:
+            self._cancel_gesture()
             self._new_bridge()
             w, h = self.b.w, self.b.h
         self.log("坐标范围已更新: %.0fx%.0f (基准屏 %s)"
@@ -915,14 +948,10 @@ class Engine(object):
             if not device or (added and result):
                 return
             try:
-                if not added:
-                    with eng._lk:
-                        eng._end_pro_pen(int(device))
-                        eng._pro_devices.discard(int(device))
-                raw, vid, pid = device_info(device)
-                name = friendly_name(vid, pid, raw)
-                known = is_tablet(vid, pid, raw)
                 if added:
+                    raw, vid, pid = device_info(device)
+                    name = friendly_name(vid, pid, raw)
+                    known = is_tablet(vid, pid, raw)
                     with eng._lk:
                         eng._device_records[int(device)] = (name, vid, pid, known)
                         if known and exclusive:
@@ -956,9 +985,18 @@ class Engine(object):
                         eng.log("触控接口: 解析到 %d 个触点槽" % len(fm))
                 else:
                     with eng._lk:
-                        eng._device_records.pop(int(device), None)
+                        # The device may already be gone. Use the registration record.
+                        dev = int(device)
+                        rec = eng._device_records.pop(dev, None)
+                        name = rec[0] if rec else "HID"
+                        owns_touch = eng.b.src_touch and dev in eng._touch_devices
+                        if eng._pointer_device == dev or (eng._pointer_device is None and
+                                                          (owns_touch or not eng._device_records)):
+                            eng._cancel_gesture()
+                        eng._end_pro_pen(dev)
+                        eng._pro_devices.discard(dev)
                         eng.devices = list(dict.fromkeys(eng._device_records.values()))
-                        eng._touch_devices.discard(int(device))
+                        eng._touch_devices.discard(dev)
                         eng.touch_iface = bool(eng._touch_devices)
                         if not eng.touch_iface:
                             eng._touch_cookies.clear()
@@ -1035,7 +1073,7 @@ class Engine(object):
         if not el:
             return
         rid = H.iokit.IOHIDElementGetReportID(el)
-        device = H.iokit.IOHIDElementGetDevice(el) if rid == PEN_REPORT_ID else None
+        device = H.iokit.IOHIDElementGetDevice(el)
         self.feed(H.iokit.IOHIDElementGetUsagePage(el),
                   H.iokit.IOHIDElementGetUsage(el),
                   H.iokit.IOHIDValueGetIntegerValue(value),
@@ -1154,9 +1192,7 @@ class Engine(object):
         if len(active) >= 2:
             if not self._multi:
                 self._multi = True
-                b.down = False
-                b.dragging = False
-                self._want_down = False   # 否则下一次 _sync() 会把单指按下重新激活
+                self._cancel_pointer()    # 双指接管前结束单指拖拽，保留已解析的触点
                 self._touch_clear()
                 self._two_prev = None
                 self._two_pend = [0.0, 0.0]
@@ -1304,6 +1340,7 @@ class Engine(object):
                 self.seen["tip"] += 1
                 if v:
                     self._touch_flush(b)   # 坐标已在缓冲里 -> 先把光标带过去再按
+                    self._pointer_device = device
                     self._want_down = True
                     if self.debug:
                         b.dbg("触摸: 按下 (定点 %.0f,%.0f)"
@@ -1318,6 +1355,8 @@ class Engine(object):
                 return
             self.seen["ev"] += 1
             self.seen["tip"] += 1
+            if v:
+                self._pointer_device = device
             self._want_down = bool(v)
             self._sync()
         elif page == 0x0D and usage == 0x30:               # TipPressure
@@ -1390,6 +1429,7 @@ class Engine(object):
         if want:
             b.press()
         else:
+            self._pointer_device = None
             if b.dragging:
                 b.last_drag = 0.0     # 抬起前补发最后一段拖拽
                 b.drag()
@@ -1501,6 +1541,7 @@ class Engine(object):
     def _status_locked(self):
         return {
             "running": self.running,
+            "started_at": self.started_at,
             "rc": self.rc,
             "ax": self.ax_trusted(),
             "devices": list(self.devices),

@@ -214,11 +214,27 @@ static void tg_on_open(const char *path, int fd) {
     }
 }
 
+static void tg_mouse(int buttons, int dx, int dy);
+
+static void tg_reset_contacts(void) {
+    if (tg_drag_on) tg_mouse(0, 0, 0);
+    tg_drag_on = tg_drag_armed = tg_cand_n = tg_cand_fired = tg_slot = 0;
+    for (int i = 0; i < TG_MAX_SLOT; i++) {
+        tg_tid[i] = -1;
+        tg_x[i] = tg_y[i] = 0;
+        tg_t0[i] = 0;
+    }
+}
+
 static void tg_on_close(int fd) {
     if (fd == tg_kbd_fd) tg_kbd_fd = -1;
     if (fd == tg_kbd_evfd) tg_kbd_evfd = -1;
-    for (int i = 0; i < TG_MAX_FD; i++)
-        if (tg_evfd[i] == fd) tg_evfd[i] = -1;
+    int removed = 0, online = 0;
+    for (int i = 0; i < TG_MAX_FD; i++) {
+        if (tg_evfd[i] == fd) { tg_evfd[i] = -1; removed = 1; }
+        if (tg_evfd[i] >= 0) online = 1;
+    }
+    if (removed && !online) tg_reset_contacts();
 }
 
 /* The HAL writes the HID keyboard report (report ID 1, 9 bytes) to its
@@ -450,13 +466,7 @@ static void tg_scan(int fd, const void *buf, ssize_t len) {
                                 "keyboard-evdev fd=%d (detected)", fd);
         }
     }
-    if (fd == tg_kbd_evfd) {
-        for (size_t i = 0; i < cnt; i++)
-            if (ev[i].type == EV_KEY)
-                __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
-                                    "key10 code=%u value=%d", ev[i].code, ev[i].value);
-        return;
-    }
+    if (fd == tg_kbd_evfd) return;
     if (!tg_is_evdev(fd)) return;
     for (size_t i = 0; i < cnt; i++) {
         if (ev[i].type == EV_ABS) {
@@ -500,21 +510,27 @@ static int tg_find_event_by_name(const char *want) {
     return -1;
 }
 
-/* Passive keyboard reader: the HAL does not read this node, so open it
- * ourselves (no grab) to see what Fn+Fx actually emits. */
+static int tg_open_keys(const char *name, int grab) {
+    int fd = tg_find_event_by_name(name);
+    if (fd < 0) return -1;
+    if (grab && ioctl(fd, EVIOCGRAB, 1) < 0) {
+        syscall(SYS_close, fd);
+        return -1;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "%s connected fd=%d", name, fd);
+    return fd;
+}
+
+#include "trackpad_reader.h"
+
+/* The keyboard stays shared with Android. Only the consumer node is grabbed. */
 static void *tg_keyboard_thread(void *arg) {
     (void)arg;
-    int fd = tg_find_event_by_name("Xiaomi Keyboard");
-    if (fd < 0) {
-        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard not found");
-        return NULL;
-    }
-    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "keyboard reader fd=%d", fd);
+    int fd = -1;
     int mod_counts[4] = {0, 0, 0, 0};      /* ctrl, shift, alt, gui */
     struct input_event ev;
     for (;;) {
-        ssize_t r = syscall(SYS_read, fd, &ev, sizeof(ev));
-        if (r == (ssize_t)sizeof(ev)) {
+        if (tg_next_event(&fd, "Xiaomi Keyboard", 0, &ev)) {
             if (ev.type != EV_KEY) continue;
             int bit = -1;
             switch (ev.code) {
@@ -545,10 +561,8 @@ static void *tg_keyboard_thread(void *arg) {
                                     (unsigned)((mods << 8) | usage));
                 tg_emit_action((uint16_t)((mods << 8) | usage));
             }
-        } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            usleep(20000);
         } else {
-            usleep(10000);
+            memset(mod_counts, 0, sizeof(mod_counts));
         }
     }
     return NULL;
@@ -556,22 +570,10 @@ static void *tg_keyboard_thread(void *arg) {
 
 static void *tg_consumer_thread(void *arg) {
     (void)arg;
-    int fd = tg_find_event_by_name("Xiaomi Consumer");
-    if (fd < 0) {
-        __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "consumer not found");
-        return NULL;
-    }
-    if (ioctl(fd, EVIOCGRAB, 1) < 0) {
-        __android_log_print(ANDROID_LOG_INFO, "MipadGesture",
-                            "consumer grab failed errno=%d", errno);
-        syscall(SYS_close, fd);
-        return NULL;
-    }
-    __android_log_print(ANDROID_LOG_INFO, "MipadGesture", "consumer grabbed fd=%d", fd);
+    int fd = -1;
     struct input_event ev;
     for (;;) {
-        ssize_t r = syscall(SYS_read, fd, &ev, sizeof(ev));
-        if (r == (ssize_t)sizeof(ev)) {
+        if (tg_next_event(&fd, "Xiaomi Consumer", 1, &ev)) {
             if (ev.type == EV_KEY && ev.value == 1) {
                 uint16_t act = 0;
                 switch (ev.code) {
@@ -592,10 +594,6 @@ static void *tg_consumer_thread(void *arg) {
                     tg_emit_action(act);
                 }
             }
-        } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            usleep(20000);
-        } else {
-            usleep(10000);
         }
     }
     return NULL;
@@ -603,8 +601,7 @@ static void *tg_consumer_thread(void *arg) {
 
 static void tg_init(void) {
     for (int i = 0; i < TG_MAX_FD; i++) tg_evfd[i] = -1;
-    for (int i = 0; i < TG_MAX_SLOT; i++) { tg_tid[i] = -1; tg_x[i] = 0; tg_y[i] = 0; tg_t0[i] = 0; }
-    tg_cand_n = 0;
+    tg_reset_contacts();
     tg_last_fire_ms = 0;
     tg_load_cfg();
     pthread_t cth;

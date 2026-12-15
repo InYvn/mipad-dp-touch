@@ -183,7 +183,8 @@ def selftest_offline():
         else:
             bad.append("%s %s" % (name, extra))
 
-    ck("允许 ASCII 与中文", not unsupported_chars("abc密码!@#"))
+    ck("允许可打印的 US 键盘字符", not unsupported_chars("abcXYZ123!@#"))
+    ck("非 US 键盘字符需明确提示", unsupported_chars("A中文") == sorted("中文"))
     ck("拒绝换行", unsupported_chars("a\nb") == ["\n"])
     d = UnlockDecider(delay=2, cooldown=60)
     ck("启动时就插着不触发", not d.update(0, True, True))

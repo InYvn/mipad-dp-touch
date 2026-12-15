@@ -342,6 +342,31 @@ def t_controller():
     check_true("日志提到恢复", any("恢复" in m or "restored" in m or "还原" in m for m in logs),
                str(logs[-3:]))
 
+    # 模拟进程重启，没有持有之前的 guard。绝不通过其他句柄强制 reset。
+    env = FakeEnv()
+    now = [100.0]
+    ctl, _logs = _mk_ctl(env, debounce=10.0, clock=lambda: now[0])
+    with open(os.path.join(ctl.state_dir, "edid_factory-test.edid"), "wb") as f:
+        f.write(ORIG)
+    env.factory, env.size = GOLD, (280.1, 189.8)
+    ctl.set_desired(True, True, True)
+    check("接管已生效的校正", ctl.tick()["state"], "applied")
+    ctl.set_desired(True, True, False)
+    check("无原始句柄不能误报恢复", ctl.tick()["state"], "restore_pending")
+    check("没有读回证据时保留提示", ctl.tick()["state"], "restore_pending")
+    ctl.set_desired(True, True, True)
+    check("原拓扑重新开启应再次确认校正", ctl.tick()["state"], "applied")
+    check("退出也报告未恢复", ctl.shutdown()["state"], "restore_pending")
+    check("重复退出不能覆盖错误", ctl.shutdown()["state"], "restore_pending")
+    ctl.set_desired(False, False, False)
+    env.size = (588.9, 339.5)
+    check("只有尺寸恢复时仍需等待 EDID", ctl.tick()["state"], "restore_pending")
+    env.factory = ORIG
+    check("读回未稳定时不每秒调用助手", ctl.tick()["state"], "restore_pending")
+    now[0] += 6.0
+    check("工厂尺寸和 EDID 读回后清除提示", ctl.tick()["state"], "disabled")
+    check("接管过程没有对显示器写入", len(env.calls), 0)
+
     # --- 4.5 第三方残留 override: 备份存在但当前 EDID 变了 -> 拒绝覆盖 ---
     env = FakeEnv()
     ctl, _logs = _mk_ctl(env)

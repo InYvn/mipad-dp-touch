@@ -225,7 +225,7 @@ def local_plugins():
     except OSError:
         return out
     for pid in names:
-        if pid in known or pid.startswith("."):
+        if pid in known or pid.startswith(".") or not os.path.isdir(os.path.join(base, pid)):
             continue
         if _local_meta(pid):
             out.append(pid)
@@ -403,8 +403,8 @@ def validate_manifest(meta, host_version, pid=DEFAULT_ID):
     mh = meta.get("min_host") or (get(pid) or {}).get("min_host") or "0.0.0"
     if parse_version(host_version) < parse_version(mh):
         raise PluginError("需要 App ≥ %s，当前 %s" % (mh, host_version))
-    if not meta.get("version"):
-        raise PluginError("插件清单缺少 version")
+    if not _version_name(meta.get("version")):
+        raise PluginError("插件清单缺少有效的版本号")
     return meta
 
 
@@ -440,7 +440,14 @@ def plugins_dir():
 
 
 def plugin_root(pid=DEFAULT_ID, base=None):
+    if not pid or pid in (".", "..") or os.path.basename(pid) != pid:
+        raise PluginError("无效的插件 id")
     return os.path.join(base or plugins_dir(), pid)
+
+
+def _version_name(value):
+    # A version is also a directory name. Never treat SDK data as plugin code.
+    return re.fullmatch(r"v?[0-9][A-Za-z0-9._+-]*", str(value or ""))
 
 
 def installed(pid=DEFAULT_ID, base=None):
@@ -490,9 +497,27 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
 
 
 def uninstall(pid=DEFAULT_ID, base=None):
+    """卸载程序和安装记录。保留 SDK 的 data/ 和插件自行保存的其他文件。"""
     root = plugin_root(pid, base)
-    shutil.rmtree(root, ignore_errors=True)
-    return not os.path.exists(root)
+    if os.path.islink(root):
+        return False
+    if not os.path.exists(root):
+        return True
+    try:
+        rec = installed(pid, base)
+        if rec:
+            version = rec["version"]
+            if not _version_name(version):
+                return False
+            shutil.rmtree(os.path.join(root, version))
+        marker = os.path.join(root, "installed.json")
+        if os.path.lexists(marker):
+            os.unlink(marker)
+        if not os.listdir(root):
+            os.rmdir(root)
+        return True
+    except OSError:
+        return False
 
 
 def load(pid=DEFAULT_ID, base=None, force=False):

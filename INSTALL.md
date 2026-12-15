@@ -25,7 +25,7 @@
 
 ## 安装
 
-1. 从 Releases 下载 [**`Mipad-DP-Touch-2.0.0-beta.dmg`**](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.0.0-beta/Mipad-DP-Touch-2.0.0-beta.dmg)，双击打开。
+1. 从 [GitHub 最新正式版](https://github.com/InYvn/mipad-dp-touch/releases/latest) 下载 Mac 端的 DMG，双击打开。
 2. 把里面的 **Mipad DP Touch** 拖到旁边的 **「应用程序」**。
 3. 从「应用程序」里双击打开。
 
@@ -149,10 +149,9 @@ tccd: Failed to match existing code requirement for subject io.github.inyvn.xiao
 Mipad DP Touch Enhanced 1.2 · MIT License
 ```
 
-**更新**：有新版时菜单栏会提示，点「下载并安装」即可 —— 程序自己下载、按发版正文里的
-SHA256 校验、退出后替换并重新打开，失败自动回滚。也可以点菜单栏「检查更新…」或
-「高级选项 → 立即检查更新」手动查。只有这一步会联网（`api.github.com` 和
-`github.com` 的安装包），不想让它查就把「自动检查更新」关掉。
+有新版时，点「下载并安装」后，App 会按 GitHub 安装包摘要或发布说明中的 SHA-256 校验文件。
+缺少摘要或两处摘要冲突时，当前源码版会停止自动更新。你也可以点菜单栏「检查更新…」手动检查，
+或在高级选项中关闭「自动检查更新」。
 
 全部设置自动保存在
 `~/Library/Application Support/MipadDPTouch/config.json`，下次启动恢复。
@@ -250,7 +249,7 @@ macOS 其实已经为这块屏生成好了 **HiDPI** 档（渲染按 2x 画，�
 | 输入监控显示 `✗`，笔没反应 | 去 `隐私与安全性 → 输入监控` 打开它，然后点「重新检测权限」 |
 | 开关是**开着的**，App 仍报未授权（重装/更新之后） | 那条授权绑的是上一个版本的代码哈希，关掉再打开没用。`tccutil reset Accessibility io.github.inyvn.xiaomi-dptouch` + `tccutil reset ListenEvent io.github.inyvn.xiaomi-dptouch`，再重启 App 重新授权。详见上面 §4 |
 | 笔能移光标但点不中 | 辅助功能没开。同上处理 |
-| 点击、滚动都正常但**手指**没反应 | 确认平板已安装并启用模块 2.0.0，使用热重启模块完成热重启后重新连接 DP-in；macOS 27.3 及以上完成触控调节设置并保持开启。见 [README](README.md#快速开始) |
+| 点击、滚动都正常但**手指**没反应 | 确认已安装与 App 配套的[平板模块](tablet/README.md)，按提示启用双接口并重新连接 DP-in。macOS 27.3 及以上还需完成触控调节设置并保持开启。 |
 | 想弹右键菜单 | 笔尖停在原地别动、约 0.8 秒后抬手（设置窗口「笔的输入」→「停住不动」，判定时长可在「高级选项」改 0.6 / 1.0 秒，动作本身也能换成别的）。停住之后又划走仍算拖拽 |
 | 滚动方向反了 | 「滚动方向」里选另一个 |
 | 滚动太快 / 太慢 | 「滚动速度」里调 |
@@ -291,13 +290,7 @@ DPTOUCH_SELFTEST_WINDOW=exit DPTOUCH_NO_GUIDE=1 "$APP"
 **「允许未验证的小米设备」** 试试；能用的话欢迎提 issue 把型号加进白名单
 （`src/dptouch_engine.py` 的 `KNOWN_DEVICES`）。
 
-> **注意**：这个 app 解决**笔**；**手指触控需要平板侧解锁** —— 平板在 DP-in 下默认只输出笔这一路，
-> 下载 [`mipad-dp-touch-module-v2.0.0.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.0.0-beta/mipad-dp-touch-module-v2.0.0.zip)，保存到平板，在 平板的模块管理器 → 模块 → 从存储安装中选择 ZIP → 确认启用 → 使用热重启模块完成热重启 → 重新连接 USB-C 或进入 DP-in。模块提供触摸屏与笔接口，并优化双指缩放。
->
-> 安装前提：KernelSU 管理器、root、Enforcing、arm64、Android 15（API 35）或以上，以及匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic）硬件与 HAL/init 固件契约。
->
-> 已安装 v1.0，请先在管理器卸载旧模块并热重启，再安装 2.0.0。若安装器仍提示旧模块或不同运行时状态，请停止安装；该状态不能直接覆盖。同 ID 且运行时字节一致的 2.0.0 可覆盖重装。
-> 详见 [README 的快速开始](README.md#快速开始)。
+> **手指触控需要平板侧模块。** 请在[同一发布页](https://github.com/InYvn/mipad-dp-touch/releases/latest)下载与 Mac App 配套的模块 ZIP。安装条件、启用双接口和回退步骤见[平板侧说明](tablet/README.md)。
 
 ---
 
@@ -331,7 +324,7 @@ python3 src/hid_bridge.py bridge --scroll
 
 1. 菜单 →「退出」
 2. 删掉 `/Applications/Mipad DP Touch.app`
-3. 删掉 `~/Library/Application Support/MipadDPTouch/`
+3. 如需清空设置和所有插件数据，请先备份 `~/Library/Application Support/MipadDPTouch/`，再删除该目录。TouchCanvas 笔记和附件保存在其中的 `plugins/touchcanvas/data/`。
 4. （可选）`系统设置 → 隐私与安全性` 里移除残留条目
 
 ## 许可

@@ -390,8 +390,13 @@ def current(did):
             "hidpi": fb[0] == 2 * lg[0] and fb[1] == 2 * lg[1]}
 
 
+def mode_key(m):
+    """枚举、选中和读回校验共用同一精度。0 Hz 表示系统未给出固定刷新率。"""
+    return m["w"], m["h"], round(m["hz"], 1), bool(m["hidpi"])
+
+
 def options(did, panel=PANEL_NATIVE, tol=ASPECT_TOL, aspect_only=True):
-    """按逻辑尺寸归并的 HiDPI 档位 (同尺寸取最高刷新率), 大小降序。
+    """列出 HiDPI 档位，同尺寸下按刷新率降序，保留不同刷新率。
 
     aspect_only: 只留与面板同比例的 —— 3:2 面板上的 4:3 / 16:9 档会留黑边或拉伸。
     每项补 native (帧缓冲 == 面板原生 = 零缩放 = 最锐) 与 upscale (平板放大倍数)。
@@ -403,13 +408,9 @@ def options(did, panel=PANEL_NATIVE, tol=ASPECT_TOL, aspect_only=True):
         if aspect_only and m["h"] and abs(m["w"] / float(m["h"]) -
                                           panel[0] / float(panel[1])) > tol:
             continue
-        k = (m["w"], m["h"])
-        if k not in best or m["hz"] > best[k]["hz"]:
-            best[k] = m
-    out = sorted(best.values(), key=lambda m: (-m["w"], -m["h"]))
-    for m in out:
-        _annotate(m, panel)
-    return out
+        best.setdefault(mode_key(m), m)
+    out = sorted(best.values(), key=mode_key, reverse=True)
+    return [_annotate(dict(m), panel) for m in out]
 
 
 def _annotate(m, panel=PANEL_NATIVE):
@@ -437,7 +438,7 @@ def label_short(m, panel=PANEL_NATIVE):
 def find_mode(did, w, h, hz=None, hidpi=None):
     """在枚举结果里找一档 (恢复用)。找不到返回 None"""
     cands = [m for m in modes(did) if m["w"] == w and m["h"] == h
-             and (hz is None or abs(m["hz"] - hz) < 1.0)
+             and (hz is None or round(m["hz"], 1) == round(hz, 1))
              and (hidpi is None or m["hidpi"] == hidpi)]
     if not cands:
         return None
@@ -463,8 +464,8 @@ def switch(did, mode_ref):
     return int(Quartz.CGCompleteDisplayConfiguration(cfg, Quartz.kCGConfigurePermanently))
 
 
-def apply(did, mode_ref, w, h, hz=0, allow_unverified=False, wait=1.3, tries=2,
-          dry_run=False):
+def apply(did, mode_ref, w, h, hz=None, allow_unverified=False, wait=1.3, tries=2,
+          dry_run=False, hidpi=None):
     """切档 + 读回校验。被系统弹回则自动恢复切换前那档。
 
     返回 {ok, err, msg, prev, now}
@@ -478,29 +479,39 @@ def apply(did, mode_ref, w, h, hz=0, allow_unverified=False, wait=1.3, tries=2,
     if dry_run:
         return {"ok": True, "err": 0, "msg": "dry-run: 未改动", "prev": prev, "now": prev}
     err = 0
+    changed = False
     for _ in range(max(1, tries)):
         err = switch(did, mode_ref)
         if err != 0:
             break
+        changed = True
         time.sleep(wait)
         now = current(did)
-        if (now["w"], now["h"]) == (w, h) and (hz <= 0 or abs(now["hz"] - hz) < 1.0):
+        wanted = dict(w=w, h=h, hz=now["hz"] if hz is None else hz,
+                      hidpi=now["hidpi"] if hidpi is None else hidpi)
+        if mode_key(now) == mode_key(wanted):
             return {"ok": True, "err": 0,
                     "msg": "已切到 UI %d×%d @%gHz (帧缓冲 %d×%d)"
                            % (now["w"], now["h"], now["hz"], now["pw"], now["ph"]),
                     "prev": prev, "now": now}
     # 失败 / 被弹回
-    if err == 0:
-        switch(did, prev_ref)                     # 尽量把用户放回原状态
-        return {"ok": False, "err": -2, "prev": prev, "now": current(did),
-                "msg": "系统把模式弹回了, 已恢复切换前那档 (UI %d×%d)" % (prev["w"], prev["h"])}
+    if changed:
+        now = current(did)
+        if mode_key(now) != mode_key(prev):
+            if switch(did, prev_ref) == 0:
+                time.sleep(wait)
+            now = current(did)
+        restored = mode_key(now) == mode_key(prev)
+        return {"ok": False, "err": err or -2, "prev": prev, "now": now,
+                "msg": ("切换未生效，当前为切换前的档位" if restored else
+                        "切换未生效，未能确认恢复原档位。请在系统显示设置中检查。")}
     return {"ok": False, "err": err, "prev": prev, "now": None,
             "msg": "系统拒绝了这个档位 (CGError %d)" % err}
 
 
-def summary(infos=None):
+def summary(infos=None, allow_unverified=False):
     """给菜单/诊断用的概况: (目标屏, 原因, 其它屏列表)"""
     infos = displays() if infos is None else infos
-    tgt, why = pick_target(infos=infos)
+    tgt, why = pick_target(allow_unverified=allow_unverified, infos=infos)
     others = [d for d in infos if tgt is None or d["id"] != tgt["id"]]
     return tgt, why, others

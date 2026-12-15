@@ -143,7 +143,7 @@ echo "==> PyInstaller 打包"
 "$VENV/bin/python" -m PyInstaller --noconfirm --clean --windowed \
   --name "MipadDPTouch" \
   --osx-bundle-identifier "$BUNDLE_ID" \
-  "${ICON_ARG[@]}" \
+  ${ICON_ARG[@]+"${ICON_ARG[@]}"} \
   --hidden-import ApplicationServices --hidden-import objc \
   --hidden-import AppKit --hidden-import Foundation \
   --hidden-import ServiceManagement \

@@ -3,7 +3,7 @@
 平板的 HID 鼠标滚轮是量化的整数步进，直接交给系统就会一顿一顿。这里在
 Mac 端拦下 wheel 事件再做像素级插值：
 
-- 只接管非连续（鼠标滚轮）事件，真实触控板的连续事件原样放行
+- 只接管平板发出的非连续事件，其他鼠标和连续触控板事件原样放行
 - 每个滚轮步注入速度，按阻尼滑行，120Hz 发像素级 scroll 事件
 - 自己发的事件带 kCGEventSourceUserData 标记，tap 里放行，避免被自己吞掉
 """
@@ -24,8 +24,9 @@ MAX_VEL = 6000.0
 
 
 class ScrollSmoother:
-    def __init__(self, log, px=PX_PER_NOTCH, friction=FRICTION, hz=HZ):
+    def __init__(self, log, accept_event, px=PX_PER_NOTCH, friction=FRICTION, hz=HZ):
         self._log = log
+        self._accept_event = accept_event
         self.px = float(px)
         self.friction = float(friction)
         self.hz = float(hz)
@@ -116,6 +117,8 @@ class ScrollSmoother:
             if Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUserData) == MAGIC:
                 return event
             if Q.CGEventGetIntegerValueField(event, Q.kCGScrollWheelEventIsContinuous):
+                return event
+            if not self._accept_event(event):
                 return event
             d1 = float(Q.CGEventGetIntegerValueField(event, Q.kCGScrollWheelEventDeltaAxis1))
             d2 = float(Q.CGEventGetIntegerValueField(event, Q.kCGScrollWheelEventDeltaAxis2))

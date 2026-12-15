@@ -1,37 +1,45 @@
-# 平板侧：让手指触控也能传给 Mac
+# 平板侧触控与悬浮键盘
 
-## 双接口开发版
+平板模块将笔和手指触控拆分为两个接口，支持触控板手势与部分功能键。只使用触控笔时无需安装平板模块。
 
-- 安装不检查系统版本或固件名单。启用时仍核对实际硬件及 DP‑in HAL/init 的兼容性，不匹配时不强制应用双接口。
-- 安装 ZIP 本身不重载 DP‑in。KernelSU 如仍显示待更新，用已有的保留临时 root 的热重启方式切换文件，不要整机重启。
-- 拔掉平板 USB‑C 线，在 KernelSU 打开 Mipad DP Touch 的模块页面，选择「启用双接口」。模块卡片的「操作」也是启用，不是开关。
-- 显示「已准备，请接回 Mac」后再插线；「已加载」指 DP‑in 服务加载了对应模块，不代表 HID 枚举、压感和手指触控都通过了验收。
-- 要回退，拔线后在模块页面点「恢复兼容模式」，等提示再插线。这会保留旧 v4 手指路径。不要用重装 ZIP 或管理器的普通禁用来代替当前会话回退。若显示「回退未确认」，先保持拔线，不要重复操作或整机重启。
-- 要完全卸载，先拔掉 DP-in 线，并在模块清理期间保持断开。兼容模式不是完全卸载。
+## 安装与启用
 
-平板模块 **2.0.0** 提供 DP-in 触摸屏与笔接口，并优化双指缩放。Mac 端 App 按系统版本选择原生触控或模拟鼠标。
+适用于小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic），需要 KernelSU、root、Enforcing、arm64 和 Android 15（API 35）或以上。模块在启用时核对硬件和 DP-in HAL/init 兼容性，不匹配时会拒绝启用。
 
-模块使用运行时覆盖与自有处理程序，不刷系统分区、不修改原厂 HAL/init 文件。
+1. 从 [GitHub 最新正式版](https://github.com/InYvn/mipad-dp-touch/releases/latest)下载与 Mac App 同版的 `mipad-dp-touch-module-v*.zip`，保存到平板。已使用 v1.0 的用户请先按[主项目安装说明](../README.md#快速开始)处理旧版。
+2. 在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。安装只更新模块文件。如果仍显示待更新，使用设备已有的热重启方式切换文件，不要整机重启。
+3. 拔掉平板 USB-C 线，打开 KernelSU 的 Mipad DP Touch 模块页面，选择「启用双接口」。模块卡片的「操作」也会执行启用。
+4. 等页面提示「已准备，请接回 Mac」后再接线并进入 DP-in。在 Mac App 的「设备」页确认运行方式，在「手指触控」页检查接口。分别测试笔、触控和悬浮键盘。「已加载」仅表示 DP-in 服务加载了模块。
 
-## 安装模块
+## 回退与卸载
 
-安装前提：KernelSU 管理器、root、Enforcing、arm64、Android 15（API 35）或以上，以及匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic）硬件与 HAL/init 固件契约。
+需要回退时，拔线后在模块页面点「恢复兼容模式」，等提示再插线。该操作保留旧 v4 手指路径。若显示「回退未确认」，请保持拔线，保留提示信息，暂停重复操作或重启。
 
-1. 下载 [`mipad-dp-touch-module-v2.0.0.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.0.0-beta/mipad-dp-touch-module-v2.0.0.zip)，保存到平板。
-2. 打开 平板的模块管理器 → 模块 → 从存储安装，选择 ZIP。
-3. 安装后确认模块已启用，再使用热重启模块完成热重启。
-4. 重新连接 USB-C 或进入 DP-in。
+要完全卸载，先拔掉 DP-in 线，再用 KernelSU 卸载模块。清理期间保持断开。若仍提示旧状态或输入未恢复，请先保留管理器提示，暂停安装。
 
-已安装 v1.0，请先在管理器卸载旧模块并热重启，再安装 2.0.0。若安装器仍提示旧模块或不同运行时状态，请停止安装；该状态不能直接覆盖。同 ID 且运行时字节一致的 2.0.0 可覆盖重装。
+## 从源码构建当前模块
 
-## 怎么验证成功了
+在 Mac 上准备 Python 3、Android NDK r27c 和 [v2.2.5 原版模块 ZIP](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.2.5/mipad-dp-touch-module-v2.2.5.zip)。构建脚本从旧包提取兼容模式所需的库，并核对原包、库和补丁工具的 SHA-256。在仓库根目录运行以下命令。
 
-热重启并重新连接后，打开 Mac App 的设置窗口，在「触控与位置」查看触摸接口与当前生效状态，在「设备概览」查看当前运行方式。
+```sh
+export ANDROID_NDK_HOME="$HOME/android-ndk-r27c"
+./tablet/build_module.sh "$HOME/Downloads/mipad-dp-touch-module-v2.2.5.zip"
+python3 tablet/test_pen_split_package.py tablet/dist/mipad-dp-touch-module-v2.4.1.zip
+```
 
-## 卸载
+默认输出到 `tablet/dist/`，也可通过第二个参数指定目录。版本号来自 `module_svid/module.prop`，支持 `X.Y.Z` 和 `X.Y.Z-testN`。本地构建可能包含尚未发布的修改，文件名相同不代表与 GitHub 附件的字节一致。
 
-在 平板的模块管理器中卸载模块。若仍提示旧状态或输入未恢复，请保留管理器提示并停止继续安装。
+`module/` 和 `package_module.py` 只用于复现归档的 2.2.1 包。日常构建使用 `build_module.sh`、`module_svid/` 和 `native/`。
 
-## 适用范围
+## 离线测试
 
-适用于上述已匹配的小米平板 9 Pro Max 硬件与固件。上面的 2.0.0 旧包由安装器检查硬件及 HAL/init；双接口开发版在实际应用时检查。
+```sh
+python3 tablet/test_pen_split_activation.py
+node tablet/test_pen_split_webui.js
+cc -Wall -Wextra -Werror tablet/native/test-trackpad-reader.c -o /tmp/test-trackpad-reader
+/tmp/test-trackpad-reader
+cc -Wall -Wextra -Werror tablet/native/test-pen-split.c -o /tmp/test-pen-split
+/tmp/test-pen-split
+```
+
+键盘测试用管道模拟启动时设备缺失和反复重新连接。真机验收时，请分别检查进入 DP-in 后再接键盘、拔插后 Fn 功能键和媒体键恢复、按住修饰键时断开后不残留按键，以及三指拖移中断后鼠标释放。

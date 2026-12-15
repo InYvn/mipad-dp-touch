@@ -2043,7 +2043,7 @@ class SettingsWindow(_Pane):
             return sw
 
         y = self._group(v, x, y, w, [
-            {"title": "平滑滚动", "desc": "Mac 端对滚轮做像素级插值；关闭则用系统原生滚动",
+            {"title": "平滑滚动", "desc": "只平滑已识别的平板滚轮，保留其他鼠标的滚动方式",
              "cw": 40, "control": smooth},
         ], title="滚动")
 
@@ -2210,7 +2210,7 @@ class SettingsWindow(_Pane):
         self._card(v, y, 62, x=x, w=w)
         v.addSubview_(_label("设备位置修正 · 自动", self._r(x + 18, y + 12, w - 90, 18),
                              size=13, bold=True))
-        v.addSubview_(_label("已验证设备自动应用；退出后恢复",
+        v.addSubview_(_label("已验证设备自动应用，恢复情况见下方状态",
                              self._r(x + 18, y + 32, w - 90, 16), size=11.5, dim=True))
         corr = _Switch.alloc().initWithFrame_(self._r(x + w - 18 - 36, y + 20, 36, 22))
         corr.setBordered_(False)
@@ -3442,7 +3442,7 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def _edid_status_text(self, a, es):
-        """位置校正状态 -> (主行, 副行, 主行颜色)。状态只有 6 种, 文案与控制器一致。"""
+        """位置校正状态 -> (主行, 副行, 主行颜色)。"""
         st = es.get("state", "disabled")
         detail = (es.get("detail") or "").strip()
         grey = _color("secondaryLabelColor")
@@ -3454,8 +3454,11 @@ class SettingsWindow(_Pane):
                 return "设备位置修正：自动 · 待读回确认", "暂无有效尺寸读回，不宣称生效", grey
             main = ("设备位置修正：自动 · 已生效 · 读回 %.1f×%.1f mm" % (ra[0], ra[1])) if ra \
                 else "设备位置修正：自动 · 已应用（缺少读回尺寸）"
-            return main, "退出后恢复", \
-                _color("systemGreenColor")
+            if (es.get("native_apply") or {}).get("adopted_existing"):
+                return main, "沿用已有校正，关闭后可能需要重新连接平板", _color("systemOrangeColor")
+            return main, "退出后恢复", _color("systemGreenColor")
+        if st == "restore_pending":
+            return "设备位置修正：待确认恢复", detail, _color("systemOrangeColor")
         if st == "disabled":
             if not a.cfg.get("edid_correct"):
                 return "设备位置修正：手动关闭 · 未生效", "保留现有手动策略；开启后仅接受已验证设备", grey
@@ -3561,7 +3564,7 @@ class SettingsWindow(_Pane):
         has_popup = "disp" in self.c
         opts = list(getattr(self.app, "_disp_opts", []) or [])
         tgt = getattr(self.app, "_disp_tgt", None)
-        sig = (tgt.get("id") if tgt else None, tuple((o["w"], o["h"], o.get("hz"), o.get("hidpi")) for o in opts))
+        sig = (tgt.get("id") if tgt else None, tuple(DP.mode_key(o) for o in opts))
         if tgt is None:
             self._disp_wh = None
             self._disp_name = ""
@@ -3600,7 +3603,7 @@ class SettingsWindow(_Pane):
         self._mode_current_index = -1
         try:
             for i, o in enumerate(opts):
-                if (o["w"], o["h"]) == (cur["w"], cur["h"]):
+                if DP.mode_key(o) == DP.mode_key(cur):
                     self._mode_current_index = i
                     if changed or not self.mode_panel.isVisible():
                         self.c["disp"].selectItemAtIndex_(i)

@@ -82,6 +82,33 @@ class TouchCanvasUpdate(unittest.TestCase):
         self.assertEqual((plug.installed(PID) or {})['version'], '0.1.3')
         self.assertEqual(note.read_bytes(), b'existing notes')
 
+    def test_uninstall_and_reinstall_keep_library_and_attachments(self):
+        plug.install_from_zip(self.package('0.1.2'), 'local', '2.3.0', pid=PID)
+        root = Path(plug.plugin_root(PID))
+        data = root / 'data'
+        (data / 'images').mkdir(parents=True)
+        note = data / 'library.json'
+        note.write_bytes(b'notes')
+        image = data / 'images' / 'drawing.png'
+        image.write_bytes(b'drawing')
+        self.assertTrue(plug.uninstall(PID))
+        self.assertIsNone(plug.installed(PID))
+        self.assertFalse((root / 'installed.json').exists())
+        self.assertFalse((root / '0.1.2').exists())
+        self.assertTrue(plug.uninstall(PID))
+        plug.install_from_zip(self.package('0.1.3'), 'local', '2.3.0', pid=PID)
+        self.assertEqual(note.read_bytes(), b'notes')
+        self.assertEqual(image.read_bytes(), b'drawing')
+
+    def test_version_cannot_replace_sdk_data(self):
+        with self.assertRaises(plug.PluginError):
+            plug.install_from_zip(self.package('data'), 'local', '2.3.0', pid=PID)
+        root = Path(plug.plugin_root(PID))
+        (root / 'data').mkdir()
+        (root / 'installed.json').write_text('{"version":"data"}')
+        self.assertFalse(plug.uninstall(PID))
+        self.assertTrue((root / 'data').is_dir())
+
 
 if __name__ == '__main__':
     unittest.main()

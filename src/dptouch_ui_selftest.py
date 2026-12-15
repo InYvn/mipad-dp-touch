@@ -33,6 +33,17 @@ def verify_native_controls(app, report):
         win.page = 'display'
         win._relayout(animate=False)
         assert '设备位置修正' in win.c['edid_status'].stringValue()
+        correction = win.c['edid_correct']
+        assert correction.target().respondsToSelector_(correction.action())
+        for state in ('applied', 'disabled', 'checking', 'unsupported', 'ambiguous', 'failed', 'restore_pending'):
+            status = dict(state=state, helper_ok=True, detail='fixture', readback_after=(282, 188))
+            with patch.object(type(app), 'edid_status', return_value=status):
+                win.refresh(force=True)
+                main, detail, _ = win._edid_status_text(app, status)
+                assert win.c['edid_status'].stringValue() == main
+                assert win.c['edid_status2'].stringValue() == detail
+                assert not UI.check_layout(win.win.contentView(), UI.W, win._H), state
+        report('位置修正 AppKit 七种状态显示和布局通过')
         forbidden = ('测量', '标定', '校准', '无需逐人')
         def audit_view(view):
             for method in ('title', 'stringValue', 'toolTip'):
@@ -71,11 +82,14 @@ def verify_native_controls(app, report):
             app._calibration_path = None
         win.page = 'touch'
         win._relayout(animate=False)
-        for state in ('disabled', 'unsupported', 'ambiguous', 'checking', 'failed'):
+        for state in ('disabled', 'unsupported', 'ambiguous', 'checking', 'failed', 'restore_pending'):
             text = win._edid_status_text(app, dict(state=state, detail='fixture'))[0]
             assert '已生效' not in text, (state, text)
         text = win._edid_status_text(app, dict(state='applied', readback_after=(282,188)))[0]
         assert '已生效' in text and '282.0' in text
+        _, detail, _ = win._edid_status_text(app, dict(state='applied', readback_after=(282,188),
+                                                       native_apply={'adopted_existing': True}))
+        assert '重新连接' in detail
         report('位置修正 AppKit: 默认自动/真实状态/测量入口全部撤除且启动/分析 fail-closed 通过')
         win.page = 'gestures'
         win._relayout(animate=False)
@@ -145,7 +159,8 @@ def verify_native_controls(app, report):
         # All display changes stay behind the existing app method and a fixture.
         current = dict(w=1704,h=1136,pw=3408,ph=2272,hz=60,hidpi=True)
         app._disp_tgt = dict(id=999,name='离线 fixture 平板屏')
-        app._disp_opts = [dict(current),dict(w=1280,h=800,pw=2560,ph=1600,hz=60,hidpi=True)]
+        app._disp_opts = [dict(current), dict(current, hz=120),
+                          dict(w=1280,h=800,pw=2560,ph=1600,hz=60,hidpi=True)]
         with patch.object(app, '_sync_display'), patch.object(DP,'current',side_effect=lambda _:dict(current)), patch.object(DP,'panel_native',return_value=(3408,2272)), patch.object(app,'apply_display_index') as apply:
             fire(win.c['mode_change'])
             assert win.mode_panel.isVisible()

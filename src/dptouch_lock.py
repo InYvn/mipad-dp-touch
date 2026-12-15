@@ -27,11 +27,13 @@ class LockDecider:
 
     def __init__(self, delay=DELAY_DEFAULT):
         self.delay = float(delay)
-        self.armed = False          # 曾经见过平板在线
-        self.absent_since = None
-        self.fired = False
+        self.reset()
 
-    def update(self, now, present):
+    def update(self, now, present, session=None):
+        # A restart can finish between two UI ticks. Re-arm only after a new sighting.
+        if session != self.session:
+            self.reset()
+            self.session = session
         if present:
             self.armed = True
             self.absent_since = None
@@ -48,6 +50,7 @@ class LockDecider:
         return False
 
     def reset(self):
+        self.session = None
         self.armed = False
         self.absent_since = None
         self.fired = False
@@ -128,6 +131,13 @@ def selftest_offline():
     d3.update(0, True)
     ck("delay=0 首拍只起计时", not d3.update(1, False))
     ck("delay=0 第二拍触发", d3.update(1.01, False))
+
+    d4 = LockDecider()
+    d4.update(0, True, 1)
+    d4.update(1, False, 1)
+    ck("重启后不能沿用旧倒计时", not d4.update(10, False, 2) and not d4.update(99, False, 2))
+    d4.update(100, True, 2)
+    ck("重新见到设备后恢复监测", not d4.update(101, False, 2) and d4.update(109, False, 2))
     return {"ok": not bad, "passed": ok, "fail": bad}
 
 

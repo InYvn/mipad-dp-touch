@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the KernelSU test ZIP from module_svid, a fresh DSO, and verified v2.2.5 fallback."""
+"""Build a local KernelSU ZIP from module_svid, a fresh DSO, and verified v2.2.5 fallback."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -44,15 +44,15 @@ def package(base, dso, directory):
     contents = {name: (HERE / 'module_svid' / name).read_bytes() for name in SOURCE}
     if sha(contents['bin/hal-patch']) != PATCH_SHA:
         raise ValueError('Unexpected change to the v2.2.5 HAL patcher')
-    version = re.search(rb'^version=([0-9.]+-test[0-9]+)$', contents['module.prop'], re.M)
-    if not version:
-        raise ValueError('Expected an explicitly versioned test package')
+    versions = re.findall(rb'^version=([^\n]*)$', contents['module.prop'], re.M)
+    if len(versions) != 1 or not re.fullmatch(rb'\d+\.\d+\.\d+(?:-test\d+)?', versions[0]):
+        raise ValueError('Expected exactly one version X.Y.Z or X.Y.Z-testN')
     contents['lib/fullsplit-v4.so'] = legacy
     contents['lib/fullsplit-pen-split.so'] = candidate
     contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
                                       sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
     directory.mkdir(parents=True, exist_ok=True)
-    output = directory / f'mipad-dp-touch-module-v{version[1].decode()}.zip'
+    output = directory / f'mipad-dp-touch-module-v{versions[0].decode()}.zip'
     with tempfile.NamedTemporaryFile(suffix='.zip', dir=directory, delete=False) as file:
         staged = Path(file.name)
     try:

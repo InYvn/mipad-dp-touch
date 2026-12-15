@@ -16,7 +16,7 @@ PyInstaller 出来的 bundle 里。对「一个 14 MB 的 DMG、一个下载地�
 更新流程（装机版）
 ------------------
 1. check()   读 https://api.github.com/repos/<repo>/releases/latest，比版本号
-2. download() 把 DMG 拿到本地，边下边算 SHA256，与发版正文里写的值比
+2. download() 把 DMG 拿到本地，边下边算 SHA256，与安装包摘要或发版正文中的值比
 3. write_installer() 写出一个小脚本：等本进程退出 -> 挂 DMG -> 拷新 app 到旁边 ->
    验签名 -> 旧包改名 -> 新包就位 -> 重新打开；任何一步失败都回滚
 4. App 立刻硬退出（os._exit），把舞台交给脚本
@@ -79,27 +79,34 @@ def is_newer(remote, local):
     return r > l
 
 
-def parse_sha256(text):
+def parse_sha256(text, asset_name=None):
     """从发版正文里抓校验值。
 
     正文里写的是 `SHA256  1f3a84d1…` 这种形式(Makefile/脚本都在用), 大小写、空格、
     反引号都容忍。抓不到就返回 None —— 调用方据此决定「没法校验」。
 
     一个 release 里可能同时挂着平板侧模块 zip（正文里因此有多个校验值），
-    所以**优先取标注了 .dmg 的那一行**；都没标注就取第一个，保持旧行为。
+    优先匹配该 DMG 所在行。兼容旧版单独列出的一条 SHA256，排除模块 ZIP。
     """
     if not text:
         return None
     digest = r"(?<![0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])"
     # Markdown tables label the column rather than every data row.
     # Only a DMG row may supply the table checksum, never the module ZIP.
+    named, plain = set(), set()
     for line in text.splitlines():
-        if ".dmg" in line.lower() and ("sha256" in line.lower() or "|" in line):
-            m = re.search(digest, line)
-            if m:
-                return m.group(1).lower()
-    m = re.search(r"SHA256[^\n]*?" + digest, text, re.I)
-    return m.group(1).lower() if m else None
+        lower = line.lower()
+        if ".zip" in lower:
+            continue
+        if ".dmg" in lower:
+            if asset_name and not re.search(r"(?<![\w.-])" + re.escape(asset_name) +
+                                            r"(?![\w.-])", line, re.I):
+                continue
+            named.update(h.lower() for h in re.findall(digest, line))
+        elif "sha256" in lower:
+            plain.update(h.lower() for h in re.findall(digest, line))
+    matches = named or plain
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def pick_asset(rel):
@@ -107,7 +114,7 @@ def pick_asset(rel):
     for a in (rel or {}).get("assets") or []:
         name = str(a.get("name") or "")
         if name.lower().endswith(".dmg"):
-            return {"name": name, "url": a.get("browser_download_url"),
+            return {"name": name, "url": a.get("browser_download_url"), "digest": a.get("digest"),
                     "size": int(a.get("size") or 0)}
     return None
 
@@ -188,7 +195,14 @@ def check(local_version, opener=None):
         return out
     out["url"], out["size"] = a["url"], a["size"]
     out["asset"] = a.get("name") or ""       # 日志和弹窗里报文件名, 比链接好认
-    out["sha256"] = parse_sha256(rel.get("body"))
+    body_sha = parse_sha256(rel.get("body"), a["name"])
+    match = re.fullmatch(r"sha256:([0-9a-f]{64})", str(a.get("digest") or "").lower())
+    asset_sha = match.group(1) if match else None
+    out["sha256"] = asset_sha or body_sha
+    if asset_sha and body_sha and asset_sha != body_sha:
+        out.update(ok=False, url="", sha256=None, why="安装包与发布说明的 SHA-256 不一致，已停止自动更新")
+    elif not out["sha256"]:
+        out.update(ok=False, url="", why="安装包缺少 SHA-256，无法自动校验。请前往 GitHub 发布页手动下载。")
     return out
 
 
@@ -204,10 +218,12 @@ def sha256_file(path, chunk=1 << 20):
 
 
 def download(url, dest, progress=None, opener=None, expected_sha=None, timeout=DL_TIMEOUT):
-    """下载到 dest。边下边算 SHA256；给了 expected_sha 就在下载过程中比对。
+    """下载到 dest。先确认存在预期值，再计算并核对 SHA256。
 
     返回 (path, sha256)。校验不过抛 UpdateError（并且把半成品删掉）。
     """
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha or ""):
+        raise UpdateError("缺少有效的安装包 SHA-256，未开始下载")
     h = hashlib.sha256()
     got = 0
     tmp = dest + ".part"
@@ -234,7 +250,7 @@ def download(url, dest, progress=None, opener=None, expected_sha=None, timeout=D
                     if progress:
                         progress(got, total)
         digest = h.hexdigest()
-        if expected_sha and digest != expected_sha:
+        if digest != expected_sha.lower():
             raise UpdateError("下载到的文件校验值对不上（发版正文说 %s，实际 %s）"
                               % (expected_sha[:12], digest[:12]))
         os.replace(tmp, dest)
@@ -359,7 +375,7 @@ def selftest_offline():
                                          {"name": "Mipad-DP-Touch-1.1.0.dmg",
                                           "browser_download_url": "u2", "size": 7}]}) or {}).get("url"), "u2")
     ck("没有 DMG", pick_asset({"assets": [{"name": "x.zip"}]}), None)
-    ck("正文截断", len(short_notes("x" * 3000)) <= 901, True)
+    ck("正文截断", short_notes("x" * 7000), "x" * 6000 + "…")
 
     # 假 API: v9.9.9, 正文带校验值, 有一个 DMG 资产
     _rel = {"tag_name": "v9.9.9", "name": "9.9.9", "body": "改动：\n\nSHA256  %s\n" % ("b2" * 32),

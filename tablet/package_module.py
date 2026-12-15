@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the verified module bytes without rebuilding native payloads."""
+"""Reproduce the archived 2.2.1 module only. Use build_module.sh for current builds."""
 from pathlib import Path
 import argparse
 import hashlib

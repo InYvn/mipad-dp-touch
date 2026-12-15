@@ -88,6 +88,13 @@ class EngineStub(object):
         self.logs = []
         self._lk = threading.RLock()
         self.pending_target = None
+        self._pro_devices = set()
+
+    def _pen_seized(self):
+        return False  # 这些用例测试非独占时的跟随光标行为
+
+    def _end_pro_pen(self):
+        pass
 
     def log(self, m):
         self.logs.append(m)

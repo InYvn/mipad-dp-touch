@@ -419,8 +419,9 @@ class DPApp(NSObject):
         #   这些每次启动都被引擎自己的默认值悄悄盖掉: 设置窗口里显示 0.6 秒, 背后实际跑 0.8 秒。
         self.engine.update(**dict(self.cfg))
         self.enabled = bool(self.cfg.get("enabled", True))
+        self._quitting = False
         # 位置校正控制器 (EDID 几何 B): 状态/备份/日志落 CFG_DIR; 助手路径不写死。
-        # 只有 app 启用 + 原生触控 + 校正开关三者同时为真才会管理 override。
+        # 位置修正以平板屏身份和应用开关为准，不依赖触摸接口的枚举顺序。
         self.edid = EDID.EDIDController(state_dir=CFG_DIR, log=log,
                                         helper=EDID.find_helper())
         # 插件可调用的受控设置接口（插件不直接碰 cfg / 私有对象）
@@ -441,7 +442,7 @@ class DPApp(NSObject):
         self.smoother = None
         try:
             import dptouch_scroll as _ss
-            self.smoother = _ss.ScrollSmoother(log, px=self.cfg.get("smooth_px", 28.0))
+            self.smoother = _ss.ScrollSmoother(log, self._tablet_event, px=self.cfg.get("smooth_px", 28.0))
             if self.cfg.get("smooth_scroll") is True:
                 self.smoother.start()
         except Exception as _e:
@@ -490,7 +491,6 @@ class DPApp(NSObject):
         log("系统「自然滚动」= %s | 滚动方向翻转为 %s"
             % (E.system_natural_scrolling(), self.engine.b.scroll_flip))
         self._menu_open = False
-        self._quitting = False
         self._locker = LOCK.LockDecider()
         self._wake = WAKE.WakeKeeper(log=log)
         self._unlocker = UNLOCK.UnlockDecider()
@@ -1184,30 +1184,9 @@ class DPApp(NSObject):
                     self.engine.update(**_policy_engine_cfg)
                     save_cfg(self.cfg)
                     assert "calibrate" not in self.win.c
-                    _st_txt = self.win.c.get("edid_status")
-                    _p("    位置校正状态行: %r / %r"
-                       % (_st_txt.stringValue() if _st_txt else "",
-                          self.win.c.get("edid_status2").stringValue()
-                          if "edid_status2" in self.win.c else ""))
             self.win.page = "overview"
             self.win._relayout(animate=False)      # 收尾: 回到默认页
             if _sw == "exit" or _sw == "show" or _sw.startswith("shot"):
-
-                # 显示器页: 屏幕输出、光标目标与位置修正都在这里。
-                if _pg == "display":
-                    from unittest.mock import patch as _test_patch
-                    for _k in ("edid_correct", "edid_status", "edid_status2"):
-                        _p("    显示器页控件 %-16s: %s" % (_k, "在" if _k in self.win.c else "缺失!"))
-                        assert _k in self.win.c, _k
-                        _control = self.win.c[_k]
-                        if hasattr(_control, "action") and _control.action():
-                            assert _control.target().respondsToSelector_(_control.action()), _k
-                    for _state in ("applied", "disabled", "checking", "unsupported", "ambiguous", "failed"):
-                        with _test_patch.object(type(self), "edid_status", return_value={"state": _state, "helper_ok": True}):
-                            self.win.refresh(force=True)
-                            assert self.win.c["edid_status"].stringValue()
-                            assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H), _state
-                    _p("    位置修正六状态布局: 通过")
                 if _sw != "exit":
                     from AppKit import NSAppearance
                     _appearance = os.environ.get("DPTOUCH_SHOT_APPEARANCE", "")
@@ -1374,7 +1353,7 @@ class DPApp(NSObject):
             print("=== 菜单树 ===")
             for _l in _dump_menu(self.item.menu()):
                 print(_l)
-            tgt, why, others = DP.summary()
+            tgt, why, others = DP.summary(allow_unverified=self.cfg["display_allow_unknown"])
             print("=== 显示器 ===")
             print("目标屏: %s | %s" % (tgt and ("%s (id=%d, %s)" % (tgt["name"], tgt["id"],
                                                                    tgt["match"])), why))
@@ -1606,9 +1585,9 @@ class DPApp(NSObject):
                                                UPD.human_size(_r.get("size") or 0)))
                         _p("  更新说明: %s" % (_r.get("notes") or "").replace("\n", " ")[:120])
                         if not _r.get("sha256"):
-                            _bad.append("新版本的发版正文里没抓到 SHA256")
+                            _bad.append("新版本没有安装包 SHA256")
                         else:
-                            _p("  正文里的 SHA256: %s…" % _r["sha256"][:16])
+                            _p("  安装包 SHA256: %s…" % _r["sha256"][:16])
                         if not (_r.get("url") or "").startswith("https://"):
                             _bad.append("下载链接不是 https")
                     else:
@@ -1624,9 +1603,9 @@ class DPApp(NSObject):
                             _same = bool(_r.get("sha256")) and _sha == _r["sha256"]
                             _p("  下载 + 校验: %s (%s, %.1fs) -> %s"
                                % (_fp, UPD.human_size(_sz), time.time() - _t1,
-                                  "SHA256 和发版正文一致" if _same else "正文没写校验值"))
-                            if _r.get("sha256") and not _same:
-                                _bad.append("下载下来的 SHA256 和正文对不上")
+                                  "SHA256 一致" if _same else "校验失败"))
+                            if not _same:
+                                _bad.append("安装包 SHA256 不一致")
                             if _r.get("size") and _sz != _r["size"]:
                                 _bad.append("落盘大小和 API 报的资产大小不一致")
                             _sc = UPD.write_installer("/Applications/x.app", _fp, 1)
@@ -2052,14 +2031,14 @@ class DPApp(NSObject):
     @objc.python_method
     def _tick_lock(self, st):
         """平板掉线 >= 8 秒后锁屏。只锁屏，不解锁，不碰密码。"""
-        if not self.cfg.get("lock_on_disconnect"):
-            # 关着时清状态：打开开关那一刻若本来就没插平板，不应该立刻算“掉线”
+        if (not self.cfg.get("lock_on_disconnect") or not self.enabled or
+                not st or not st.get("running") or st.get("devices") is None):
+            # 暂停、启动失败、无状态都无法证明物理断开。
             self._locker.reset()
             return
         if getattr(self, "_quitting", False):
             return
-        present = bool((st or {}).get("devices"))
-        if not self._locker.update(time.monotonic(), present):
+        if not self._locker.update(time.monotonic(), bool(st["devices"]), st.get("started_at")):
             return
         ext = LOCK.external_display_count()
         if ext != 0:
@@ -2183,7 +2162,7 @@ class DPApp(NSObject):
                 self.mg_disp.removeItem_(it)
         self.mi_disp = []
         self._disp_opts = []
-        tgt, why, _others = DP.summary()
+        tgt, why, _others = DP.summary(allow_unverified=self.cfg["display_allow_unknown"])
         self._disp_tgt = tgt
         self.mi_disp_parent.setTitle_("显示缩放")
         if tgt is None:
@@ -2194,9 +2173,9 @@ class DPApp(NSObject):
             for m in DP.options(tgt["id"], panel=panel):
                 self._disp_opts.append(m)
                 self.mi_disp.append(self._mk(
-                    self.mg_disp, "%d×%d" % (m["w"], m["h"]), "actDisplayScale:",
+                    self.mg_disp, DP.label_short(m, panel), "actDisplayScale:",
                     tag=len(self._disp_opts) - 1,
-                    check=(m["w"], m["h"]) == (cur["w"], cur["h"])))
+                    check=DP.mode_key(m) == DP.mode_key(cur)))
             if not self._disp_opts:
                 self.mi_disp.append(self._mk(self.mg_disp, "这块屏没有可选档位"))
         self.mi_disp.append(NSMenuItem.separatorItem())
@@ -2242,6 +2221,7 @@ class DPApp(NSObject):
 
     def actToggleEnable_(self, sender):
         self.enabled = not self.enabled
+        self._locker.reset()
         if self.enabled:
             rc = self.engine.start()
             if rc != 0:
@@ -2251,7 +2231,7 @@ class DPApp(NSObject):
         self.cfg["enabled"] = self.enabled
         save_cfg(self.cfg)
         self._reflect()
-        # 「app 启用」是位置校正的三个闸门之一: 关掉 -> 立即恢复工厂 EDID
+        # 暂停时通知控制器恢复本会话持有的校正，并核对结果。
         try:
             self.edid.set_desired(self.enabled, self.native_touch_active(),
                                   bool(self.cfg.get("edid_correct")))
@@ -2404,11 +2384,11 @@ class DPApp(NSObject):
         m = self._disp_opts[i]
         panel = DP.panel_native(tgt)
         cur = DP.current(tgt["id"])
-        if (m["w"], m["h"]) == (cur["w"], cur["h"]):
+        if DP.mode_key(m) == DP.mode_key(cur):
             log("显示缩放: 已经是 %s, 不动" % DP.label(m, panel))
             return True
         r = DP.apply(tgt["id"], m["ref"], m["w"], m["h"], m["hz"],
-                     allow_unverified=self.cfg["display_allow_unknown"])
+                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"])
         log("显示缩放 -> %s | %s" % (DP.label(m, panel), r["msg"]))
         if not r["ok"]:
             self._warn("切换失败", r["msg"])
@@ -2437,7 +2417,7 @@ class DPApp(NSObject):
             return
         panel = DP.panel_native(tgt)
         r = DP.apply(tgt["id"], m["ref"], m["w"], m["h"], m["hz"],
-                     allow_unverified=self.cfg["display_allow_unknown"])
+                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"])
         log("显示缩放 退回 -> %s | %s" % (DP.label(m, panel), r["msg"]))
         if not r["ok"]:
             self._warn("退回失败", r["msg"])
@@ -2568,6 +2548,11 @@ class DPApp(NSObject):
             return
         self._apply(natural=key)
         log("滚动方向 -> %s" % key)
+
+    @objc.python_method
+    def _tablet_event(self, event):
+        from dptouch_event_source import from_tablet
+        return self.enabled and not self._quitting and from_tablet(event, self.engine)
 
     @objc.python_method
     def set_smooth_scroll(self, on):
@@ -2926,9 +2911,10 @@ class DPApp(NSObject):
         if not rec:
             return
         meta = PLUG.get(pid)
+        kept = "笔记和附件" if pid == "touchcanvas" else "插件数据"
         if self._ask("卸载%s插件？" % meta["name"],
-                     "会删除 %s 下的插件文件。App 的其它功能不受影响，随时可以重装。"
-                     % PLUG.plugin_root(pid), ["卸载", "取消"]) != 0:
+                     "仅移除插件程序，保留%s。重新安装后可继续使用。\n\n数据目录\n%s"
+                     % (kept, os.path.join(PLUG.plugin_root(pid), "data")), ["卸载", "取消"]) != 0:
             return
         ctl = self._plug_ctls.pop(pid, None)
         try:
@@ -2944,7 +2930,7 @@ class DPApp(NSObject):
             self.win.page = "overview"
         log("插件卸载(%s): %s" % (pid, "成功" if ok else "失败"))
         if not ok:
-            self._warn("卸载失败", "没能删除插件目录，可能被占用：\n%s" % PLUG.plugin_root(pid))
+            self._warn("卸载失败", "未能完整移除插件程序，请重启后重试。请保留 data 目录。")
         self._plug_sync()
         try:
             self.win.market_changed()
@@ -3089,29 +3075,7 @@ class DPApp(NSObject):
         self._plug_sync()
 
     def actKeyboardUninstall_(self, sender):
-        if not PLUG.installed():
-            return
-        i = self._ask("卸载屏幕键盘插件？",
-                      "会删除 %s 下的插件文件。App 的其它功能不受影响，随时可以重装。"
-                      % PLUG.plugin_root(), ["卸载", "取消"])
-        if i != 0:
-            return
-        try:
-            if self._plug_ctl is not None:
-                self._plug_ctl.close()
-        except Exception:
-            pass
-        ok = PLUG.uninstall()
-        self._plug_mod = self._plug_ctl = None
-        log("插件卸载: %s" % ("成功" if ok else "失败"))
-        if not ok:
-            self._warn("卸载失败", "没能删除插件目录，可能被占用。可以手动删除：\n%s"
-                       % PLUG.plugin_root())
-        self._plug_sync()
-        try:
-            self.win.market_changed()
-        except Exception:
-            pass
+        self.actPluginUninstall_(PLUG.DEFAULT_ID)
 
     @objc.python_method
     def _plug_worker_check(self, pid="touchkeys"):
@@ -3576,7 +3540,8 @@ class DPApp(NSObject):
         except Exception as e:
             return "控制器不可用 (%r)" % (e,)
         txt = {"applied": "已应用", "disabled": "未启用", "unsupported": "不可用",
-               "ambiguous": "目标不唯一", "checking": "检查中", "failed": "失败"}.get(
+               "ambiguous": "目标不唯一", "checking": "检查中", "failed": "失败",
+               "restore_pending": "待确认恢复"}.get(
                    es.get("state"), es.get("state"))
         if es.get("state") == "applied" and es.get("readback_after"):
             ra = es["readback_after"]
@@ -3646,7 +3611,7 @@ def main():
         try:
             import dptouch_gesture_bridge as _gb
             global _GESTURE_BRIDGE
-            _GESTURE_BRIDGE = _gb.GestureBridge(log)
+            _GESTURE_BRIDGE = _gb.GestureBridge(log, delegate._tablet_event)
             _GESTURE_BRIDGE.start()
         except Exception as _e:
             log("通知中心桥启动失败: %r" % (_e,))
