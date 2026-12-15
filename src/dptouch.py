@@ -53,6 +53,7 @@ import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
+import dptouch_placement_ui as PLACEMENT
 import dptouch_pro_pen as PP
 import dptouch_pen_alignment as ALIGN
 import dptouch_pen_guide as PEN_GUIDE
@@ -2207,6 +2208,7 @@ class DPApp(NSObject):
         self._plug_tick()            # 插件: 安装进度 + 焦点跟随
         self._tick_position()
         self._poll_calibration()
+        PLACEMENT.tick(self)
 
     @objc.python_method
     def _tick_position(self):
@@ -2266,6 +2268,7 @@ class DPApp(NSObject):
             it.setEnabled_(False)
         self.mi_disp.append(it)
         self.mi_disp.append(NSMenuItem.separatorItem())
+        self.mi_disp.append(self._mk(self.mg_disp, "平板摆放…", "actDisplayPlacement:"))
         self.mi_disp.append(self._mk(self.mg_disp, "重新扫描显示器",
                                      "actDisplayRescan:"))
         self.mi_disp.append(self._mk(self.mg_disp, "打开「显示器」设置…",
@@ -2302,6 +2305,7 @@ class DPApp(NSObject):
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
+                                    ("摆放窗口", PLACEMENT.close, (self,)),
                                     ("调光层", self.function_keys.sync, (False,)),
                                     ("声音输出", self.dp_audio.stop, ())):
             try:
@@ -2494,6 +2498,9 @@ class DPApp(NSObject):
 
     def actEndDisplayPreview_(self, sender):
         self.mirror_preview.stop()
+
+    def actDisplayPlacement_(self, sender):
+        PLACEMENT.open_panel(self)
 
     @objc.python_method
     def apply_display_index(self, i):

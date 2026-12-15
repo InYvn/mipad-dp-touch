@@ -32,6 +32,16 @@ def backend(layout=START):
 
 
 class Geometry(unittest.TestCase):
+    def test_drop_zones_use_fixed_appkit_edges_and_keep_invalid_drags_out(self):
+        box = (30,50,400,200)
+        for i,(u,v) in enumerate(((130,200),(230,150),(330,100))):
+            for edge,pt in zip(A.SIDES,((50,v),(417,v),(u,235),(u,65))):
+                self.assertEqual(START.snap(box,pt),START.place(edge,i))
+        for invalid in ((230,150),(199,165),(440,150),(130,41),(170,251),(float("nan"),0)):
+            self.assertIsNone(START.snap(box,invalid))
+        self.assertIsNone(START.snap((30,50,0,200),(30,100)))
+        self.assertIsNone(START.alignment)
+
     def test_12_positions_and_monitor_size_orders(self):
         rng = random.Random(24196)
         for _ in range(400):

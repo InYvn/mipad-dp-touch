@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Hidden AppKit controls over synthetic DP screens and a simulated preview worker."""
+import argparse
+from pathlib import Path
+import socket
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
+
+from preview_extensions_ui import A, click, render, validate_buttons
+from selftest_placement import START, END
+import dptouch_placement_ui as UI
+
+M = UI.M
+
+
+def exercise(out,style):
+    session = M.Preview()
+    app = SimpleNamespace(enabled=True,_quitting=False,mirror_preview=session,
+                          _plug_ctls={},win=SimpleNamespace(mode_panel=None),brightness_probe=Mock())
+    with patch.object(M,"placement",return_value=None) as read, \
+            patch.object(M,"current",side_effect=AssertionError("live display read")), \
+            patch.object(M,"Q",Mock(spec=[])),patch.object(M,"_launch") as launch:
+        c = UI.MDPPlacementPanel.alloc().init().configure(app)
+        app._placement_panel = c
+        v,b = c.view,c.buttons
+
+        def snapshot(name):
+            validate_buttons(b,v)
+            render(v,out,"placement"+name+style)
+
+        def mouse(action,pt):
+            loc = v.convertPoint_toView_(UI.P(*pt),None)
+            action(SimpleNamespace(locationInWindow=lambda: loc))
+
+        def pickup():
+            x,y,w,h = c.proposal.diagram(UI.DIAGRAM)[1]
+            mouse(v.mouseDown_,(x+w/2,y+h/2))
+            assert c.drag
+
+        try:
+            assert not c.win.isVisible() and not b["apply"].isEnabled()
+            snapshot("Demo")
+            click(b["top"])
+            click(b["align2"])
+            assert not b["apply"].isEnabled() and c.proposal==UI.DEMO.place("top",2)
+            read.return_value = END
+            c.refresh()
+            assert not b["reset"].isEnabled()
+            click(b["left"])
+            click(b["align0"])
+            assert c.proposal==END.place("left",0) and b["apply"].isEnabled()
+            snapshot("Left")
+            pickup()
+            with patch.object(M,"placement",side_effect=AssertionError("poll during drag")):
+                mouse(v.mouseDragged_,(249,416))
+                assert c.proposal==END.place("top",1)
+            assert not b["apply"].isEnabled()
+            mouse(v.mouseUp_,(-1,307))
+            assert c.proposal==END.place("left",0)
+            pickup()
+            mouse(v.mouseUp_,(140,242))
+            assert c.proposal==END.place("bottom",0)
+            snapshot("Bottom")
+            pickup()
+            read.return_value = START
+            c.refresh()
+            assert c.drag is None and c.current==c.proposal==START
+            mouse(v.mouseUp_,(140,242))
+            assert c.proposal==START and not b["apply"].isEnabled()
+            click(b["right"])
+            assert c.proposal==END and b["apply"].isEnabled()
+            for pid,facts in (("touchstage",dict(live=True)),("touchstage",dict(job=True)),
+                              ("touchport",dict(task=True)),("touchink",dict(exporting=True))):
+                app._plug_ctls = {pid:SimpleNamespace(**facts)}
+                c.refresh()
+                assert not b["apply"].isEnabled()
+            app._plug_ctls = {}
+            c.refresh()
+            read.return_value = None
+            click(b["apply"])
+            assert c.current is None and not b["apply"].isEnabled()
+            read.return_value = START
+            c.refresh()
+            launch.assert_not_called()
+            for finish in ("keep","close","timeout","changed"):
+                click(b["right"])
+                proc = Mock()
+                proc.poll.return_value = None
+                local,peer = socket.socketpair()
+                with local, peer:
+                    local.setblocking(False)
+                    peer.settimeout(1)
+                    launch.return_value = proc,local
+                    click(b["apply"])
+                    assert session.phase=="starting" and not b["left"].isEnabled()
+                    assert session.before.opposite()==END and app._disp_tick==0
+                    read.return_value = END
+                    peer.sendall(b"R")
+                    session.tick()
+                    assert peer.recv(1)==b"V"
+                    c.refresh()
+                    assert session.phase=="preview" and b["apply"].isEnabled()
+                    if finish=="keep":
+                        snapshot("Trial")
+                        click(b["apply"])
+                        assert peer.recv(1)==b"K"
+                        peer.sendall(b"K")
+                        session.tick()
+                        c.refresh()
+                        assert session.phase=="kept"
+                        c.windowWillClose_(None)
+                        assert session.phase=="kept"
+                        snapshot("Kept")
+                        click(b["reset"])
+                    elif finish=="close":
+                        c.windowWillClose_(None)
+                    elif finish=="timeout":
+                        session.deadline = 0
+                        session.tick()
+                    else:
+                        read.return_value = None
+                        click(b["apply"])
+                    assert session.phase=="stopping" and peer.recv(1)==b""
+                    proc.poll.return_value = 0
+                    read.return_value = START
+                    session.tick()
+                    c.refresh()
+                    assert not session.busy and c.proposal==START and not b["apply"].isEnabled()
+            assert launch.call_count==4
+            app.enabled = False
+            c.refresh()
+            assert c.current is None and not b["apply"].isEnabled()
+            assert not c.win.isVisible()
+        finally:
+            UI.close(app)
+            c.win.setDelegate_(None)
+            c.win.close()
+    print("PASS placement",style,"drag, stale screens, other tools, keep, cancel, timeout, hot unplug")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--out",type=Path)
+    args = p.parse_args()
+    app = A.NSApplication.sharedApplication()
+    for title,style in (("Light",A.NSAppearanceNameAqua),("Dark",A.NSAppearanceNameDarkAqua)):
+        app.setAppearance_(A.NSAppearance.appearanceNamed_(style))
+        exercise(args.out,title)
+
+
+if __name__=="__main__":
+    main()

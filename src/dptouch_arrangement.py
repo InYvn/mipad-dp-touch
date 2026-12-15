@@ -99,6 +99,26 @@ class Layout:
         x0,y0 = x+(w-width*s)/2-left*s,y+(h+height*s)/2+top*s
         return ((x0,y0-mh*s,mw*s,mh*s),(x0+u*s,y0-(v+ph)*s,pw*s,ph*s))
 
+    def snap(self,rect,point):
+        """Interpret an AppKit drop in the fixed preview, not on a moving display.
+
+        Four sectors around a small neutral center. Each sector has a center
+        band and two ends. A canceled drag must not disturb a custom offset.
+        """
+        x,y,w,h = rect
+        u,v = point
+        if not (w>0 and h>0 and x<=u<=x+w and y<=v<=y+h):
+            return None
+        dx,dy = 2*(u-x)/w-1,1-2*(v-y)/h
+        radius = max(abs(dx),abs(dy))
+        if radius<.22:
+            return None
+        if abs(dx)>=abs(dy):
+            edge,offset = ("left" if dx<0 else "right"),dy
+        else:
+            edge,offset = ("top" if dy<0 else "bottom"),dx
+        return self.place(edge,0 if offset<-.33 else 2 if offset>.33 else 1)
+
 
 @dataclass(frozen=True)
 class Change:

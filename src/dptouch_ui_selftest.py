@@ -331,6 +331,24 @@ def verify_native_controls(app, report):
             fire(win.c['panel_settings'])
             opening.assert_called_once_with(module.DISPLAY_PREFS_URLS)
         report('方向与镜像 AppKit 预览、开关组合及只读边界通过')
+        placement = module.PLACEMENT
+        with (patch.object(placement, 'open_panel') as opening,
+              patch.object(placement.M, 'placement', return_value=None),
+              patch.object(placement.M, '_launch') as launching):
+            fire(win.c['display_placement'])
+            opening.assert_called_once_with(app)
+            floating = placement.MDPPlacementPanel.alloc().init().configure(app)
+            try:
+                fire(floating.buttons['left'])
+                assert not floating.win.isVisible()
+                assert floating.proposal == placement.DEMO.place('left', 1)
+                assert not floating.buttons['apply'].isEnabled()
+                assert not UI.check_layout(floating.view, placement.W, placement.H)
+                launching.assert_not_called()
+            finally:
+                floating.win.setDelegate_(None)
+                floating.win.close()
+        report('平板摆放入口与离线模拟通过 · 未触发显示进程')
         import dptouch_audio as audio
         from unittest.mock import Mock
         layout = module.MIRROR
