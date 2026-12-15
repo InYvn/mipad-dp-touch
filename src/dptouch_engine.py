@@ -24,6 +24,7 @@ import threading
 import time
 
 import dptouch_display as DP
+import dptouch_mapping as MAP
 import dptouch_canvas_touch as CT
 import dptouch_pro_pen as PP
 import hid_bridge as H
@@ -400,6 +401,8 @@ class Engine(object):
                                        # 没解锁的平板只给笔那一路, 行为与 1.1 一字不差;
                                        # 解锁过的平板开箱即用（不用动任何开关）。
             "display_allow_unknown": False,     # 允许把未实测的屏当平板屏
+            "panel_rotation": "auto",
+            "panel_fit": "auto",
             "touch_mode": "auto",
             "legacy_touch_ack": False,
             "native_touch": False,               # effective compatibility mirror, never preference
@@ -426,6 +429,10 @@ class Engine(object):
         self._err_logged = set()      # 记过日志的异常, 免得每帧刷屏
         self._pro_pen = PP.ProPen()
         self._stroke_filter = PP.StrokeFilter()
+        self._blocked_pen = None
+        self._nav_contact = MAP.Contact()
+        self._touch_contact = MAP.Contact()
+        self._two_outside = False
         self.reset_counters()
         self._want_down = False
         self._pointer_device = None   # 触发本次按下的 IOHIDDeviceRef
@@ -526,6 +533,7 @@ class Engine(object):
         r = DP.resolve_target(td,
                               infos=infos,
                               allow_unknown=bool(self.cfg.get("display_allow_unknown")))
+        mapping = MAP.for_target(r, self.cfg)
         if seized and not r["takeover"] and r.get("rect"):
             # 认不出平板屏（例如没接 DP）时至少在当前光标那块屏上接管，
             # 不能让笔独占后光标彻底不动。
@@ -537,8 +545,19 @@ class Engine(object):
             if not r.get("note"):
                 r["note"] = "笔接口已独占：系统不再驱动光标，改由 App 绝对映射"
         self.target = r
+        self.panel_map = mapping
         if self.target_changed(r):
+            if self._pro_devices and self._pro_pen.last and self._pro_pen.last.down:
+                self._blocked_pen = self._pro_pen.device
             self._end_pro_pen()
+            if (getattr(self.b, "down", False) or getattr(self, "_multi", False)
+                    or getattr(self, "_pinch_active", False)):
+                self._cancel_gesture()
+            self._nav_contact = MAP.Contact()
+            self._touch_contact = MAP.Contact()
+            self._two_outside = False
+            if CT.mailbox().interested():
+                CT.mailbox().remove()
             self.log("光标基准屏 -> %s%s" % (
                 r["label"], ("  (接管坐标: 绝对的, 笔到哪光标到哪)" if r["takeover"] else "")))
             if r.get("note"):
@@ -547,11 +566,13 @@ class Engine(object):
         if rect:
             self.b.set_rect(rect[0], rect[1], rect[2], rect[3], r["label"])
         self.b.takeover = bool(r["takeover"])
+        self.b.mapped_target = not mapping.identity
         return r
 
     def target_changed(self, r):
-        """和上次下发的是不是同一块屏 (只影响日志, 不影响行为)"""
-        key = (r.get("value"), r.get("takeover"), tuple(r.get("rect") or ()))
+        """Coordinate changes invalidate an in-progress drag even at 180°."""
+        key = (r.get("value"), r.get("takeover"), r.get("id"), r.get("mirror_of"),
+               tuple(r.get("rect") or ()), self.panel_map)
         if key != getattr(self, "_tgt_key", None):
             self._tgt_key = key
             return True
@@ -650,6 +671,9 @@ class Engine(object):
                 self._log_err_once("中断捏合时结束手势失败", e)
         self._fstate = [{"down": False, "x": None, "y": None} for _ in self._fstate]
         self._touch_clear()
+        self._nav_contact = MAP.Contact()
+        self._touch_contact = MAP.Contact()
+        self._two_outside = False
         self._multi = False
         self._two_prev = None
         self._two_pend = [0.0, 0.0]
@@ -673,6 +697,7 @@ class Engine(object):
         pro_changed = before_pro != (self.cfg.get("pro_pen") is True)
         if pro_changed:
             self._end_pro_pen()
+            self._blocked_pen = None
             self.pres_cur = 0
         self._mode = self._resolve_mode()
         self.cfg["native_touch"] = self._mode["native_touch"]
@@ -886,6 +911,7 @@ class Engine(object):
                 with self._lk:
                     self._cancel_gesture()
                     self._end_pro_pen()
+                    self._blocked_pen = None
                     self._pro_devices.clear()
                 self.mgr = None
                 self.mgr_pen = None
@@ -910,6 +936,7 @@ class Engine(object):
         with self._lk:
             self._cancel_gesture()
             self._end_pro_pen()
+            self._blocked_pen = None
             self.devices = []
             self._device_records.clear()
             self._pro_devices.clear()
@@ -998,6 +1025,8 @@ class Engine(object):
                                                           (owns_touch or not eng._device_records)):
                             eng._cancel_gesture()
                         eng._end_pro_pen(dev)
+                        if eng._blocked_pen == dev:
+                            eng._blocked_pen = None
                         eng._pro_devices.discard(dev)
                         eng.devices = list(dict.fromkeys(eng._device_records.values()))
                         eng._touch_devices.discard(dev)
@@ -1044,8 +1073,25 @@ class Engine(object):
                     sample = PP.decode(rid, bytes(buf[:length]))
                     if sample is None or self._pro_pen.device not in (None, int(sender)):
                         return
+                    dev = int(sender)
+                    if self._blocked_pen == dev:
+                        if sample.down:
+                            return
+                        self._blocked_pen = None
                     raw_pressure = sample.pressure
-                    sample = self._stroke_filter.apply(sample, time.monotonic())
+                    # Check the physical contact before smoothing can move it
+                    # back into the picture. A bar ends a stroke at its last
+                    # good position and inhibits re-entry until pen-up.
+                    panel = self.panel_map
+                    if (panel.bars and sample.in_range and
+                            panel.point(sample.x / PP.XY_MAX, sample.y / PP.XY_MAX) is None):
+                        self._end_pro_pen(dev)
+                        self._blocked_pen = dev if sample.down else None
+                        return
+                    sample = PP.map_sample(self._stroke_filter.apply(sample, time.monotonic()), panel)
+                    if sample is None:
+                        self._end_pro_pen(dev)
+                        return
                     b = self.b
                     # Do not overwrite the shared navigation/finger coordinates.
                     px = b.ox + sample.x / PP.XY_MAX * max(0., b.w - 1)
@@ -1133,11 +1179,20 @@ class Engine(object):
         """把缓冲的触摸坐标落到光标上（只到齐一轴时, 另一轴沿用当前位置）。"""
         if self._tsx is None and self._tsy is None:
             return
-        x = b.x if self._tsx is None else self._tsx
-        y = b.y if self._tsy is None else self._tsy
+        x, y = self._tsx, self._tsy
         self._tsx = self._tsy = None
         if x == 0.0 and y == 0.0:
             return                        # 抬手归零的伪坐标
+        if self.panel_map.identity:
+            x = b.x if x is None else x
+            y = b.y if y is None else y
+        else:
+            point = self._touch_contact.move(self.panel_map, x, y)
+            if point is None:
+                if b.down and self._touch_contact.blocked:
+                    self._cancel_pointer()
+                return
+            x, y = self._bounded_point(b, point)
         b.x, b.y = x, y
         # ★必须显式 use_pen=True: post() 在「跟随光标」模式下 (takeover=False) 会把事件
         #   发到 **当前光标位置** —— 那是"移动到原地", 光标永远不动（2026-10-14 实测:
@@ -1152,6 +1207,13 @@ class Engine(object):
 
     def _touch_clear(self):
         self._tsx = self._tsy = None
+
+    @staticmethod
+    def _bounded_point(b, point):
+        # Bridge multiplies by the full width and height. 1.0 would land
+        # outside the last pixel, possibly on a neighbouring display.
+        return (min(point[0], 1 - 1 / max(1., b.w)),
+                min(point[1], 1 - 1 / max(1., b.h)))
 
     def _route_finger(self, b, cookie, kind, value):
         """双指路由: 第 2 根及以后、或双指进行中 -> 这里处理并返回 True。"""
@@ -1181,8 +1243,8 @@ class Engine(object):
             return False              # 单指: 保持原有逻辑
         # 第 2 根手指先到: 用单指路径已经落到光标上的坐标回填第 1 指
         if i > 0 and b.down and self._fstate[0]["x"] is None:
-            self._fstate[0]["x"] = b.x
-            self._fstate[0]["y"] = b.y
+            self._fstate[0]["x"] = b.x if self.panel_map.identity else self._touch_contact.x
+            self._fstate[0]["y"] = b.y if self.panel_map.identity else self._touch_contact.y
             self._fstate[0]["down"] = True
         if kind == "tip":
             st["down"] = bool(value)
@@ -1200,6 +1262,7 @@ class Engine(object):
         if len(active) >= 2:
             if not self._multi:
                 self._multi = True
+                self._two_outside = self._touch_contact.blocked
                 self._cancel_pointer()    # 双指接管前结束单指拖拽，保留已解析的触点
                 self._touch_clear()
                 self._two_prev = None
@@ -1221,6 +1284,8 @@ class Engine(object):
             self._two_apply(b, active)
         elif not active and self._multi:
             self._multi = False
+            self._two_outside = False
+            self._touch_contact = MAP.Contact()
             self._two_prev = None
             self._pinch_prev = None
             self._pinch_dist_s = None
@@ -1238,15 +1303,25 @@ class Engine(object):
 
     def _two_apply(self, b, active):
         """两指: 质心 -> 滚动; 距离 -> 原生 magnify（捏合期间不再滚动）。"""
-        cx = sum(self._fstate[j]["x"] for j in active) / len(active)
-        cy = sum(self._fstate[j]["y"] for j in active) / len(active)
+        if self._two_outside:
+            return
+        pts = [(self._fstate[j]["x"], self._fstate[j]["y"]) for j in active]
+        if not self.panel_map.identity:
+            pts = [self.panel_map.point(*p) for p in pts]
+            if None in pts:
+                self._two_outside = True
+                if self._pinch_active and self._pinch_native_ok:
+                    b.pinch_native(0., 4, *self._pinch_last_pt)
+                self._pinch_active = False
+                return
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
         now = time.time()
 
         # --- 距离 -> 缩放（先算，决定这一帧是捏合还是滚动）---
         if len(active) >= 2:
-            i0, i1 = active[0], active[1]
-            dxp = (self._fstate[i1]["x"] - self._fstate[i0]["x"]) * b.w
-            dyp = (self._fstate[i1]["y"] - self._fstate[i0]["y"]) * b.h
+            dxp = (pts[1][0] - pts[0][0]) * b.w
+            dyp = (pts[1][1] - pts[0][1]) * b.h
             dist = (dxp * dxp + dyp * dyp) ** 0.5
             self._pinch_dist_s = dist
             if self._pinch_prev is None or self._pinch_prev <= 1.0:
@@ -1328,7 +1403,11 @@ class Engine(object):
             if CT.apply_contact(self._fstate, self._cookie2finger, cookie,
                                 (v - lo) / float(hi - lo) if hi > lo and page == 0x01
                                 else v):
-                CT.mailbox().post(None, CT.snapshot(self._fstate))
+                contacts = self.panel_map.contacts(CT.snapshot(self._fstate))
+                if contacts is None:
+                    CT.mailbox().remove()
+                else:
+                    CT.mailbox().post(None, contacts)
         b = self.b
         # ★原生触控模式: 触摸接口 (report ID 1) 的一切手指事件 —— 点击/滚动/捏合 ——
         #   都由 macOS 系统直接处理, 桥接只计数、绝不合成, 否则与系统双发。
@@ -1348,6 +1427,8 @@ class Engine(object):
                 self.seen["tip"] += 1
                 if v:
                     self._touch_flush(b)   # 坐标已在缓冲里 -> 先把光标带过去再按
+                    if not self.panel_map.identity and not self._touch_contact.tip(True):
+                        return
                     self._pointer_device = device
                     self._want_down = True
                     if self.debug:
@@ -1355,6 +1436,7 @@ class Engine(object):
                               % (b.ox + b.x * b.w, b.oy + b.y * b.h))
                 else:
                     self._touch_clear()    # 抬手: 丢掉缓冲(固件刚发的那对 0,0 不算数)
+                    self._touch_contact.tip(False)
                     self._want_down = False
                     if self.debug:
                         b.dbg("触摸: 抬起")
@@ -1363,6 +1445,8 @@ class Engine(object):
                 return
             self.seen["ev"] += 1
             self.seen["tip"] += 1
+            if not self.panel_map.identity and not b.follow_cursor and not self._nav_contact.tip(v):
+                return
             if v:
                 self._pointer_device = device
             self._want_down = bool(v)
@@ -1387,6 +1471,7 @@ class Engine(object):
                     self._touch_clear()
                 return
             if not v:
+                self._nav_contact.tip(False)
                 self._want_down = False
                 self.pres_cur = 0
                 self._sync()
@@ -1405,7 +1490,16 @@ class Engine(object):
             if rid == TOUCH_REPORT_ID:
                 self._touch_stage(usage, nrm, b)   # 触摸: 先缓冲, 成对到齐才落位
             else:
-                if usage == 0x30:
+                if not self.panel_map.identity and not b.follow_cursor:
+                    point = self._nav_contact.move(
+                        self.panel_map, nrm if usage == 0x30 else None,
+                        nrm if usage == 0x31 else None)
+                    if point is None:
+                        if b.down and self._nav_contact.blocked:
+                            self._cancel_pointer()
+                        return
+                    b.x, b.y = self._bounded_point(b, point)
+                elif usage == 0x30:
                     b.x = nrm
                 else:
                     b.y = nrm
@@ -1457,10 +1551,17 @@ class Engine(object):
 
     def live_snapshot(self):
         with self._live_lk:
+            panel = self.panel_map
+            def projected(source):
+                data = dict(source)
+                if not panel.identity and data["x"] is not None and data["y"] is not None:
+                    p = panel.point(data["x"], data["y"])
+                    data["x"], data["y"] = p or (None, None)
+                return data
             return {
                 "now": time.time(),
-                "fingers": [dict(f) for f in self._live_fingers],
-                "pen": dict(self._live_pen),
+                "fingers": [projected(f) for f in self._live_fingers],
+                "pen": projected(self._live_pen),
                 "touch_iface": bool(self.touch_iface),
                 "native": bool(self._mode.get("native_touch")),
                 "running": bool(self.running),

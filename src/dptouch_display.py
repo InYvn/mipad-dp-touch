@@ -83,6 +83,61 @@ def displays():
     return out
 
 
+def _orientation(did):
+    try:
+        angle = float(Quartz.CGDisplayRotation(did))
+    except Exception:
+        angle = 0.
+    try:
+        mirrored = bool(Quartz.CGDisplayIsInMirrorSet(did))
+        primary = int(Quartz.CGDisplayMirrorsDisplay(did)) if mirrored else 0
+    except Exception:
+        mirrored, primary = False, 0
+    return dict(rotation=angle, mirrored=mirrored, mirror_of=primary)
+
+
+def input_displays(infos=None):
+    """Include a non-drawable hardware mirror for input only.
+
+    Keep screen configuration, mode switching and EDID selection on their
+    existing paths. Sleeping or unrelated online panels are not new targets.
+    An injected display list never consults the real topology.
+    """
+    if infos is None:
+        infos = displays()
+        if any(d.get("mirrored") for d in infos):
+            active = {d["id"] for d in infos}
+            try:
+                err, online, _ = Quartz.CGGetOnlineDisplayList(32, None, None)
+            except Exception:
+                err, online = 1, ()
+            for did in (() if err else online):
+                did = int(did)
+                if did in active:
+                    continue
+                meta = _orientation(did)
+                if not meta["mirrored"] or meta["mirror_of"] not in active:
+                    continue
+                try:
+                    if (Quartz.CGDisplayIsBuiltin(did) or Quartz.CGDisplayIsAsleep(did)):
+                        continue
+                    item = dict(id=did, builtin=False, main=False, name="MI DISPLAY",
+                                vendor=int(Quartz.CGDisplayVendorNumber(did)),
+                                model=int(Quartz.CGDisplayModelNumber(did)), **meta)
+                except Exception:
+                    continue
+                if match_kind(item) == "known":
+                    infos = [*infos, dict(item, match="known", passive=True)]
+    by_display = {d["id"]: d for d in infos}
+    result = []
+    for d in infos:
+        source = by_display.get(d.get("mirror_of"))
+        if d.get("mirrored") and source and source.get("bounds"):
+            d = dict(d, bounds=source["bounds"])
+        result.append(d)
+    return result
+
+
 def _one(did):
     m = Quartz.CGDisplayCopyDisplayMode(did)
     lg = (Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetHeight(m))
@@ -100,6 +155,7 @@ def _one(did):
         "hz": round(Quartz.CGDisplayModeGetRefreshRate(m), 1),
         "hidpi": fb[0] == 2 * lg[0] and fb[1] == 2 * lg[1],
         "bounds": _bounds(did),
+        **_orientation(did),
     }
 
 
@@ -128,6 +184,11 @@ def panel_native(info):
     """这块屏的面板原生分辨率 (用于判断「帧缓冲 1:1」)"""
     if info and (info.get("vendor"), info.get("model")) == (KNOWN_DISPLAYS[0][0],
                                                             KNOWN_DISPLAYS[0][1]):
+        # Some drivers enumerate portrait modes in the rotated coordinate
+        # space, others leave the underlying framebuffer modes landscape.
+        fb = info.get("fb") or PANEL_NATIVE
+        if info.get("rotation") in (90, 270) and fb[0] < fb[1]:
+            return PANEL_NATIVE[::-1]
         return PANEL_NATIVE
     if info and info.get("fb"):
         return tuple(info["fb"])
@@ -225,6 +286,7 @@ def main_display(infos=None):
 
 
 def _target(value, kind, info, takeover, note=""):
+    d = info or {}
     return {
         "value": value,
         "kind": kind,
@@ -234,6 +296,10 @@ def _target(value, kind, info, takeover, note=""):
         "takeover": bool(takeover),
         "label": ("跟随光标" if kind == TARGET_AUTO else ((info or {}).get("name") or "?")),
         "note": note,
+        "panel": bool(info and not d.get("builtin") and match_kind(d) == "known"),
+        "rotation": d.get("rotation", 0),
+        "mirrored": bool(d.get("mirrored")),
+        "mirror_of": d.get("mirror_of", 0),
     }
 
 
@@ -244,7 +310,7 @@ def resolve_target(value, infos=None, allow_unknown=False, cursor=None):
     取值: "auto" 跟随光标 (不接管坐标) / "tablet" 平板那块屏 / "<displayID>" 指定某块屏。
     指定的屏不在线、或认不出平板屏 -> 退回「跟随光标」并在 note 里说明 (绝不猜)。
     """
-    infos = displays() if infos is None else infos
+    infos = input_displays(infos)
     value = "" if value is None else str(value)
     if value == TARGET_TABLET:
         tab, why = pick_target(allow_unknown, infos)
@@ -275,7 +341,7 @@ def _auto(infos, cursor=None, note=""):
 
 def target_choices(infos=None, allow_unknown=False):
     """「光标基准屏」下拉/菜单的条目: [(值, 标题)]。值与 cfg["target_display"] 同构。"""
-    infos = displays() if infos is None else infos
+    infos = input_displays(infos)
     out = [(TARGET_AUTO, "跟随光标")]
     tab, _why = pick_target(allow_unknown, infos)
     if tab:
@@ -474,6 +540,9 @@ def apply(did, mode_ref, w, h, hz=None, allow_unverified=False, wait=1.3, tries=
     ok, why = guard(info, allow_unverified)
     if not ok:
         return {"ok": False, "err": -1, "msg": why, "prev": None, "now": None}
+    if info.get("mirrored"):
+        return {"ok": False, "err": -1, "msg": "镜像中，请在系统显示器设置中更改分辨率。",
+                "prev": None, "now": None}
     prev_ref = Quartz.CGDisplayCopyDisplayMode(did)
     prev = current(did)
     if dry_run:

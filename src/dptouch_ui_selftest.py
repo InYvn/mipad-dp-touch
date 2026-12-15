@@ -32,6 +32,35 @@ def verify_native_controls(app, report):
                 assert json.loads(config.read_text()) == raw
         win.page = 'display'
         win._relayout(animate=False)
+        with patch.object(module, 'open_prefs') as opening, patch.object(DP, 'apply') as changing:
+            preview = win.c['panel_preview']
+            for idx, angle in enumerate(('auto', 0, 90, 180, 270)):
+                rotation = win.c['panel_rotation']
+                rotation.setSelectedSegment_(idx)
+                fire(rotation)
+                assert module.load_cfg()['panel_rotation'] == angle
+                for index, policy in enumerate(('auto', 'full', 'fit')):
+                    fit = win.c['panel_fit']
+                    fit.setSelectedSegment_(index)
+                    fire(fit)
+                    assert module.load_cfg()['panel_fit'] == policy
+                    assert preview is win.c['panel_preview']
+                    if angle != 'auto':
+                        assert preview.panel.angle == angle
+                    if policy == 'full':
+                        assert not preview.panel.bars
+                    rep = preview.bitmapImageRepForCachingDisplayInRect_(preview.bounds())
+                    preview.cacheDisplayInRect_toBitmapImageRep_(preview.bounds(), rep)
+            rotation.setSelectedSegment_(0)
+            fit.setSelectedSegment_(0)
+            fire(rotation)
+            issues = UI.check_layout(win.c['settings_scroll'].documentView())
+            assert not issues, issues
+            changing.assert_not_called()
+            opening.assert_not_called()
+            fire(win.c['panel_settings'])
+            opening.assert_called_once_with(module.DISPLAY_PREFS_URLS)
+        report('方向与镜像 AppKit 预览、开关组合及只读边界通过')
         assert '设备位置修正' in win.c['edid_status'].stringValue()
         correction = win.c['edid_correct']
         assert correction.target().respondsToSelector_(correction.action())

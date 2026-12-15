@@ -42,6 +42,7 @@ from Foundation import (NSObject, NSTimer, NSRunLoop, NSDate, NSMakeRect,
 
 import dptouch_autostart as AS
 import dptouch_display as DP
+import dptouch_mapping as MAP
 import dptouch_pro_pen as PP
 import dptouch_calibration as CAL
 import dptouch_edid as EDID
@@ -128,6 +129,8 @@ DEFAULTS = {
     # 显示缩放 (HiDPI): 允许管没实测验证过的屏 / 上一次切换前的档位 (一键退回用)
     "display_allow_unknown": False,
     "display_saved": None,
+    "panel_rotation": "auto",
+    "panel_fit": "auto",
     # 输入模式: auto(两种接口都认, 默认) | pen(只认笔接口, 老行为) | touch(只认触摸+笔接口)
     #   「Mac 触控解锁」是在平板侧跑的脚本, 见仓库 tablet/mac-touch.sh —— 没跑过的用户
     #   平板上只会出现笔接口, auto 与 pen 对他们完全等价。
@@ -248,6 +251,8 @@ def load_cfg():
     cfg["pro_pen"] = cfg.get("pro_pen") is True
     feel = PP.PenFeel.from_config(cfg)
     cfg["pen_pressure"], cfg["pen_steady"] = feel.pressure, feel.steady
+    cfg["panel_rotation"] = MAP.rotation(cfg.get("panel_rotation"))
+    cfg["panel_fit"] = MAP.fit(cfg.get("panel_fit"))
     cfg.pop("native_touch", None)
     if "native_touch" in raw and "touch_mode" not in raw:
         log("触控模式迁移: 旧布尔值无手动来源标记，不能区分手动与版本默认 -> 自动；如需手动模式请重新选择")
@@ -2186,6 +2191,8 @@ class DPApp(NSObject):
         self.mi_disp_parent.setTitle_("显示缩放")
         if tgt is None:
             self.mi_disp.append(self._mk(self.mg_disp, why))
+        elif tgt.get("mirrored"):
+            self.mi_disp.append(self._mk(self.mg_disp, "镜像中 · 请在系统显示器设置中调整"))
         else:
             panel = DP.panel_native(tgt)
             cur = DP.current(tgt["id"])
@@ -2199,7 +2206,7 @@ class DPApp(NSObject):
                 self.mi_disp.append(self._mk(self.mg_disp, "这块屏没有可选档位"))
         self.mi_disp.append(NSMenuItem.separatorItem())
         it = self._mk(self.mg_disp, "退回切换前的档位", "actDisplayRestore:")
-        if not self.cfg.get("display_saved"):
+        if not self.cfg.get("display_saved") or not tgt or tgt.get("mirrored"):
             it.setEnabled_(False)
         self.mi_disp.append(it)
         self.mi_disp.append(NSMenuItem.separatorItem())

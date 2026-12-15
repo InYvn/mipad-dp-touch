@@ -124,6 +124,17 @@ class StrokeFilter:
         return replace(sample, x=x, y=y, pressure=p)
 
 
+def map_sample(sample, panel):
+    """Keep the tablet axes, tilt and mouse location in one coordinate system."""
+    if panel.identity or not sample.in_range:
+        return sample
+    point = panel.point(sample.x / XY_MAX, sample.y / XY_MAX)
+    if point is None:
+        return None
+    tx, ty = panel.tilt(sample.tx, sample.ty)
+    return replace(sample, x=round(point[0] * XY_MAX), y=round(point[1] * XY_MAX), tx=tx, ty=ty)
+
+
 class ProPen:
     def __init__(self):
         self.device = None

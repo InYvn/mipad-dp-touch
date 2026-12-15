@@ -104,6 +104,8 @@ class Eng:
                 return 0
 
         self.b = b
+        self.panel_map = EN.MAP.PanelMap()
+        self._nav_contact = EN.MAP.Contact()
         self.seen = Seen()
         self.total = Seen()
         self._want_down = False

@@ -641,6 +641,7 @@ class Bridge(object):
         self.nrc = 0           # 右键次数
         self.last_drag = 0.0
         self.takeover = takeover
+        self.mapped_target = False  # rotated/letterboxed absolute coordinates
         self.src_touch = False     # 当前这串事件来自触摸屏接口（见 post(): 必须显式带坐标）
         self.drag_pen = drag_pen
         # The system already owns the cursor when we could not seize the pen
@@ -958,7 +959,7 @@ class Bridge(object):
         self.last_pen_y = None
         self.pend = 0.0
         self.drag_pen0 = self.pen_screen()
-        if self.src_touch:
+        if self.src_touch or (self.mapped_target and self.takeover and not self.follow_cursor):
             # ★触摸: 光标是我们自己"瞬移"过去的, 而 CGEventGetLocation 在它生效前读到的
             #   还是**旧位置** —— 于是点击落在旧位置、光标再弹回去（2026-10-14 实测现象）。
             #   直接用手里的触摸坐标（就是刚落到的那点）。

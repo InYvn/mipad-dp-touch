@@ -26,6 +26,7 @@ import os
 
 import dptouch_preferences as PR
 import dptouch_pen_settings as PEN
+import dptouch_panel_settings as PANEL
 import dptouch_workbench as WB
 import objc
 from dptouch_previews import SettingPreview
@@ -2248,6 +2249,7 @@ class SettingsWindow(_Pane):
                              self._r(x + 18, y + 32, w - 36, 16), size=11, dim=True))
         self._preview(v, "monitor_preview", self._r(x + 18, y + 56, w - 36, 146))
         y += 214 + 18
+        y = PANEL.build_mapping(self, v, x, w, y)
 
         # ---- 位置
         y = self._section_label(v, x, y, "位置")
@@ -3014,6 +3016,9 @@ class SettingsWindow(_Pane):
     def onPenClear_(self, sender):
         self.c["pen_pad"].clear_ink()
 
+    def onPanelMap_(self, sender):
+        PANEL.on_mapping(self)
+
     def onExtensionFilter_(self, sender):
         if sender.tag() != getattr(self, "_extension_filter", 0):
             self._extension_filter = sender.tag()
@@ -3438,6 +3443,7 @@ class SettingsWindow(_Pane):
                 on = bool(self.c[key].state())
                 self.c["state_" + key].update("state", (on, symbol), key + (" 已开启" if on else " 已关闭"))
         if "monitor_preview" in self.c:
+            PANEL.refresh_mapping(self)
             import dptouch_display as DP
             infos = DP.displays()
             resolved = dict(getattr(a.engine, "target", {}) or {})
@@ -3460,8 +3466,12 @@ class SettingsWindow(_Pane):
                     preview.addSubview_(button)
                 preview.button_signature = signature
             self.c["target_result"].setStringValue_("当前 → " + resolved.get("label", "未解析"))
-            self.c["target_note"].setStringValue_(resolved.get("note") or ("绝对坐标接管" if resolved.get("takeover") else "跟随光标 · 不接管坐标"))
-            self.c["target_note"].setToolTip_(resolved.get("note", ""))
+            note = resolved.get("note", "")
+            detail = note or ("绝对坐标接管" if resolved.get("takeover") else "跟随光标 · 不接管坐标")
+            if len(detail) > 28:
+                detail = "未确定唯一目标，暂时跟随光标所在屏幕"
+            self.c["target_note"].setStringValue_(detail)
+            self.c["target_note"].setToolTip_(note)
         # --- 侧栏设备区 / 底条 / 概览页的实时字段 ---
         _d = devs[0] if devs else None
         if "dev_name" in self.c:
@@ -3627,6 +3637,20 @@ class SettingsWindow(_Pane):
         opts = list(getattr(self.app, "_disp_opts", []) or [])
         tgt = getattr(self.app, "_disp_tgt", None)
         sig = (tgt.get("id") if tgt else None, tuple(DP.mode_key(o) for o in opts))
+        target = getattr(getattr(self.app, "engine", None), "target", {}) or {}
+        if (tgt and tgt.get("mirrored")) or (not tgt and target.get("panel") and target.get("mirrored")):
+            rect = target.get("rect") if not tgt else tgt.get("bounds")
+            self._disp_wh = rect[2:] if rect else None
+            self._disp_name = (tgt or target).get("name", "")
+            if has_popup:
+                self.c["disp_summary"].setStringValue_("镜像显示")
+                self.c["disp_hint"].setStringValue_("分辨率由镜像组共享，请在系统显示器设置中调整")
+                self.c["mode_change"].setEnabled_(False)
+                self.c["mode_apply"].setEnabled_(False)
+                self.c["disp"].setEnabled_(False)
+                self.c["mode_status"].setStringValue_("当前正在镜像，已暂停档位切换")
+                self._disp_sig = None
+            return
         if tgt is None:
             self._disp_wh = None
             self._disp_name = ""
