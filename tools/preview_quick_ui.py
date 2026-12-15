@@ -87,11 +87,14 @@ def check(out):
             for name,group in Q.SECTIONS.items():
                 tap("quick_"+name)
                 win._refresh(app.st,True)
-                for i,key in enumerate(group):
-                    b = win.c["quick_open%d"%i]
-                    assert b.data[1]==key and b.accessibilityLabel()
-                    assert win.c["quick_pin%d"%i].action()
-                screenshot(name)
+                for n in range(0,len(group),3):
+                    if n:
+                        tap("quick_later")
+                    for i,key in enumerate(group[n:n+3]):
+                        b = win.c["quick_open%d"%i]
+                        assert b.data[1]==key and b.accessibilityLabel()
+                        assert win.c["quick_pin%d"%i].action()
+                    screenshot(name+("-"+str(n//3+1) if n else ""))
             tap("quick_saved")
             screenshot("empty")
             search("xyzzy")
@@ -152,6 +155,11 @@ def check(out):
             assert win.page=="plugins"
             installed.clear()
             UI.begin(win,"draw")
+            assert not win.c["quick_later"].isHidden()
+            tap("quick_later")
+            assert win.c["quick_open0"].data[1]=="touchmeasure"
+            assert win.c["quick_open1"].isHidden()
+            tap("quick_earlier")
             save.return_value = False
             tap("quick_pin1")
             assert not UI.pins(app)
@@ -205,4 +213,5 @@ if __name__=="__main__":
     A.NSApp.setAppearance_(A.NSAppearance.appearanceNamed_(A.NSAppearanceNameAqua))
     verify_menu()
     check(args.out)
-    print("PASS: 18 routes, 7 groups, live and offline status, search, local pins, stale clicks, menu and settings")
+    print(f"PASS: {len(Q.TOOLS)} routes, {len(Q.GROUPS)} groups, live and offline status, "
+          "search, local pins, stale clicks, menu and settings")

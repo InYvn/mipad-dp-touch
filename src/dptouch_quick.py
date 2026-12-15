@@ -66,6 +66,8 @@ TOOLS = {
                      "单窗口 定格 对照 双区 共享 表格 图像 演示"),
     "touchproof":Tool("双屏校对","square.split.2x1","逐页比较文件，标出差异，整理意见并导出 PDF。",
                       "图片 滑动 比较 变化 原稿 改稿 配页 批量收集 校对单 反馈"),
+    "touchmeasure":Tool("双屏量尺","ruler","平板上标点，Mac 计算距离、夹角、面积和周长。",
+                        "直尺 尺规 测量 定标 比例 折线 长度 角度 平面图 练习"),
     "screen":Tool("屏幕与光标","display","对照分辨率档位，选择笔尖和光标所在的屏幕。",
                   "刷新率 Hz 点按 缩放 HiDPI 显示器 档位对照 目标 光标 跨屏","display",0),
     "touch":Tool("手指触控","hand.tap","查看系统原生和兼容触控的状态，调整触控手势。",
@@ -83,14 +85,15 @@ TOOLS = {
 }
 SECTIONS = {
     "desk":("desk","touchport","audio"),
-    "draw":("pressure","pad","touchtrace"),
+    "draw":("pressure","pad","touchtrace","touchmeasure"),
     "teach":("touchstage","touchink","mirror"),
     "compare":("touchview","touchproof","screen"),
     "input":("touch","pen","keyboard"),
     "check":("link","test","permissions"),
 }
-PLUGINS = frozenset(("touchport","touchtrace","touchstage","touchink","touchproof","touchview"))
-PRACTICE = frozenset(("touchstage","touchview","touchproof","touchtrace","touchport","pressure","desk","pad"))
+PLUGINS = frozenset(("touchport","touchtrace","touchstage","touchink","touchproof","touchview","touchmeasure"))
+PRACTICE = frozenset(("touchstage","touchview","touchproof","touchtrace","touchport","touchmeasure",
+                      "pressure","desk","pad"))
 
 
 def group_for(key):

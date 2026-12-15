@@ -12,6 +12,19 @@ def verify_preview_files(pid, mod, ctl):
     """Exercise the frozen interpreter, PyObjC bridges and one disposable export."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
+    if pid=="touchmeasure":
+        assert ctl.example and not ctl.is_visible and not ctl.live
+        plan = ctl.session.plan
+        assert mod.G.reading(plan.chosen,plan.scale)==("24 m²","周长 20 m")
+        ctl.performAction_(ctl.buttons["base"])
+        assert not plan.scale
+        ctl.performAction_(ctl.buttons["undo"])
+        assert "24\tm²" in mod.G.report(plan.items,plan.scale,True)
+        view = ctl.view
+        rep = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
+        view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(),rep)
+        assert rep and rep.pixelsWide()>=mod.V.SIZE[0]
+        return "offline courtyard area, reference line and undo"
     if pid == "touchproof":
         assert not ctl.is_visible and not ctl.live
         assert not any(w.isVisible() for w,v in ctl.surfaces)

@@ -1,0 +1,13 @@
+{
+  "id": "touchmeasure",
+  "name": "双屏量尺",
+  "brand": "TouchMeasure",
+  "entry": "touchmeasure_plugin",
+  "version": "0.1.0",
+  "api": 1,
+  "min_host": "2.4.1",
+  "symbol": "ruler",
+  "blurb": "在平板上标点，Mac 列出距离、折线路程、角度和面积。可用图中已知长度定标，附练习图。",
+  "access": "仅在开始后覆盖独立平板副屏。只保留本次运行中的测点和结果，不读取底图或截屏。点「复制记录」才写入本机剪贴板。",
+  "shared": ["_chrome.py"]
+}

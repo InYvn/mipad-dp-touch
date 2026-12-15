@@ -9,6 +9,7 @@
     touchtrace.png  由 preview_trace_ui.py 离屏渲染
     touchview.png  由 preview_view_ui.py 用内置练习离屏渲染
     touchproof.png  由 preview_proof_ui.py 用内置校对练习离屏渲染
+    touchmeasure.png  由 preview_measure_ui.py 用内置庭院练习离屏渲染
 
 键盘用「完整放进画布」(fit)；工具条太扁，用「填满后裁中间」(cover)，
 否则缩到卡片宽度只剩一条线。输出 192×128（卡片里按 96×64 显示）。
@@ -51,6 +52,8 @@ SPECS = {
                   "bg": (0.94, 0.95, 0.97, 1.0)},
     "touchproof": {"file": "touchproof.png", "mode": "fit", "pad": 6, "large": 4,
                    "bg": (0.94, 0.94, 0.96, 1.0)},
+    "touchmeasure": {"file": "touchmeasure.png", "mode": "fit", "pad": 6, "native": True,
+                     "bg": (0.92, 0.95, 0.93, 1.0)},
 }
 
 

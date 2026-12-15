@@ -18,7 +18,9 @@ class Routes(unittest.TestCase):
         self.assertEqual(set(Q.PLUGINS)|{"link","test","desk","pressure","pad"},
                          {k for k,v in Q.TOOLS.items() if not v.page})
         for name,group in Q.SECTIONS.items():
-            self.assertEqual(Q.rows(name,(),"",-10),(group,0,1,3))
+            pages = (len(group)+2)//3
+            self.assertEqual(Q.rows(name,(),"",-10),(group[:3],0,pages,len(group)))
+            self.assertEqual(tuple(k for i in range(pages) for k in Q.rows(name,(),"",i)[0]),group)
             for key in group:
                 self.assertEqual(Q.group_for(key),name)
                 for needle in (key.upper(),Q.TOOLS[key].title):
@@ -30,7 +32,8 @@ class Routes(unittest.TestCase):
                            ("图标键","keyboard"),("黑边","mirror"),("HiDPI","screen"),
                            ("压感 曲线","pressure"),("双指 捏合","test"),("ＰＤＦ 讲课","touchstage"),
                            ("校对单","touchproof"),("工作区","touchport"),("笔 返显","pad"),
-                           ("断开","link"),("连线","test"),("描图","touchtrace")):
+                           ("断开","link"),("连线","test"),("描图","touchtrace"),
+                           ("测量 面积","touchmeasure"),("取字","touchink"),("OCR","touchstage")):
             self.assertIn(key,Q.matches("saved",(),needle),needle)
         self.assertFalse(Q.matches("input",(),"EXEC:/bin/ls"))
         self.assertLessEqual(len(Q.normalize("x"*10000)),80)

@@ -127,6 +127,8 @@ def may_uninstall(app, meta):
         note = "将移除插件并清空撤回记录和未保存的调整。已保存的工作区留在本机，窗口位置不变。"
     elif meta["id"]=="touchproof" and getattr(ctl,"unsaved",False) is True:
         note = "卸载会丢弃未存的校对意见和暂存内容，并取消当前任务。已保存的草稿和 PDF 不受影响。"
+    elif meta["id"]=="touchmeasure" and getattr(ctl,"unsaved",False) is True:
+        note = "卸载会清除还没复制的测量记录。如需保留，请先在量尺窗口复制记录。"
     elif getattr(ctl, "unsaved", False) is True:
         note = "有未导出的批注。卸载将清除这些批注并取消正在进行的导出。已导出的文件不受影响。"
     return app._ask("卸载%s？" % meta["name"],note,["取消","卸载"]) == 1
