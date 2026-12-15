@@ -13,6 +13,7 @@
   5. 切换后读回校验; 被弹回则自动恢复切换前那档, 并如实报告失败。
 """
 
+import hashlib
 import time
 
 import Quartz
@@ -76,7 +77,11 @@ def displays():
     names = _screen_names()
     for did in dids:
         did = int(did)
-        info = _one(did)
+        try:
+            info = _one(did)
+        except Exception:
+            # Never present a partial list as an unambiguous tablet match.
+            return []
         info["name"] = names.get(did) or info["name"]
         info["match"] = match_kind(info)
         out.append(info)
@@ -92,7 +97,7 @@ def _orientation(did):
         mirrored = bool(Quartz.CGDisplayIsInMirrorSet(did))
         primary = int(Quartz.CGDisplayMirrorsDisplay(did)) if mirrored else 0
     except Exception:
-        mirrored, primary = False, 0
+        return dict(rotation=angle, mirrored=False, mirror_of=0, mirror_unknown=True)
     return dict(rotation=angle, mirrored=mirrored, mirror_of=primary)
 
 
@@ -140,6 +145,8 @@ def input_displays(infos=None):
 
 def _one(did):
     m = Quartz.CGDisplayCopyDisplayMode(did)
+    if m is None:
+        raise ValueError("display mode temporarily unavailable")
     lg = (Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetHeight(m))
     fb = (Quartz.CGDisplayModeGetPixelWidth(m), Quartz.CGDisplayModeGetPixelHeight(m))
     return {
@@ -449,6 +456,8 @@ def modes(did, include_hidden_hidpi=True):
 def current(did):
     """当前档位 (只读)"""
     m = Quartz.CGDisplayCopyDisplayMode(did)
+    if m is None:
+        return None
     lg = (Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetHeight(m))
     fb = (Quartz.CGDisplayModeGetPixelWidth(m), Quartz.CGDisplayModeGetPixelHeight(m))
     return {"w": lg[0], "h": lg[1], "pw": fb[0], "ph": fb[1],
@@ -530,32 +539,74 @@ def switch(did, mode_ref):
     return int(Quartz.CGCompleteDisplayConfiguration(cfg, Quartz.kCGConfigurePermanently))
 
 
+def _mode_target(did, expected, allow_unverified):
+    info, why = pick_target(allow_unverified=allow_unverified)
+    if not info:
+        return None, why
+    if info.get("mirrored") or info.get("mirror_unknown"):
+        return None, "镜像状态下无法单独切换，请检查系统显示器设置。"
+    if info["id"] != did or (expected and any(expected.get(k) != info.get(k)
+            for k in ("id", "vendor", "model", "serial", "builtin", "rotation"))):
+        return None, "平板或方向已变化，请重新选择档位。"
+    return info, ""
+
+
+def panel_key(info):
+    """Persistent hint for explicit restore. Do not store a raw EDID serial."""
+    serial = info.get("serial")
+    if not serial:
+        return ""
+    data = (info.get("vendor"), info.get("model"), serial)
+    return hashlib.sha256(repr(data).encode()).hexdigest()
+
+
+def can_restore(saved, target):
+    # Older settings have neither a fingerprint nor an orientation.
+    return bool(isinstance(saved, dict) and target and not target.get("mirrored")
+                and not target.get("mirror_unknown") and not target.get("builtin")
+                and all(saved.get(k) == target.get(k) for k in ("vendor", "model"))
+                and ("rotation" not in saved or saved["rotation"] == target.get("rotation", 0))
+                and (not saved.get("panel_key") or saved["panel_key"] == panel_key(target)))
+
+
 def apply(did, mode_ref, w, h, hz=None, allow_unverified=False, wait=1.3, tries=2,
-          dry_run=False, hidpi=None):
+          dry_run=False, hidpi=None, expected=None):
     """切档 + 读回校验。被系统弹回则自动恢复切换前那档。
 
     返回 {ok, err, msg, prev, now}
     """
-    info = by_id(did)
-    ok, why = guard(info, allow_unverified)
-    if not ok:
+    info, why = _mode_target(did, expected, allow_unverified)
+    if not info:
         return {"ok": False, "err": -1, "msg": why, "prev": None, "now": None}
-    if info.get("mirrored"):
-        return {"ok": False, "err": -1, "msg": "镜像中，请在系统显示器设置中更改分辨率。",
-                "prev": None, "now": None}
     prev_ref = Quartz.CGDisplayCopyDisplayMode(did)
-    prev = current(did)
+    prev = current(did) if prev_ref is not None else None
+    if not prev:
+        return {"ok": False, "err": -1, "msg": "无法读取原档位，未切换。", "prev": None, "now": None}
     if dry_run:
         return {"ok": True, "err": 0, "msg": "dry-run: 未改动", "prev": prev, "now": prev}
     err = 0
     changed = False
+
+    def stable():
+        return _mode_target(did, info, allow_unverified)[0] is not None
+
+    def interrupted():
+        return {"ok": False, "err": -1, "prev": prev, "now": None,
+                "msg": "显示器状态已变化，已停止切换。请检查系统显示器设置。"}
+
     for _ in range(max(1, tries)):
+        if not stable():
+            return interrupted()
         err = switch(did, mode_ref)
         if err != 0:
             break
         changed = True
         time.sleep(wait)
+        if not stable():
+            return interrupted()
         now = current(did)
+        if not now:
+            return interrupted()
         wanted = dict(w=w, h=h, hz=now["hz"] if hz is None else hz,
                       hidpi=now["hidpi"] if hidpi is None else hidpi)
         if mode_key(now) == mode_key(wanted):
@@ -565,11 +616,17 @@ def apply(did, mode_ref, w, h, hz=None, allow_unverified=False, wait=1.3, tries=
                     "prev": prev, "now": now}
     # 失败 / 被弹回
     if changed:
-        now = current(did)
+        now = current(did) if stable() else None
+        if not now:
+            return interrupted()
         if mode_key(now) != mode_key(prev):
+            if not stable():
+                return interrupted()
             if switch(did, prev_ref) == 0:
                 time.sleep(wait)
-            now = current(did)
+            now = current(did) if stable() else None
+            if not now:
+                return interrupted()
         restored = mode_key(now) == mode_key(prev)
         return {"ok": False, "err": err or -2, "prev": prev, "now": now,
                 "msg": ("切换未生效，当前为切换前的档位" if restored else

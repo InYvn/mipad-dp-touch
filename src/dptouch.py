@@ -2226,7 +2226,7 @@ class DPApp(NSObject):
         else:
             panel = DP.panel_native(tgt)
             cur = DP.current(tgt["id"])
-            for m in DP.options(tgt["id"], panel=panel):
+            for m in (DP.options(tgt["id"], panel=panel) if cur else ()):
                 self._disp_opts.append(m)
                 self.mi_disp.append(self._mk(
                     self.mg_disp, DP.label_short(m, panel), "actDisplayScale:",
@@ -2236,8 +2236,7 @@ class DPApp(NSObject):
                 self.mi_disp.append(self._mk(self.mg_disp, "这块屏没有可选档位"))
         self.mi_disp.append(NSMenuItem.separatorItem())
         it = self._mk(self.mg_disp, "退回切换前的档位", "actDisplayRestore:")
-        if (not self.cfg.get("display_saved") or not tgt or tgt.get("mirrored")
-                or self.mirror_preview.busy):
+        if self.mirror_preview.busy or not DP.can_restore(self.cfg.get("display_saved"), tgt):
             it.setEnabled_(False)
         self.mi_disp.append(it)
         self.mi_disp.append(NSMenuItem.separatorItem())
@@ -2441,6 +2440,7 @@ class DPApp(NSObject):
         if not prev:
             return
         self._apply(display_saved={"vendor": tgt["vendor"], "model": tgt["model"],
+                                   "panel_key": DP.panel_key(tgt), "rotation": tgt.get("rotation", 0),
                                    "name": tgt["name"], "w": prev["w"], "h": prev["h"],
                                    "hz": prev["hz"], "hidpi": prev["hidpi"]})
 
@@ -2475,11 +2475,14 @@ class DPApp(NSObject):
         m = self._disp_opts[i]
         panel = DP.panel_native(tgt)
         cur = DP.current(tgt["id"])
+        if not cur:
+            self._warn("无法读取当前档位", "请等待显示器连接稳定后再试。")
+            return False
         if DP.mode_key(m) == DP.mode_key(cur):
             log("显示缩放: 已经是 %s, 不动" % DP.label(m, panel))
             return True
         r = DP.apply(tgt["id"], m["ref"], m["w"], m["h"], m["hz"],
-                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"])
+                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"], expected=tgt)
         log("显示缩放 -> %s | %s" % (DP.label(m, panel), r["msg"]))
         if not r["ok"]:
             self._warn("切换失败", r["msg"])
@@ -2495,9 +2498,8 @@ class DPApp(NSObject):
         tgt = self._disp_tgt
         if not saved or tgt is None:
             return
-        if (saved.get("vendor"), saved.get("model")) != (tgt["vendor"], tgt["model"]):
-            self._warn("找不到那块屏", "上次改的是「%s」, 现在它不在。插好平板再试。"
-                       % saved.get("name", "?"))
+        if not DP.can_restore(saved, tgt):
+            self._warn("无法退回原档位", "请确认已连接同一块平板，且屏幕方向和镜像设置与切档前一致。")
             return
         m = DP.find_mode(tgt["id"], saved["w"], saved["h"], hz=saved.get("hz"),
                          hidpi=saved.get("hidpi"))
@@ -2510,7 +2512,7 @@ class DPApp(NSObject):
             return
         panel = DP.panel_native(tgt)
         r = DP.apply(tgt["id"], m["ref"], m["w"], m["h"], m["hz"],
-                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"])
+                     allow_unverified=self.cfg["display_allow_unknown"], hidpi=m["hidpi"], expected=tgt)
         log("显示缩放 退回 -> %s | %s" % (DP.label(m, panel), r["msg"]))
         if not r["ok"]:
             self._warn("退回失败", r["msg"])

@@ -54,7 +54,7 @@ class DisplayModes(unittest.TestCase):
     def test_verify_scale_and_rollback(self):
         for restored in (True, False):
             prev, wrong = mode(), mode(120, False)
-            with patch.object(DP, "by_id", return_value=self.tablet), \
+            with patch.object(DP, "displays", return_value=[self.tablet]), \
                     patch.object(DP.Quartz, "CGDisplayCopyDisplayMode", return_value="original"), \
                     patch.object(DP, "current", side_effect=[prev, wrong, wrong, prev if restored else wrong]), \
                     patch.object(DP, "switch", side_effect=[0, 0 if restored else 1]) as switch:
@@ -62,6 +62,43 @@ class DisplayModes(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual("未能确认" in result["msg"], not restored)
                 switch.assert_called_with(7, "original")
+
+    def test_unplug_mirroring_or_recycled_id_during_readback_prevents_retries(self):
+        panel = dict(self.tablet, serial=1403, vendor=25001, model=4, rotation=0)
+        for replacement in ([], [dict(panel, mirrored=True)], [dict(panel, rotation=90)],
+                            [dict(panel, serial=1602)], [panel, dict(panel, id=12)]):
+            with self.subTest(replacement=replacement):
+                infos = [panel]
+                def change(did, ref):
+                    infos[:] = replacement
+                    return 0
+                with patch.object(DP, 'displays', return_value=infos), \
+                        patch.object(DP.Quartz, 'CGDisplayCopyDisplayMode', return_value='old'), \
+                        patch.object(DP, 'current', return_value=mode()), \
+                        patch.object(DP, 'switch', side_effect=change) as switch:
+                    result = DP.apply(7, 'desired', 1704, 1136, 120, wait=0, tries=2)
+                    self.assertFalse(result['ok'])
+                    switch.assert_called_once_with(7, 'desired')
+
+    def test_saved_item_does_not_target_replacement_or_missing_mode(self):
+        tablet = dict(self.tablet, serial=77)
+        with patch.object(DP, 'displays', return_value=[tablet]), \
+                patch.object(DP.Quartz, 'CGDisplayCopyDisplayMode', return_value=None), \
+                patch.object(DP, 'switch') as switch:
+            for expected in (tablet, dict(tablet, serial=78)):
+                result = DP.apply(7, 'desired', 1704, 1136, 120, expected=expected)
+                self.assertFalse(result['ok'])
+            switch.assert_not_called()
+
+    def test_saved_mode_is_scoped_to_panel_and_orientation(self):
+        panel = dict(self.tablet, vendor=25001, model=4, serial=845, rotation=90)
+        old = dict(vendor=25001, model=4, w=1136, h=1704)
+        saved = dict(old, rotation=90, panel_key=DP.panel_key(panel))
+        self.assertTrue(DP.can_restore(old, panel))
+        self.assertTrue(DP.can_restore(saved, dict(panel, id=82)))
+        for change in (dict(serial=123), dict(serial=0), dict(rotation=270),
+                       dict(builtin=True), dict(mirror_unknown=True), dict(mirrored=True)):
+            self.assertFalse(DP.can_restore(saved, dict(panel, **change)))
 
     def test_unverified_preference_keeps_builtin_and_ambiguity_guards(self):
         likely = dict(self.tablet, match="likely")

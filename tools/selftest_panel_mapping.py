@@ -112,7 +112,7 @@ class GeometryTests(unittest.TestCase):
             self.assertTrue(options[0]['native'])
 
     def test_mirror_blocks_mode_writes_even_with_an_old_menu_selection(self):
-        with patch.object(D, 'by_id', return_value=dict(MI, mirrored=True)), \
+        with patch.object(D, 'displays', return_value=[dict(MI, mirrored=True)]), \
                 patch.object(D, 'switch') as write, patch.object(D, 'current') as read:
             attempt = D.apply(5, None, 800, 600)
             self.assertFalse(attempt['ok'])

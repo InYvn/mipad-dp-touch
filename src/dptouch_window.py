@@ -3721,6 +3721,15 @@ class SettingsWindow(_Pane):
             return
         panel = DP.panel_native(tgt)
         cur = DP.current(tgt["id"])
+        if not cur:
+            self._disp_wh = None
+            self._disp_sig = None
+            if has_popup:
+                self.c["disp_summary"].setStringValue_("正在重新识别平板屏幕")
+                self.c["disp_hint"].setStringValue_("连接稳定后再选择分辨率")
+                for key in ("mode_change", "mode_apply", "disp"):
+                    self.c[key].setEnabled_(False)
+            return
         self._disp_wh = (cur.get("w"), cur.get("h"))
         self._disp_name = tgt.get("name") or ""
         if not has_popup:
