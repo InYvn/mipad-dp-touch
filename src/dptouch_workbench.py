@@ -1,4 +1,4 @@
-"""Refined V4 overview: native views fed by the settings window's snapshots.
+"""Native device overview with cached, independently composited product images.
 
 Call build(owner, parent, x, width, top) when laying out the Overview page and
 refresh(owner, st) after the host's display sync. The host owns polling, settings
@@ -23,20 +23,115 @@ def _diagram(display, touch, pen, family):
     return A.NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(data, len(data)))
 
 
-class _WorkbenchArt(A.NSImageView):
+_MACS = {'Mac mini': 'mini', 'Mac Studio': 'studio', 'MacBook': 'book',
+         'iMac': 'imac', 'Mac Pro': 'pro', 'Mac': 'book'}
+
+
+def _layers(family, display, touch, pen):
+    """Choose the host, physical cable and active screen independently."""
+    host = _MACS.get(family, 'book')
+    if not display:
+        return ('pad-off', 'mac-' + host)
+    cable = 'lead-book' if host == 'book' else 'lead-desktop'
+    screen = ('desk', 'touch', 'pen', 'both')[int(touch) + 2 * int(pen)]
+    return (cable, 'pad-' + screen, 'mac-' + host)
+
+
+@lru_cache(maxsize=6)
+def _plate(name):
+    import dptouch_window as W
+    path = W.asset_path('assets/workbench/' + name + '.png')
+    return A.NSImage.alloc().initWithContentsOfFile_(path)
+
+
+class _Studio(A.NSView):
+    """A quiet, adaptive surface under the transparent device renders."""
+
+    def drawRect_(self, rect):
+        import dptouch_window as W
+        bounds = self.bounds()
+        dark = W._is_dark()
+        base = W.rgba(.165, .153, .174) if dark else W.rgba(.965, .957, .950)
+        sky = W.rgba(.126, .124, .144) if dark else W.rgba(.998, .997, .993)
+        glow = (.69, .38, .25) if dark else (.95, .68, .53)
+        panel = A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(bounds, 20, 20)
+        A.NSGraphicsContext.saveGraphicsState()
+        try:
+            panel.addClip()
+            gradient = A.NSGradient.alloc().initWithStartingColor_endingColor_(base, sky)
+            gradient.drawInRect_angle_(bounds, 90)
+            if not W._reduce_transparency():
+                wash = A.NSGradient.alloc().initWithStartingColor_endingColor_(
+                    W.rgba(*glow, .23 if dark else .22), W.rgba(*glow, 0))
+                wash.drawFromCenter_radius_toCenter_radius_options_(
+                    (bounds.size.width * .42, 136), 4, (bounds.size.width * .45, 126), 470, 0)
+            W._line().setStroke()
+            panel.setLineWidth_(1.5)
+            panel.stroke()
+        finally:
+            A.NSGraphicsContext.restoreGraphicsState()
+
+
+class _WorkbenchArt(A.NSView):
     state = None
     family = "MacBook"
+    pictures = ()
+    fallback = False
+    captions = ()
 
     @objc.python_method
     def update(self, state):
         key = state + (self.family,)
-        if self.state != key:
-            self.state = key
-            self.setImage_(_diagram(*key))
+        if self.state == key:
+            return
+        self.state = key
+        layers = tuple(_plate(name) for name in _layers(self.family, *state))
+        self.fallback = any(image is None for image in layers)
+        self.pictures = (_diagram(*key),) if self.fallback else layers
+        anchors = (HOST_CENTER.get(self.family, 256), 723) if self.fallback else (691, 276)
+        for fields, anchor in zip(self.captions, anchors):
+            cx = self.frame().origin.x + self.frame().size.width * anchor / 960
+            for field in fields:
+                field.setFrameOrigin_((cx - field.frame().size.width / 2, field.frame().origin.y))
+        self.setNeedsDisplay_(True)
+
+    def drawRect_(self, rect):
+        for image in self.pictures:
+            if image is not None:
+                image.drawInRect_fromRect_operation_fraction_(
+                    self.bounds(), A.NSZeroRect, A.NSCompositingOperationSourceOver, 1.0)
 
 
 class _WorkbenchMetric(A.NSButton):
     """Single native target for the icon, three text lines and disclosure."""
+
+    _hover = False
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def updateTrackingAreas(self):
+        for area in self.trackingAreas() or ():
+            if area.owner() == self:
+                self.removeTrackingArea_(area)
+        flags = A.NSTrackingMouseEnteredAndExited | A.NSTrackingActiveInKeyWindow | A.NSTrackingInVisibleRect
+        self.addTrackingArea_(A.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+            A.NSZeroRect, flags, self, None))
+        objc.super(_WorkbenchMetric, self).updateTrackingAreas()
+
+    def mouseEntered_(self, event):
+        self._hover = True
+        self.setNeedsDisplay_(True)
+
+    def mouseExited_(self, event):
+        self._hover = False
+        self.setNeedsDisplay_(True)
+
+    def drawRect_(self, rect):
+        if self._hover:
+            A.NSColor.labelColor().colorWithAlphaComponent_(.05).setFill()
+            A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), 12, 12).fill()
+        objc.super(_WorkbenchMetric, self).drawRect_(rect)
 
     def hitTest_(self, point):
         return self if objc.super(_WorkbenchMetric, self).hitTest_(point) else None
@@ -47,6 +142,8 @@ class _WorkbenchMetric(A.NSButton):
 
     @objc.python_method
     def update(self, value, detail):
+        if self.value.stringValue() == value and self.detail.stringValue() == detail:
+            return
         self.value.setStringValue_(value)
         self.detail.setStringValue_(detail)
         text = ' · '.join((self.caption, value, detail))
@@ -82,56 +179,50 @@ def build(owner, v, x, w, y):
         owner.c['wb_' + name] = button
 
     c = owner.c
-    label('设备工作台', x, y, w, 16, size=11, bold=True, dim=True)
-    label('连接，让触控延伸。', x, y + 20, w - 124, 43, size=34, bold=True)
-    label('一块平板，两种输入方式。按你的习惯使用 Mac。', x, y + 65, w, 20, size=13, dim=True)
-    jump('config', '设备配置 ›', 'general', x + w - 105, y + 27, 105)
-    y += 101
+    label('设备工作台', x + 1, y, w - 126, 36, size=27, bold=True)
+    jump('config', '设备配置 ›', 'general', x + w - 105, y + 5, 105)
+    y += 51
 
-    # The one framed scene is an illustration, not a second window or pane.
-    inset = 18
-    art_h = min(238, (w - 2 * inset) * 310 / 960)
-    stage_h = 81 + art_h
-    owner._card(v, y, stage_h, x=x, w=w)
-    c['wb_link'] = label('', x + inset, y + 13, w / 2, 18, size=12, bold=True)
-    label('USB-C · DisplayPort', x + w - inset - 142, y + 13, 142, 18,
-          size=11, dim=True, right=True)
-    art_width = art_h * 960 / 310
+    stage_h = 354
+    backdrop = _Studio.alloc().initWithFrame_(owner._r(x, y, w, stage_h))
+    backdrop.setIdentifier_('bg')
+    backdrop.setAccessibilityElement_(False)
+    v.addSubview_(backdrop)
+    c['wb_link'] = label('', x + 20, y + 15, w / 2, 18, size=12, bold=True)
+    label('USB-C  ·  DisplayPort', x + w - 182, y + 15, 162, 18,
+          size=12, dim=True, right=True)
+    art_h = 255
+    art_width = art_h * 960 / 300
     art_x = x + (w - art_width) / 2
     host_family = HOST.family()
-    art = _WorkbenchArt.alloc().initWithFrame_(owner._r(art_x, y + 32, art_width, art_h))
+    art = _WorkbenchArt.alloc().initWithFrame_(owner._r(art_x, y + 35, art_width, art_h))
     art.family = host_family
-    art.setImageScaling_(A.NSImageScaleProportionallyUpOrDown)
     art.setIdentifier_('ico')
     art.setAccessibilityElement_(False)  # the three metrics are the textual equivalent
     v.addSubview_(art)
     c['wb_art'] = art
 
-    for i, (title, sub) in enumerate(((HOST.label(host_family), '本机 · 主机'), ('小米平板', ''))):
-        anchor = HOST_CENTER.get(host_family, 256.0) if i == 0 else 723
-        center = art_x + art_width * anchor / 960
+    for i, (title, sub) in enumerate(((HOST.label(host_family), '当前 Mac'), ('小米平板', ''))):
         caption_w = min(w * 0.43, 306)
-        title_field = label(title, center - caption_w / 2, y + art_h + 32,
-                            caption_w, 19, size=13, bold=True)
-        sub_field = label(sub, center - caption_w / 2, y + art_h + 53,
-                          caption_w, 16, size=11, dim=True)
+        title_field = label(title, art_x, y + 291, caption_w, 20, size=14, bold=True)
+        sub_field = label(sub, art_x, y + 313, caption_w, 17, size=11, dim=True)
+        art.captions += ((title_field, sub_field),)
         for field in (title_field, sub_field):
             field.setAlignment_(A.NSTextAlignmentCenter)
         if i:
             c['wb_pad'], c['wb_pad_sub'] = title_field, sub_field
-    y += stage_h + 17
+    y += stage_h + 16
 
     # Three adjacent native buttons with flat separators, not three cards.
-    v.addSubview_(W._hline_view(owner._r(x, y, w, 1)))
-    v.addSubview_(W._hline_view(owner._r(x, y + 84, w, 1)))
+    v.addSubview_(W._hline_view(owner._r(x, y + 94, w, 1)))
     col_w = w / 3
-    specs = (('display', '显示器', 'display', 'display', None),
+    specs = (('display', '显示器', 'display', 'display', A.NSColor.systemIndigoColor()),
              ('touch', '手指触控', 'touch', 'hand.point.up.left', A.NSColor.systemTealColor()),
              ('pen', '触控笔', 'gestures', 'pencil', W.brand_color()))
     for i, (name, caption, key, symbol, tint) in enumerate(specs):
         bx = x + i * col_w
         if i:
-            v.addSubview_(W._hline_view(owner._r(bx, y + 10, 1, 58)))
+            v.addSubview_(W._hline_view(owner._r(bx, y + 12, 1, 58)))
         b = _WorkbenchMetric.alloc().initWithFrame_(owner._r(bx + 2, y + 2, col_w - 4, 80))
         b.setTitle_('')
         b.setBordered_(False)
@@ -139,15 +230,15 @@ def build(owner, v, x, w, y):
         b.setFocusRingType_(A.NSFocusRingTypeExterior)
         b.caption = caption
         _navigate(b, owner, key)
-        # 设计稿的 .metric .symbol: 36pt 圆角色块托住图标。
-        tile = W._fill_view(A.NSMakeRect(10, 22, 36, 36), 'controlBackgroundColor', ident='line')
+        tile = W._fill_view(A.NSMakeRect(13, 20, 40, 40),
+                            tint.colorWithAlphaComponent_(.15 if W._is_dark() else .10), ident='line')
         tile.setWantsLayer_(True)
-        tile.layer().setCornerRadius_(8.0)
+        tile.layer().setCornerRadius_(12.0)
         tile.layer().setMasksToBounds_(True)
         b.addSubview_(tile)
         icon = W._icon(symbol, 21, color=tint)
         if icon is not None:
-            icon.setFrame_(A.NSMakeRect(7.5, 7.5, 21, 21))
+            icon.setFrame_(A.NSMakeRect(9.5, 9.5, 21, 21))
             icon.setAccessibilityElement_(False)
             tile.addSubview_(icon)
         arrow = W._icon('chevron.right', 10)
@@ -155,12 +246,12 @@ def build(owner, v, x, w, y):
             arrow.setFrame_(A.NSMakeRect(col_w - 24, 35, 10, 10))
             arrow.setAccessibilityElement_(False)
             b.addSubview_(arrow)
-        tx = 58
+        tx = 64
         text_w = col_w - tx - 26
         for attr, text, top, h, size, bold, dim in (
-            ('heading', caption, 8, 15, 11, False, True),
-            ('value', '', 25, 20, 15, True, False),
-            ('detail', '', 47, 16, 11, False, True),
+            ('heading', caption, 9, 16, 12, False, True),
+            ('value', '', 27, 22, 16, True, False),
+            ('detail', '', 51, 17, 11, False, True),
         ):
             fy = top if b.isFlipped() else 80 - top - h
             field = _single_line(W._label(text, A.NSMakeRect(tx, fy, text_w, h),
@@ -171,7 +262,7 @@ def build(owner, v, x, w, y):
         b.setAccessibilityLabel_(caption)
         v.addSubview_(b)
         c['wb_' + name] = b
-    y += 97
+    y += 107
 
     c['wb_note'] = label('', x, y + 4, w - 120, 20, size=12, dim=True)
     jump('permissions', '系统权限 ›', 'permissions', x + w - 105, y, 105)
@@ -196,8 +287,10 @@ def refresh(owner, st):
         c['wb_display'].update(resolution, 'DP-in · 当前显示模式' if wh and all(wh) else '显示模式待检测')
     else:
         c['wb_display'].update('未识别到平板屏', '检查 USB-C 视频连接')
-    c['wb_link'].setStringValue_('●  显示连接正常' if display_on else '○  未识别到显示连接')
-    c['wb_link'].setTextColor_(A.NSColor.systemGreenColor() if display_on else A.NSColor.secondaryLabelColor())
+    c['wb_link'].setStringValue_('●  显示已连接' if display_on else '○  等待显示连接')
+    import dptouch_window as W
+    active = W.rgba(.38, .89, .67) if W._is_dark() else W.rgba(.03, .44, .29)
+    c['wb_link'].setTextColor_(active if display_on else A.NSColor.secondaryLabelColor())
 
     running = bool(app.enabled and st.get('running') and st.get('rc') == 0)
     ax = bool(st.get('ax'))
@@ -252,5 +345,6 @@ def refresh(owner, st):
     note = ('输入桥接已暂停 · 显示连接不受影响' if not app.enabled else
             '输入桥接不可用 · 检查系统权限' if st.get('rc') not in (None, 0) else
             '输入桥接等待辅助功能授权' if st.get('ax') is False else
-            '手指与触控笔可独立使用，无需同时配置。')
+            '用全功能 USB-C 线连接 Mac，然后在平板上进入 DP-in。' if not display_on else
+            '点击上方状态，调整显示、手指或笔的设置。')
     c['wb_note'].setStringValue_(note)

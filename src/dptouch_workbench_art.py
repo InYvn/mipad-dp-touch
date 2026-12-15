@@ -97,7 +97,7 @@ _BOOK = '''<ellipse cx="257" cy="274" rx="191" ry="10" fill="#1c273b" opacity=".
     </g>
     <path d="M76 246H436L465 258Q468 263 450 265H62Q44 263 47 258Z" fill="url(#aluminum)" stroke="#858b94" stroke-width=".6" />
     <path d="M47 258H465" stroke="#e1e3e6" stroke-width=".7" />
-    <path d="M226 246H286L280 252H232Z" fill="#747b86" />
+    <path d="M197 248H315L318 256H194Z" fill="#504d52" stroke="#2c2b30" stroke-width=".7" />
     <circle cx="256" cy="35.5" r="1.1" fill="#606672" />
   </g>'''
 
@@ -110,11 +110,12 @@ _BOOK = '''<ellipse cx="257" cy="274" rx="191" ry="10" fill="#1c273b" opacity=".
 _MINI = '''<ellipse cx="250" cy="266" rx="132" ry="8" fill="#1c273b" opacity=".13" filter="url(#ground)" />
   <g filter="url(#shadow)">
     <path d="M164 190 L176 184 H324 L336 190 Z" fill="#d9dbdf" stroke="#8a9098" stroke-width=".6" />
-    <rect x="152" y="190" width="196" height="64" rx="13" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
-    <rect x="152" y="192" width="196" height="11" rx="5.5" fill="#e6e8ea" opacity=".55" />
-    <rect x="180" y="209" width="8" height="14" rx="4" fill="#26282d" />
-    <rect x="197" y="209" width="8" height="14" rx="4" fill="#26282d" />
-    <circle cx="326" cy="216" r="2.3" fill="#f7f7f8" stroke="#c9ccd0" stroke-width=".5" />
+    <rect x="152" y="190" width="196" height="64" rx="3" fill="url(#aluminum)" stroke="#8a9098" stroke-width=".7" />
+    <rect x="191.5" y="225.5" width="4.2" height="13.1" rx="2.1" fill="#151618" />
+    <rect x="214.4" y="225.5" width="4.2" height="13.1" rx="2.1" fill="#151618" />
+    <path d="M193.6 228v8M216.5 228v8" stroke="#545356" stroke-width="1" stroke-linecap="round" />
+    <circle cx="287" cy="232" r="1.4" fill="#f7f7f8" />
+    <circle cx="305" cy="232" r="3.1" fill="#111215" />
     <path d="M164 254 H336 L330 261 H170 Z" fill="#2b2d31" />
     <path d="M182 256v4M196 256v4M210 256v4M224 256v4M238 256v4M252 256v4M266 256v4M280 256v4M294 256v4M308 256v4M322 256v4" stroke="#4a4d52" stroke-width="1.2" opacity=".8" />
   </g>'''
