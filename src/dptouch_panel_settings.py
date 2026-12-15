@@ -180,7 +180,7 @@ def build_dimming(owner, v, x, w, y):
     from dptouch_window import _button, _label
 
     def row(parent, top, inner_w):
-        parent.addSubview_(_label("平板画面亮度", owner._r(x+20, top+12, 110, 18), size=13.5))
+        parent.addSubview_(_label("软件调光", owner._r(x+20, top+12, 110, 18), size=13.5))
         _add(owner, parent, "dp_dim_hint", _label(
             "", owner._r(x+135, top+13, w-155, 17), size=11.5, dim=True, right=True))
         slider = A.NSSlider.alloc().initWithFrame_(owner._r(x+18, top+39, w-190, 24))
@@ -196,8 +196,16 @@ def build_dimming(owner, v, x, w, y):
         _add(owner, parent, "dp_dim_reset", _button("恢复", owner._r(x+w-102, top+38, 82, 26),
                                                    owner, "onPanelDimReset:", small=True))
 
-    end = owner._group(v, x, y, w, [dict(h=78, full=row)], title="软件调光",
-                       note="只调暗平板画面，不改变硬件背光。断开、暂停、显示布局变化或退出时恢复。")
+    def hardware(parent, top, inner_w):
+        parent.addSubview_(_label("DDC/CI 亮度", owner._r(x+20, top+10, w-180, 18), size=13.5))
+        _add(owner, parent, "dp_brightness_status", _label(
+            "", owner._r(x+20, top+32, w-180, 17), size=11.5, dim=True))
+        _add(owner, parent, "dp_brightness_check", _button(
+            "读取亮度", owner._r(x+w-130, top+16, 110, 28), owner, "onPanelBrightness:", small=True))
+
+    end = owner._group(v, x, y, w, [dict(h=78, full=row), dict(h=60, full=hardware)],
+                       title="平板画面亮度",
+                       note="滑杆只调暗画面，不改变硬件背光。断开、暂停、显示布局变化或退出时恢复。")
     refresh_dimming(owner)
     return end + 10
 
@@ -218,6 +226,21 @@ def refresh_dimming(owner):
     owner.c["dp_dim"].setIntegerValue_(level)
     owner.c["dp_dim_level"].setStringValue_("%d%%" % level)
     owner.c["dp_dim_reset"].setEnabled_(level < 100)
+    probe = owner.app.brightness_probe
+    if probe.target is not None and probe.target != target:
+        probe.cancel()
+    ready = target is not None and not owner.app.mirror_preview.busy
+    owner.c["dp_brightness_check"].setEnabled_(ready and probe.child is None)
+    owner.c["dp_brightness_status"].setStringValue_(
+        probe.message or ("只查询屏幕报告的亮度，不更改设置" if ready else
+                          "请在独立显示且未试用布局时读取"))
+
+
+def read_brightness(owner):
+    app = owner.app
+    if app.enabled and not app._quitting and not app.mirror_preview.busy:
+        app.brightness_probe.start(owner._dim_display_id, app.function_keys.panel_display_id())
+    refresh_dimming(owner)
 
 
 def on_dimming(owner, level):

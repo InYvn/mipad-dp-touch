@@ -1,25 +1,33 @@
 # 原生 EDID B 助手
 
-派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`；许可证也嵌入二进制，可用 `vedid license` 读取。这里只使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode` 私有 SPI，不写 EEPROM，不使用模式/排列/镜像/旋转设置 API。
+派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`。许可证也嵌入二进制，可用 `vedid license` 读取。位置校正使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode`，不会写 EEPROM。亮度查询单独发出 DDC/CI 读取请求。此助手不切换模式、排列、镜像或旋转。
 
 ## 构建与只读验证
 
 在仓库根目录：
 
 ```sh
-make -B -C tools/native
-codesign --verify --strict tools/native/build/vedid
-tools/native/build/vedid selftest
+mkdir -p build/native
+clang -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -Wall -O2 \
+  -framework Foundation -framework AppKit -framework CoreGraphics -framework IOKit \
+  -F/System/Library/PrivateFrameworks -framework CoreDisplay \
+  tools/native/vedid.m -o build/native/vedid
+build/native/vedid selftest
 .venv/bin/python tools/selftest_edid.py
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  tools/native/test-brightness.c -o build/native/test-brightness
+build/native/test-brightness
+.venv/bin/python tools/selftest_brightness.py
 ```
 
-产物 `tools/native/build/vedid` 为 arm64+x86_64 universal、ad-hoc 签名；Rosetta 下拒绝执行。实际显示覆盖路径只预期用于 Apple Silicon。Makefile 将警告视为错误。App 打包由上层 `build_app.sh` 负责，不由本目录安装或启用任何覆盖。
+产物 `build/native/vedid` 包含 arm64 和 x86_64，Rosetta 下拒绝执行。实际显示覆盖路径只预期用于 Apple Silicon。App 打包由上层 `build_app.sh` 负责。上述命令不会安装或启用任何覆盖。
 
 只读命令：
 
 - `help` / `--help`、`license` / `--license`、`selftest`。
 - `list`：在线屏身份与几何；`snapshot`：全屏模式、逻辑/物理像素、刷新率、原点、旋转、镜像。
 - `readback --display ID`：该屏当前几何及模式。
+- `brightness --display ID` 在 Apple Silicon 上手动查询 DDC/CI 亮度。仅接受唯一、清醒、非镜像的小米外屏，复核显示服务和原厂或位置校正 B 的固件特征。这个读取命令需要经 I²C 发送固定的 Get VCP 0x10 请求，最多两次。没有 Set VCP 命令。只有完整、校验通过且数值合理的回复才能显示读数。无回复不等于设备明确报告不支持。协议参考 [ddcutil 的 getvcp 说明](https://www.ddcutil.com/command_getvcp/) 和 [MonitorControl 的 Apple Silicon 实现](https://github.com/MonitorControl/MonitorControl/blob/main/MonitorControl/Support/Arm64DDC.swift)。
 - `dump --display ID [--out FILE|-]`：AV EDID；默认 stdout JSON 的 `edid` 是 base64。
 - `validate --edid FILE`：离线长度/头/扩展计数/每块 checksum 校验。
 - `check-patch --factory FILE --edid FILE`：离线、独立重建 B 后逐字节比较。

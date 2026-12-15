@@ -622,7 +622,7 @@ def t_helper_cli():
     print("== 组5: 原生助手 CLI (必须存在; 离线边界/validate/selftest) ==")
     helper = ED.find_helper()
     if not helper:
-        check_true("原生助手必须已编译 (make -C tools/native)", False)
+        check_true("原生助手必须已编译 (见 tools/native/README.md)", False)
         return
     import subprocess
     r = subprocess.run([helper, "validate", "--edid",
@@ -634,10 +634,12 @@ def t_helper_cli():
     except Exception:
         pass
     check("vedid validate 384B 通过", (r.returncode, out.get("valid")), (0, True))
+    check("DDC 读取允许工厂屏幕", out.get("brightnessProfile"), True)
     r = subprocess.run([helper, "validate", "--edid",
                         os.path.join(EVID, "mi-display-size-only.edid")],
                        capture_output=True, text=True, timeout=30)
     check("vedid validate B 版 384B 通过", r.returncode, 0)
+    check("DDC 读取允许位置校正 B", json.loads(r.stdout).get("brightnessProfile"), True)
     bad = os.path.join(tempfile.mkdtemp(prefix="dptouch-edid-"), "bad.edid")
     with open(bad, "wb") as f:
         f.write(ORIG[:383])
@@ -671,6 +673,12 @@ def t_helper_cli():
     timing_override[127] = (-sum(timing_override[:127])) & 255
     check("unknown timing override with factory geometry rejected",factory_check(bytes(timing_override)),1)
     check("native B cannot masquerade as clean factory",factory_check(GOLD),1)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "different-timing.edid")
+        with open(path, "wb") as file:
+            file.write(timing_override)
+        out = subprocess.check_output([helper, "validate", "--edid", path], timeout=5)
+        check("DDC 读取拒绝未知时序", json.loads(out).get("brightnessProfile"), False)
     native = open(os.path.join(HERE, "native", "vedid.m")).read()
     check_true("native rejects unguarded apply/reset entrypoints",
                "unguarded writes are disabled" in native)

@@ -48,6 +48,7 @@ from Foundation import (NSObject, NSTimer, NSRunLoop, NSDate, NSMakeRect,
 
 import dptouch_autostart as AS
 import dptouch_audio as AUDIO
+from dptouch_brightness import BrightnessProbe
 import dptouch_display as DP
 import dptouch_mapping as MAP
 import dptouch_mirror as MIRROR
@@ -456,6 +457,7 @@ class DPApp(NSObject):
         self._quitting = False
         self.dp_audio = AUDIO.AudioFollow()
         self.mirror_preview = MIRROR.Preview()
+        self.brightness_probe = BrightnessProbe()
         self.function_keys = FunctionKeys(log, self._keyboard_connected)
         from AppKit import (NSApplicationDidChangeScreenParametersNotification,
                             NSApplicationWillTerminateNotification)
@@ -2173,6 +2175,8 @@ class DPApp(NSObject):
             self.engine._sync_target()
         st = self.engine.status()
         self.function_keys.sync(self._keyboard_connected(), panel_enabled=self.enabled and not self._quitting)
+        if self.brightness_probe.child is not None:
+            self.brightness_probe.tick(self.function_keys.panel_display_id() if self.enabled else None)
         PEN_GUIDE.tick(self)
         self._tick_panel_audio()
         self._tick_wake(st)
@@ -2269,6 +2273,7 @@ class DPApp(NSObject):
         self._tick_panel_audio()
 
     def audioWillTerminate_(self, notification):
+        self.brightness_probe.cancel()
         self.dp_audio.stop()
         self.mirror_preview.stop()
 
@@ -2309,6 +2314,7 @@ class DPApp(NSObject):
                 self._first_run_guide(rc)
         else:
             PEN_GUIDE.discard(self)
+            self.brightness_probe.cancel()
             self.mirror_preview.stop()
             self.function_keys.sync(False)
             self.dp_audio.stop()
@@ -2671,6 +2677,7 @@ class DPApp(NSObject):
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
         PEN_GUIDE.discard(self)
+        self.brightness_probe.cancel()
         self.function_keys.sync(False)
 
     @objc.python_method
@@ -3683,6 +3690,7 @@ class DPApp(NSObject):
 
     def actQuit_(self, sender):
         self._quitting = True
+        self.brightness_probe.cancel()
         self.mirror_preview.stop()
         PEN_GUIDE.discard(self)
         self.dp_audio.stop()

@@ -243,15 +243,27 @@ def verify_native_controls(app, report):
                 assert reset.isEnabled() and win.c['dp_dim_level'].stringValue() == '37%'
                 fire(reset)
                 assert slider.integerValue() == 100 and not reset.isEnabled()
+                check = win.c['dp_brightness_check']
+                with patch.object(app.brightness_probe, 'start') as start:
+                    assert check.isEnabled()
+                    start.assert_not_called()
+                    fire(check)
+                    start.assert_called_once_with(721, 721)
+                    assert simulated.set_panel_level.call_count == 2
+                app.brightness_probe.target = 721
+                app.brightness_probe.message = "上次读数 57 / 100 · 仅确认可读"
+                UI.PANEL.refresh_dimming(win)
+                assert '57 / 100' in win.c['dp_brightness_status'].stringValue()
                 simulated.panel_display_id.return_value = None
                 UI.PANEL.refresh_dimming(win)
-                assert not slider.isEnabled()
+                assert not slider.isEnabled() and not check.isEnabled()
+                assert not app.brightness_probe.message
                 app.enabled = False
                 UI.PANEL.refresh_dimming(win)
                 assert '暂停' in win.c['dp_dim_hint'].stringValue()
         finally:
             app.enabled = original_enabled
-        report('平板软件调光 AppKit 滑杆、恢复和断开禁用通过 · 调光已拦截')
+        report('平板软件调光 AppKit 滑杆、恢复、亮度查询和断开重置通过 · 调光及读取已拦截')
         assert '设备位置修正' in win.c['edid_status'].stringValue()
         correction = win.c['edid_correct']
         assert correction.target().respondsToSelector_(correction.action())

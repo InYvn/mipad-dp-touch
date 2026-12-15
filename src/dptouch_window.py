@@ -3042,6 +3042,9 @@ class SettingsWindow(_Pane):
     def onPanelDimReset_(self, sender):
         PANEL.on_dimming(self, 100)
 
+    def onPanelBrightness_(self, sender):
+        PANEL.read_brightness(self)
+
     def onPanelAudio_(self, sender):
         if not self._syncing:
             self.app.set_panel_audio(bool(sender.state()), self.app.cfg.get("dp_audio_output", "auto"))

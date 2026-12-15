@@ -11,6 +11,7 @@
 //       validate  — offline EDID validation, JSON on stdout, rc 0/1
 //       selftest  — offline internal validation (no display is touched)
 //       readback  — display identity + CGDisplayScreenSize + mode, JSON
+//       brightness — explicit DDC/CI Get VCP 0x10 on a verified panel
 //       guard     — apply, then own the IOAV target handle; restore through
 //                   that SAME retained handle when stdin reaches EOF or on
 //                   SIGTERM/SIGINT/SIGHUP. Before resetting it re-reads the
@@ -41,6 +42,7 @@
 #include <limits.h>
 #include <math.h>
 #include <errno.h>
+#include "brightness.h"
 
 // ---- Private SPI (resolved at link time from CoreDisplay/IOKit private frameworks).
 //      Validated live on M3 Pro / macOS 26.5.1 and Apple Silicon macOS 27.3.
@@ -49,6 +51,13 @@ extern IOAVServiceRef IOAVServiceCreateWithService(CFAllocatorRef, io_service_t)
 extern IOReturn IOAVServiceCopyEDID(IOAVServiceRef, CFDataRef *);
 extern IOReturn IOAVServiceSetVirtualEDIDMode(IOAVServiceRef, uint32_t, CFDataRef);
 extern CFDictionaryRef CoreDisplay_DisplayCreateInfoDictionary(CGDirectDisplayID);
+#if defined(__arm64__)
+// Optional. Missing DDC symbols must never disable EDID correction.
+extern IOReturn IOAVServiceReadI2C(IOAVServiceRef, uint32_t, uint32_t, void *, uint32_t)
+    __attribute__((weak_import));
+extern IOReturn IOAVServiceWriteI2C(IOAVServiceRef, uint32_t, uint32_t, void *, uint32_t)
+    __attribute__((weak_import));
+#endif
 
 static NSString *const UpstreamLicense = @"MIT License\n\nCopyright (c) 2026 Austin Arlint\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n";
 
@@ -190,14 +199,25 @@ static NSData *GeometryB(NSData *factory) {
 // Hash all 384 bytes except unit serial/manufacture date and base checksum.
 // This prevents a timing/identity override that keeps factory geometry from
 // being mistaken for clean factory data on the very first launch.
-static BOOL KnownFactory(NSData *factory) {
-    if (factory.length != 384 || !ValidEDID(factory.bytes,factory.length)) return NO;
+static NSString *PanelProfile(NSData *factory) {
+    if (factory.length != 384 || !ValidEDID(factory.bytes,factory.length)) return nil;
     NSMutableData *m=[factory mutableCopy]; uint8_t *b=m.mutableBytes;
     memset(b+12,0,6); b[127]=0;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(b,(CC_LONG)m.length,digest);
     NSMutableString *hex=[NSMutableString string];
     for (unsigned i=0;i<sizeof(digest);i++) [hex appendFormat:@"%02x",digest[i]];
-    return [hex isEqualToString:@"cb9050fc6cad56a5b720e7d1d44e0a06e12e933faa943813878f229c89a0c592"];
+    return hex;
+}
+
+static BOOL KnownFactory(NSData *factory) {
+    return [PanelProfile(factory) isEqualToString:@"cb9050fc6cad56a5b720e7d1d44e0a06e12e933faa943813878f229c89a0c592"];
+}
+
+// A read request can also use the position-corrected panel profile. The
+// EDID guard continues to require the unmodified factory profile above.
+static BOOL BrightnessProfile(NSData *edid) {
+    return KnownFactory(edid) ||
+        [PanelProfile(edid) isEqualToString:@"320c657b7685e37e3792d935b7a35eb082e6b31c0e47d6dd00d506f2853945f8"];
 }
 
 static NSString *CheckPatch(NSData *factory, NSData *patched) {
@@ -568,7 +588,7 @@ static int cmd_validate(NSString *file) {
     if (!e) { PrintJSON(@{@"valid": @NO, @"error": @"cannot read file"}); return 1; }
     NSString *err = EDIDError(e.bytes, e.length);
     if (err) { PrintJSON(@{@"valid": @NO, @"error": err}); return 1; }
-    PrintJSON(@{@"valid": @YES, @"length": @(e.length),
+    PrintJSON(@{@"valid": @YES, @"length": @(e.length), @"brightnessProfile": @(BrightnessProfile(e)),
                 @"blocks": @(e.length / 128)});
     return 0;
 }
@@ -770,6 +790,63 @@ static BOOL SameService(CGDirectDisplayID d,uint64_t originalID) {
     kern_return_t rc=IORegistryEntryGetRegistryEntryID(s,&now); IOObjectRelease(s);
     return rc==KERN_SUCCESS && now==originalID;
 }
+#if defined(__arm64__)
+static BOOL BrightnessTarget(CGDirectDisplayID d) {
+    CGDirectDisplayID unique = 0;
+    return d && FindDisplayByIdentity(25001, 4, 0, &unique) && unique == d &&
+        CGDisplayIsOnline(d) && CGDisplayIsActive(d) &&
+        !CGDisplayIsAsleep(d) && !CGDisplayIsInMirrorSet(d);
+}
+
+static NSString *ReadBrightness(CGDirectDisplayID d, IOAVServiceRef av, uint64_t serviceID,
+                                uint16_t *level, uint16_t *limit) {
+    if (!IOAVServiceWriteI2C || !IOAVServiceReadI2C) return @"unavailable";
+    NSData *edid = ReadEDID(av);
+    if (!BrightnessProfile(edid)) return @"profile";
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!BrightnessTarget(d) || !SameService(d, serviceID) ||
+            ![edid isEqualToData:ReadEDID(av)]) return @"changed";
+        uint8_t query[4], reply[11] = {0};
+        bl_query(query, attempt);
+        // This sends the Get request only. There is no brightness setter.
+        if (IOAVServiceWriteI2C(av, 0x37, 0x51, query, sizeof(query)) != kIOReturnSuccess)
+            return @"transport";
+        usleep(60000);
+        if (IOAVServiceReadI2C(av, 0x37, 0, reply, sizeof(reply)) != kIOReturnSuccess)
+            continue;
+        if (!BrightnessTarget(d) || !SameService(d, serviceID) ||
+            ![edid isEqualToData:ReadEDID(av)]) return @"changed";
+        enum BrightnessStatus result = bl_decode(reply, sizeof(reply), level, limit);
+        if (result == BL_UNSUPPORTED) return @"unsupported";
+        if (result == BL_VALID) return @"ok";
+    }
+    return @"no_reply";
+}
+#endif
+
+static int cmd_brightness(CGDirectDisplayID d) {
+    NSString *status = @"unavailable";
+    uint16_t value = 0, limit = 0;
+#if defined(__arm64__)
+    status = @"changed";
+    io_service_t svc = BrightnessTarget(d) ? CopyAVServiceForDisplayFresh(d) : 0;
+    if (svc) {
+        uint64_t rid = 0;
+        if (IORegistryEntryGetRegistryEntryID(svc, &rid) == KERN_SUCCESS && rid) {
+            IOAVServiceRef av = IOAVServiceCreateWithService(kCFAllocatorDefault, svc);
+            if (av) {
+                status = ReadBrightness(d, av, rid, &value, &limit);
+                CFRelease(av);
+            }
+        }
+        IOObjectRelease(svc);
+    }
+#endif
+    PrintJSON(@{@"cmd":@"brightness", @"display":@(d), @"status":status,
+                @"value":@(value), @"maximum":@(limit)});
+    return 0;
+}
+
 static int cmd_match(CGDirectDisplayID d) {
     io_service_t s = CopyAVServiceForDisplayUncached(d);
     uint64_t rid = 0;
@@ -938,6 +1015,16 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
 static int cmd_selftest(void) {
     NSData *s = SyntheticEDID();
     BOOL ok = YES;
+    uint8_t q[4], reply[] = {0x6e,0x88,2,0,0x10,0,0,100,0,67,0x83};
+    uint16_t level = 0, maximum = 0;
+    bl_query(q, 0);
+    if (memcmp(q, (uint8_t[]){0x82,1,0x10,0xac}, 4)) ok=NO;
+    bl_query(q, 1);
+    if (memcmp(q, (uint8_t[]){0x82,1,0x10,0xfd}, 4)) ok=NO;
+    if (bl_decode(reply, sizeof(reply), &level, &maximum) != BL_VALID ||
+        level != 67 || maximum != 100 || BrightnessProfile(s)) ok=NO;
+    reply[10] ^= 1;
+    if (bl_decode(reply, sizeof(reply), &level, &maximum) != BL_INVALID) ok=NO;
     if (![JStr(@"MI DISPLAY") isEqualToString:@"\"MI DISPLAY\""]) ok=NO;
     if (StrictUInt(@"25001oops") || StrictUInt(@"4294967296") || StrictUInt(@"-1") ||
         StrictUInt(@"25001")!=25001 || StrictUInt(@"4294967295")!=UINT32_MAX) ok=NO;
@@ -1002,6 +1089,7 @@ static void usage(void) {
 "  vedid readback --display ID\n"
 "  vedid dump --display ID [--out FILE|-]\n"
 "  vedid match --display ID\n"
+"  vedid brightness --display ID (DDC/CI Get VCP 0x10, known Xiaomi panel only)\n"
 "  vedid validate --edid FILE\n"
 "  vedid check-factory --factory FILE\n"
 "  vedid check-patch --factory FILE --edid FILE\n"
@@ -1067,6 +1155,8 @@ int main(int argc, char **argv) {
         if ([cmd isEqualToString:@"readback"]) return cmd_readback(d);
         if ([cmd isEqualToString:@"dump"])   return cmd_dump(d, opt(a, @"--out"));
         if ([cmd isEqualToString:@"match"])  return cmd_match(d);
+        if ([cmd isEqualToString:@"brightness"] && a.count == 3 &&
+            [a[1] isEqualToString:@"--display"]) return cmd_brightness(d);
         if ([cmd isEqualToString:@"apply"] || [cmd isEqualToString:@"reset"]) {
             PrintJSON(@{@"rc":@1,@"error":@"unguarded writes are disabled; use guard with --factory"}); return 1;
         }
