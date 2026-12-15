@@ -244,7 +244,7 @@ def ink_example(ctl,mod,out,suffix,selected=False):
     w,h = 960,540
     assert ctl.size==(w,h)
     board = mod.I.Board()
-    ctl.board = board
+    ctl.book.boards[0] = board
     pen = ctl.bar.pen
     pen.select("pen")
     board.begin(pen,(w,h),(153,247),.55,0.)
@@ -287,7 +287,7 @@ def ink_example(ctl,mod,out,suffix,selected=False):
         name = "touchinkSelection" if selected else "touchinkExample"
         (out/(name+suffix+".png")).write_bytes(bytes(
             rep.representationUsingType_properties_(A.NSBitmapImageFileTypePNG,{})))
-    ctl.board = mod.I.Board()
+    ctl.book = mod.B.Pages()
     pen.select("pen")
     ctl.bar.shape = "arrow"
     ctl.refresh()
@@ -364,6 +364,198 @@ def ink(base, out, suffix):
         finally:
             ctl.close()
     print("PASS", "TouchInk", suffix)
+
+
+def ink_archive(ctl,mod,base,suffix,save,alert,source,layout):
+    """Simulate ordering around a modal save panel, never order real panels."""
+    from zipfile import ZipFile
+    b = ctl.bar.buttons
+    assert len(ctl.book)==4 and not ctl.board.strokes and ctl.unsaved
+    dest = Path(base)/("pages-"+suffix+".zip")
+    dest.write_bytes(b"previous")
+    save.return_value = str(dest)
+    alert.return_value = 1
+    overlay,strip = Mock(),Mock()
+    with patch.object(ctl,"win",strip),patch.object(ctl,"overlay",overlay), \
+            patch.object(mod.MDPTouchInk,"_located",return_value=True):
+        click(b["save"])
+        timer = ctl.writer
+        assert timer and ctl.images and ctl.exporting and b["save"].caption=="取消"
+        assert not ctl.pages_button.isEnabled() and not b["select"].isEnabled()
+        ctl.writeImage_(timer)
+        assert ctl.images.index==1 and dest.read_bytes()==b"previous"
+        click(b["save"])
+        assert not ctl.writer and not ctl.images and ctl.pages_button.isEnabled()
+        assert ctl.unsaved and not timer.isValid() and dest.read_bytes()==b"previous"
+        click(b["save"])
+        ctl.writeImage_(timer)
+        assert ctl.images.index==0
+        for _ in range(4):
+            ctl.writeImage_(ctl.writer)
+        assert not ctl.images and not ctl.writer and not ctl.exporting and ctl.unsaved
+        with ZipFile(dest) as z:
+            assert len(z.infolist())==4 and z.testzip() is None
+        original = dest.read_bytes()
+        click(b["save"])
+        ctl.writeImage_(ctl.writer)
+        source.return_value = None
+        ctl.writeImage_(ctl.writer)
+        assert not ctl.layout and not ctl.images and not ctl.exporting
+        assert dest.read_bytes()==original
+        ctl.layout = source.return_value = layout
+        ctl.refresh()
+        alert.return_value=0
+        save.return_value=str(Path(base)/("draft-"+suffix+".mdpink"))
+        click(b["draft"])
+        assert not ctl.unsaved
+        ctl.book.select(1)
+        ctl.board.edit("clear")
+        with patch.object(A,"NSOpenPanel") as panel:
+            url = A.NSURL.fileURLWithPath_(save.return_value)
+            panel.openPanel.return_value.URL.return_value = url
+            panel.openPanel.return_value.runModal.return_value = A.NSModalResponseOK
+            alert.side_effect=[1,0]
+            click(b["draft"])
+            assert ctl.unsaved and ctl.book.index==1
+            alert.side_effect=[1,1]
+            click(b["draft"])
+            assert not ctl.unsaved and ctl.book.index==3 and ctl.book.boards[1].strokes
+            alert.side_effect=None
+        assert not ctl.exporting and not ctl.writer
+
+
+def ink_pages(base,out,suffix):
+    mod = plugin("touchink",base)
+    ctl = mod.create()
+    screen = dict(LAYOUT["screens"][1],visible=(-960,0,960,540),frame=(-960,0,960,540))
+    layout = dict(LAYOUT,screens=[LAYOUT["screens"][0],screen])
+    with patch.object(SDK,"dp_layout",return_value=layout) as source, \
+            patch.object(mod.C,"alert",return_value=1) as alert, \
+            patch.object(mod.Paint,"save_location",return_value=None) as save:
+        try:
+            ctl.build()
+            ctl.saved_layout = ctl.layout = layout
+            ctl.place(screen,resize=True)
+            b,c = ctl.bar.buttons,ctl.cards
+            def switch():
+                click(ctl.pages_button)
+                assert ctl.browsing and ctl.overlay.ignoresMouseEvents()
+                assert all(btn.isHidden() for btn in (*b.values(),ctl.pages_button))
+                validate_buttons(c,ctl.strip)
+            def draw(tool,color,*pts):
+                pen = mod.I.Pen()
+                pen.select(tool)
+                pen.colors[tool] = color
+                pen.weights[tool] = 2
+                ctl.book.begin(pen,ctl.size,pts[0],.8,0.)
+                for q in pts[1:]:
+                    ctl.board.move(q,.8,.03)
+                ctl.board.end()
+                ctl.refresh()
+            draw("pen",3,(130,140),(749,140),(651,69),(221,69),(130,140))
+            draw("line",3,(435,149),(435,488))
+            draw("pen",2,(392,450),(154,181),(393,181),(392,450))
+            draw("pen",0,(482,419),(483,182),(699,182),(482,419))
+            first = ctl.board
+            switch()
+            assert not c["delete"].isEnabled()
+            # A hidden collecting view must be empty and reject all input.
+            ctl.input("begin",Mock())
+            assert ctl.board.tool is None
+            rep = render(ctl.layer,None,"clear")
+            assert rep.hasAlpha() and not any(bytes(rep.bitmapData()))
+            click(c["new"])
+            assert not ctl.browsing and not ctl.passing and not ctl.overlay.ignoresMouseEvents()
+            draw("marker",1,(102,214),(699,206))
+            draw("arrow",0,(195,402),(427,233))
+            draw("arrow",0,(480,234),(743,423))
+            draw("ellipse",3,(656,326),(874,472))
+            second = ctl.board
+            switch()
+            click(c["new"])
+            draw("box",3,(94,405),(402,109))
+            draw("box",3,(538,405),(846,109))
+            draw("pen",2,(590,244),(682,168),(794,321))
+            draw("line",0,(172,347),(340,171))
+            draw("line",0,(340,347),(172,171))
+            switch()
+            render(ctl.strip,out,"touchinkPages"+suffix)
+            click(c["1"])
+            assert ctl.board is second and not ctl.browsing
+            switch()
+            click(c["copy"])
+            assert ctl.book.index==2 and ctl.board is not second and ctl.board.strokes is second.strokes
+            click(b["clear"])
+            assert second.strokes and not ctl.board.strokes
+            click(b["undo"])
+            switch()
+            alert.return_value = 0
+            click(c["delete"])
+            assert len(ctl.book)==4 and ctl.browsing
+            alert.return_value = 1
+            click(c["delete"])
+            assert len(ctl.book)==3 and ctl.browsing
+            click(c["0"])
+            assert ctl.board is first
+            click(b["pass"])
+            switch()
+            click(c["back"])
+            assert ctl.passing and ctl.overlay.ignoresMouseEvents()
+            switch()
+            click(c["2"])
+            assert not ctl.passing and not ctl.overlay.ignoresMouseEvents()
+            click(b["select"])
+            assert ctl.pages_button.isHidden()
+            click(b["select"])
+            assert not ctl.pages_button.isHidden()
+            switch()
+            click(c["new"])
+            assert b["save"].isEnabled() and not ctl.board.strokes
+            ink_archive(ctl,mod,base,suffix,save,alert,source,layout)
+            while len(ctl.book)<24:
+                ctl.book.insert()
+            small = dict(screen,visible=(-390,0,390,520))
+            source.return_value = ctl.layout = dict(layout,screens=[layout["screens"][0],small])
+            ctl.place(small,resize=True)
+            ctl.refresh()
+            switch()
+            assert not c["later"].isEnabled() and not c["new"].isEnabled()
+            render(ctl.strip,out,"touchinkPagesSmall"+suffix)
+            click(c["earlier"])
+            assert c["later"].isEnabled()
+            click(c["later"])
+            source.return_value=None
+            ctl.tick()
+            assert not ctl.browsing and not ctl.layout and len(ctl.book)==24
+            assert ctl.overlay.ignoresMouseEvents() and all(v.isHidden() for v in c.values())
+            assert not ctl.win.isVisible() and not ctl.overlay.isVisible()
+            alert.return_value=0
+            save.return_value=str(Path(base)/("offline-"+suffix+".mdpink"))
+            ctl.show()
+            assert not ctl.unsaved
+            loaded = mod.B.Pages.load(save.return_value,ctl.size)
+            assert len(loaded)==24 and loaded.index==23 and loaded.marked
+            # Failure after a user agrees to start fresh on a new layout
+            # must preserve the old book and must not reveal its ink.
+            overlay,strip = Mock(),Mock()
+            previous = ctl.book,ctl.saved_layout,ctl.size
+            with patch.object(ctl,"win",strip),patch.object(ctl,"overlay",overlay), \
+                    patch.object(mod.MDPTouchInk,"_located",return_value=False):
+                source.return_value = layout
+                alert.return_value = 1
+                try:
+                    ctl.show()
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("ambiguous screen should not accept ink")
+                assert previous==(ctl.book,ctl.saved_layout,ctl.size) and not ctl.layout
+                overlay.setAlphaValue_.assert_called_once_with(0.)
+                overlay.setIgnoresMouseEvents_.assert_called_with(True)
+                overlay.orderOut_.assert_called()
+        finally:
+            ctl.close()
+    print("PASS","TouchInk","24 transparent pages, passthrough, PNG set, unplug",suffix)
 
 
 def ink_selection(ctl,mod,event,buttons,out,suffix):
@@ -894,6 +1086,7 @@ def main():
             app.setAppearance_(A.NSAppearance.appearanceNamed_(style))
             port(base, args.out, title)
             ink(base, args.out, title)
+            ink_pages(base, args.out, title)
             stage(base, args.out, title)
             personal_notes(base, args.out, title)
 

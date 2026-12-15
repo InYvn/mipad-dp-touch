@@ -230,6 +230,232 @@ class InkTest(unittest.TestCase):
             self.assertEqual(path.read_bytes(),b"new")
 
 
+class AnnotationPages(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name)/"review.mdpink"
+        self.book = mod.B.Pages()
+
+    def test_independent_histories_insert_duplicate_remove_and_bounds(self):
+        book = self.book
+        self.assertFalse(book.edited or book.dirty)
+        stroke(book.board,"pen",(30,80),(220,120))
+        first = book.board
+        first_marks = first.strokes
+        book.insert(copy=True)
+        self.assertIs(book.board.strokes,first_marks)
+        self.assertFalse(book.board.past)
+        second = book.board
+        second.edit("clear")
+        self.assertIs(first.strokes,first_marks)
+        book.select(0)
+        book.insert()
+        self.assertFalse(book.board.strokes)
+        book.select(2)
+        self.assertIs(book.board,second)
+        self.assertTrue(book.may_edit("undo"))
+        second.edit("undo")
+        self.assertIs(second.strokes,first_marks)
+        book.remove()
+        self.assertEqual(book.index,1)
+        book.remove()
+        self.assertIs(book.board,first)
+        with self.assertRaises(ValueError):
+            book.remove()
+        for key in (-1,True,1,.5):
+            with self.assertRaises(ValueError):
+                book.select(key)
+        while len(book)<mod.B.LIMIT:
+            book.insert()
+        with self.assertRaises(ValueError):
+            book.insert()
+        self.assertEqual((len(book),book.index),(24,23))
+
+    def test_single_legacy_and_multiple_pages_round_trip_without_any_background(self):
+        book = self.book
+        stroke(book.board,"marker",(5,6),(140,21))
+        surface = mod.T.Draft.overlay(SIZE)
+        self.assertEqual(book.encode(SIZE),mod.T.Draft.encode(surface,book.boards))
+        book.save(self.file,SIZE)
+        book = mod.B.Pages.load(self.file,(1600,1200))
+        self.assertFalse(book.dirty)
+        self.assertEqual(len(book.board.strokes),1)
+        for i in range(23):
+            book.insert()
+            if i%3:
+                stroke(book.board,"arrow",(i*4,90),(30,42))
+        book.select(4)
+        self.assertTrue(book.dirty and book.marked and not book.board.strokes)
+        book.save(self.file,SIZE)
+        data = self.file.read_bytes()
+        self.assertNotIn(b"review",data)
+        self.assertNotIn(b"PNG",data)
+        self.assertNotIn(b"%PDF",data)
+        self.assertFalse(book.dirty)
+        result = mod.B.Pages.load(self.file,(1200,900))
+        self.assertEqual(result.index,4)
+        self.assertEqual([len(b.strokes) for b in result.boards],[len(b.strokes) for b in book.boards])
+        self.assertFalse(any(b.past or b.future for b in result.boards))
+        self.assertFalse(result.dirty)
+        self.assertEqual(result.encode(SIZE),data)
+        with self.assertRaises(ValueError):
+            mod.T.Draft.load(self.file,surface)
+        with self.assertRaises(ValueError):
+            mod.B.Pages.load(self.file,(600,800))
+        result.select(0)
+        result.board.edit("clear")
+        self.assertTrue(result.dirty)
+        result.board.edit("undo")
+        self.assertFalse(result.dirty)
+
+    def test_reject_corrupt_wrong_surface_and_oversized_files_before_replacement(self):
+        draft = mod.T.Draft
+        book = self.book
+        stroke(book.board,"line",(33,95),(241,356))
+        book.insert()
+        data = book.encode(SIZE)
+        old = book.snapshot()
+        for bad in (data[:-1],data+b"\n",data[:-8]+b"bad",data.replace(b"line",b"evil"),
+                    draft.encode(("board",2,"TouchStage.notes.v1."+64*"a"),book.boards),
+                    draft.encode(("board",2,"rwgw"),book.boards),
+                    draft.encode(("board",2,mod.B.PREFIX+"1333333.2"),book.boards),
+                    draft.encode(("board",25,mod.B.PREFIX+"1333333.0"),[I.Board() for _ in range(25)]),
+                    draft.encode(draft.document(b"any PDF",2),book.boards)):
+            self.file.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                mod.B.Pages.load(self.file,SIZE)
+        with patch.object(draft,"MAX_BYTES",8):
+            with self.assertRaises(ValueError):
+                mod.B.Pages.load(self.file,SIZE)
+        self.assertEqual(old,book.snapshot())
+        self.assertTrue(book.dirty)
+
+    def test_external_changes_and_failed_commit_preserve_original_and_dirtiness(self):
+        book = self.book
+        stroke(book.board,"box",(20,70),(184,150))
+        book.insert()
+        book.save(self.file,SIZE)
+        saved = self.file.read_bytes()
+        stroke(book.board,"pen",(200,300),(305,320))
+        with patch.object(P.os,"replace",side_effect=OSError):
+            with self.assertRaises(OSError):
+                book.save(self.file,SIZE)
+        self.assertEqual(self.file.read_bytes(),saved)
+        self.assertTrue(book.dirty)
+        link = self.file.with_name("alias.mdpink")
+        link.symlink_to(self.file)
+        with self.assertRaises(ValueError):
+            book.save(link,SIZE)
+        with self.assertRaises(ValueError):
+            mod.B.Pages.load(link,SIZE)
+        self.file.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            book.save(self.file,SIZE)
+        self.assertEqual(self.file.read_bytes(),b"changed")
+        self.assertTrue(book.dirty)
+
+    def test_total_point_budget_guards_new_strokes_duplicates_and_undo(self):
+        book = self.book
+        stroke(book.board,"line",(30,110),(300,12))
+        book.insert()
+        with patch.object(mod.T.Draft,"MAX_POINTS",4):
+            book.begin(I.Pen(),SIZE,(1,1),.5,0.)
+            self.assertEqual(book.board.room,2)
+            book.board.move((48,3),.75,.1)
+            book.board.end()
+            self.assertEqual(len(book.board.strokes[0].points),2)
+            book.begin(I.Pen(),SIZE,(49,4),.65,.2)
+            self.assertIsNone(book.board.tool)
+            with self.assertRaises(ValueError):
+                book.insert(copy=True)
+            book.board.edit("clear")
+            book.select(0)
+            stroke(book.board,"line",(12,45),(170,23))
+            book.select(1)
+            self.assertFalse(book.may_edit("undo"))
+            self.assertIn("已满",book.board.notice)
+            self.assertEqual(len(book),2)
+
+    def test_transparent_set_preserves_order_zero_ink_and_snapshot(self):
+        import zipfile
+        book = self.book
+        stroke(book.board,"marker",(28,45),(255,82))
+        book.insert()
+        book.insert()
+        stroke(book.board,"arrow",(77,128),(176,258))
+        result = self.file.with_suffix(".zip")
+        images = mod.B.Images(book,(320,240),result)
+        original = [P.png(board,(320,240)) for board in book.boards]
+        book.board.edit("clear")
+        for _ in range(2):
+            self.assertFalse(images.step())
+            self.assertFalse(result.exists())
+        self.assertTrue(images.step())
+        with zipfile.ZipFile(result) as z:
+            self.assertEqual(z.namelist(),["page-01.png","page-02.png","page-03.png"])
+            for name,expected in zip(z.namelist(),original):
+                got = z.read(name)
+                self.assertEqual(got,expected)
+                bitmap = P.A.NSBitmapImageRep.imageRepWithData_(got)
+                self.assertEqual((bitmap.pixelsWide(),bitmap.pixelsHigh()),(640,480))
+                self.assertEqual(bitmap.colorAtX_y_(3,3).alphaComponent(),0)
+            self.assertTrue(all((i.date_time[0],i.comment)==(1980,b"") for i in z.infolist()))
+        self.assertTrue(book.dirty)
+        images.cancel()
+        self.assertTrue(result.exists())
+
+    def test_batch_export_cancel_short_write_stale_target_and_memory_cap(self):
+        book = self.book
+        stroke(book.board,"box",(20,70),(184,150))
+        book.insert(copy=True)
+        result = self.file.with_suffix(".zip")
+        result.write_bytes(b"existing")
+        for cause in ("cancel","writer","changed","size","commit"):
+            job = mod.B.Images(book,(144,96),result)
+            self.assertFalse(job.step())
+            if cause=="cancel":
+                job.cancel()
+            elif cause=="writer":
+                with patch.object(P,"png",side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        job.step()
+            elif cause=="size":
+                with patch.object(mod.B.Images,"MAX_BYTES",10):
+                    with self.assertRaises(ValueError):
+                        job.step()
+            elif cause=="commit":
+                with patch.object(P.os,"replace",side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        job.step()
+            else:
+                result.write_bytes(b"new")
+                with self.assertRaises(ValueError):
+                    job.step()
+                self.assertEqual(result.read_bytes(),b"new")
+                result.write_bytes(b"existing")
+            job.cancel()
+            self.assertEqual(result.read_bytes(),b"existing")
+            self.assertEqual(list(result.parent.iterdir()),[result])
+            self.assertTrue(job.stream.closed and book.dirty)
+        with self.assertRaises(ValueError):
+            mod.B.Images(book,SIZE,self.file)
+
+
+    def test_thumbnail_layout_fits_narrow_screens_and_last_group(self):
+        for w in (358,366,436,525,644,645,720,840,868,1200,2500):
+            for count in (1,2,5,6,7,18,23,24):
+                for anchor in range(count):
+                    (width,height),frames,title,start,capacity = mod.V.page_layout(w,count,anchor)
+                    self.assertTrue(start<=anchor<start+capacity and width<=w)
+                    parts = [*frames.values(),title]
+                    for i,(x,y,b,h) in enumerate(parts):
+                        self.assertTrue(x>=0 and y>=0 and x+b<=width and y+h<=height and min(b,h)>=36)
+                        for a,c,u,v in parts[:i]:
+                            self.assertFalse(a<x+b and x<a+u and c<y+h and y<c+v,
+                                             (w,count,(a,c,u,v),(x,y,b,h)))
+
+
 class SelectionTests(unittest.TestCase):
     def setUp(self):
         self.b = I.Board()

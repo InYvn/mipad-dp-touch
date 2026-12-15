@@ -116,7 +116,22 @@ def verify_preview_files(pid, mod, ctl):
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960
         assert image.colorAtX_y_(8,8).alphaComponent()==0
-        return "ink draft + transparent PNG + isolated copy"
+        from zipfile import ZipFile
+        ctl.book.insert()
+        ctl.book.insert()
+        ctl.board.strokes = board.strokes
+        editable = Path(tmp)/"overlay.mdpink"
+        ctl.book.save(editable,size)
+        pages = mod.B.Pages.load(editable,size)
+        assert [len(b.strokes) for b in pages.boards]==[1,0,1] and pages.index==2
+        photos = Path(tmp)/"illustrations.zip"
+        job = mod.B.Images(pages,size,photos)
+        while not job.step():
+            pass
+        with ZipFile(photos) as z:
+            assert z.namelist()==["page-01.png","page-02.png","page-03.png"]
+            assert z.read("page-01.png")==z.read("page-03.png") and z.testzip() is None
+        return "ink draft + isolated copy + 3 transparent pages + PNG archive"
 
 
 def _verify_pen_guide(app, module, fire):

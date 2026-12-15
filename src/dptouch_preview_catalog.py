@@ -26,30 +26,31 @@ PREVIEWS = [
         "version": "0.2.0"
     },
     {
-        "access": "仅在打开后覆盖平板的可用画面。可保存独立笔迹或透明 PNG，点「复制」才写入本机剪贴板。不截屏，不读取剪贴板。",
-        "asset": "touchink-plugin-0.2.0.zip",
-        "blurb": "在平板画面上标记重点，框选手写内容并复制到别的应用。支持穿透操作。",
+        "access": "只覆盖平板可用画面，可保存全部笔迹或导出本页透明 PNG。点选区「复制」才写入本机剪贴板。不截屏，不读取剪贴板。",
+        "asset": "touchink-plugin-0.3.0.zip",
+        "blurb": "在平板上分多页标注，换底图时暂时隐藏笔迹。可按缩略图找回标记或复制手写摘录。",
         "brand": "TouchInk",
         "entry": "touchink_plugin",
         "files": {
-            "plugin.json": "4d137ad661cff64dd1a6c3366cc679a5e108f61d84be402aa8d03933a3f2246e",
-            "touchink_plugin/__init__.py": "1554537a9a46564d97c1a3b3b4f4d6cb5bf36acddb4c4c052da6290f68eb61b3",
+            "plugin.json": "54fd9928585ca82d92b1450be2eedf9f127f31db9163e2ec7c02beb25f29d800",
+            "touchink_plugin/__init__.py": "5292feb70766941a19913c0e16032c03e1527d3f2f02ca12457b8ab31005cdaf",
             "touchink_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchink_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchink_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
             "touchink_plugin/_paint.py": "4cba25c717374b2eec7e6917d202f4a475831651103657a668cecb49cf01aa15",
             "touchink_plugin/_selection.py": "11faccced38f0b1061ff4add1afc85e380a3aa0807d4669764e60550b590263d",
             "touchink_plugin/_toolbar.py": "5de8462e577b8e3e066c86173302f99d814797d705a4b3ca517eb0aae676f9e8",
-            "touchink_plugin/views.py": "d6477868eeb25d3f4d132422a1d2d9fef9e31747a607a68c81552abacec578db"
+            "touchink_plugin/pages.py": "1a959bb4ce5a1fabbf29aba74b534e3cfa15f9776ef6b3c86a8a860068c8d968",
+            "touchink_plugin/views.py": "2711710a6def446a2e660616a34ae7127e638795d5684b9285bf9cb8a711bc1d"
         },
         "id": "touchink",
         "min_host": "2.4.1",
         "name": "屏幕批注",
-        "sha256": "d7d285bccc7b4e3f264c15fbaf24f929f3b46315d7a8d02a5a0801eea8008d47",
-        "size": 70842,
+        "sha256": "3e34dcda9d659feaab591496b3e172a814e21067ce0cb00bb73e7ff3e0972dcc",
+        "size": 95124,
         "source": "preview",
         "symbol": "pencil.tip",
-        "version": "0.2.0"
+        "version": "0.3.0"
     },
     {
         "access": "读取你选择的 PDF、白板、笔迹、对照笔记和内置练习稿。确认后放映。可手动保存或导出。个人笔记仅随「导出对照」写入 PDF。点「复制」才将选中笔迹写入本机剪贴板。",
