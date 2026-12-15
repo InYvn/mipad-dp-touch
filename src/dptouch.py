@@ -54,6 +54,7 @@ import dptouch_mapping as MAP
 import dptouch_viewport as VIEWPORT
 import dptouch_mirror as MIRROR
 import dptouch_placement_ui as PLACEMENT
+import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_digitizer_ui as DIGITIZER
 import dptouch_check_ui as INPUT_CHECK
 import dptouch_pro_pen as PP
@@ -2183,6 +2184,7 @@ class DPApp(NSObject):
     def _tick_body(self):
         if self.mirror_preview.busy:
             self.mirror_preview.tick()
+            MODE_TRIAL.tick(self)
             if not self.mirror_preview.busy:
                 self._disp_tick = 0
         # 笔上「切换屏幕」: 生效那一半在 HID 线程里已经做完了 (笔要立刻能用), 这里补上
@@ -2259,7 +2261,11 @@ class DPApp(NSObject):
         self._disp_tgt = tgt
         self.mi_disp_parent.setTitle_("显示缩放")
         if self.mirror_preview.busy:
-            self.mi_disp.append(self._mk(self.mg_disp, "结束临时显示模式", "actEndDisplayPreview:"))
+            if MODE_TRIAL.owns(self.mirror_preview):
+                self.mi_disp.append(self._mk(self.mg_disp, "查看试用档位…", "actShowModeTrial:"))
+                self.mi_disp.append(self._mk(self.mg_disp, "恢复原档位", "actEndDisplayPreview:"))
+            else:
+                self.mi_disp.append(self._mk(self.mg_disp, "结束临时显示模式", "actEndDisplayPreview:"))
         elif tgt is None:
             self.mi_disp.append(self._mk(self.mg_disp, why))
         elif tgt.get("mirrored"):
@@ -2320,6 +2326,7 @@ class DPApp(NSObject):
                                     ("数位板模式", DIGITIZER.close, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
                                     ("临时布局", self.mirror_preview.stop, ()),
+                                    ("档位试用", MODE_TRIAL.close, (self,)),
                                     ("摆放窗口", PLACEMENT.close, (self,)),
                                     ("调光层", self.function_keys.sync, (False,)),
                                     ("声音输出", self.dp_audio.stop, ())):
@@ -2515,10 +2522,22 @@ class DPApp(NSObject):
         self._sync_display(force=True)
 
     def actDisplayScale_(self, sender):
-        self.apply_display_index(int(sender.tag()))
+        i = int(sender.tag())
+        if (self.mirror_preview.busy or not 0<=i<min(len(self._disp_opts),len(self.mi_disp))
+                or self.mi_disp[i] is not sender):
+            return
+        before = DP.catalog_key(self._disp_tgt,self._disp_opts)
+        self._sync_display(force=True)
+        if DP.catalog_key(self._disp_tgt,self._disp_opts)!=before:
+            self._warn("显示器或档位已变化","已重新扫描，请核对后再选择档位。")
+            return
+        self.apply_display_index(i)
 
     def actEndDisplayPreview_(self, sender):
         self.mirror_preview.stop()
+
+    def actShowModeTrial_(self, sender):
+        MODE_TRIAL.reveal(self)
 
     def actDisplayPlacement_(self, sender):
         PLACEMENT.open_panel(self)

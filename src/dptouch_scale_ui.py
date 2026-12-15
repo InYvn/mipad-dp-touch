@@ -128,7 +128,7 @@ class MDPScaleRoot(A.NSView):
             text(value,R(x+64,145,178,35),13,bold=True)
         box(R(22,63,W-44,1),0,color(0x8193AD,.25))
         text(c.guidance(),R(22,69,W-44,25),12,fg=dim)
-        text("这里只对照大小。回列表后还需点「应用」才会切档。",R(22,16,433,32),12,fg=dim)
+        text("这里只对照大小。回到列表后可试用或直接应用。",R(22,16,433,32),12,fg=dim)
 
 
 def _screen_id(screen):
@@ -311,11 +311,11 @@ class MDPScaleComparison(A.NSObject):
             return
         table.selectItemAtIndex_(index)
         table.scrollRowToVisible_(index)
-        owner.onModeSelection_(table)
         self.win.orderOut_(None)
         Art.position_window(owner.mode_panel,owner.win)
         owner.mode_panel.makeKeyAndOrderFront_(None)
         owner.mode_panel.makeFirstResponder_(table)
+        owner.onModeSelection_(table)
 
     def perform_(self,sender):
         key = str(sender.identifier())

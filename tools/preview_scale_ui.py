@@ -148,6 +148,7 @@ def main():
     app = A.NSApplication.sharedApplication()
     app.setActivationPolicy_(A.NSApplicationActivationPolicyProhibited)
     with (patch.object(DP,"displays",return_value=[dict(TARGET)]),
+          patch.object(W.MODE_TRIAL.M,"current",return_value=None),
           patch.object(DP,"pick_target",return_value=(TARGET,"")),
           patch.object(DP,"current",return_value=mode()),
           patch.object(DP,"apply") as apply,patch.object(DP,"switch") as switch):

@@ -953,11 +953,14 @@ def verify_native_controls(app, report):
             assert '1704 × 1136' in win.c['disp_summary'].stringValue()
             assert all(title.count('Hz') == 1 for title in win.c['disp'].titles), win.c['disp'].titles
             assert not win.c['mode_apply'].isEnabled()
+            assert not win.c['mode_trial'].isEnabled()
             win.c['disp'].selectItemAtIndex_(1)
             fire(win.c['disp'])
             assert apply.call_count == 0
             assert win.c['mode_apply'].isEnabled()
             assert '待应用' in win.c['mode_status'].stringValue()
+            assert not win.c['mode_trial'].isEnabled()  # an unidentified display cannot request a trial
+            assert win.c['mode_help'].stringValue()==UI.MODE_TRIAL.REQUIRE
             with patch.object(UI.SCALE, "open_panel") as compare:
                 fire(win.c["mode_compare"])
                 compare.assert_called_once_with(win,app._disp_opts[1])

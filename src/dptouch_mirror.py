@@ -1,4 +1,4 @@
-"""Temporary, user-initiated DP-in mirror, extend or placement preview.
+"""Temporary, user-initiated DP-in mirror, extend, placement or HiDPI preview.
 
 The tiny worker owns one kCGConfigureForAppOnly transaction. Exiting drops its
 temporary configuration. There is no persistent display write, reverse
@@ -17,6 +17,7 @@ import Quartz as Q
 
 import dptouch_display as DP
 import dptouch_arrangement as ARR
+import dptouch_resolution as RES
 
 
 PREVIEW_SECONDS = 15
@@ -98,23 +99,37 @@ def placement():
         return None
 
 
+def resolution(device=None):
+    pair = current()
+    state = RES.snapshot(pair,Q,device)
+    return state if state and current()==pair else None
+
+
 def _read(request):
+    if isinstance(request,RES.Change):
+        return resolution()
     return placement() if isinstance(request,ARR.Change) else current()
 
 
 def _baseline(request):
-    return request.before if isinstance(request,ARR.Change) else request
+    return request.before if isinstance(request,(ARR.Change,RES.Change)) else request
 
 
 def _configure(expected):
     """Worker only. Check identity before opening and immediately before commit."""
-    if not isinstance(expected, (Pair,ARR.Change)) or _read(expected) != _baseline(expected):
+    if not isinstance(expected, (Pair,ARR.Change,RES.Change)) or _read(expected) != _baseline(expected):
         return False
+    if isinstance(expected,RES.Change):
+        mode = RES.resolve(expected)
+        if mode is None or _read(expected)!=expected.before:
+            return False
     err, cfg = Q.CGBeginDisplayConfiguration(None)
     if err or cfg is None:
         return False
     try:
-        if isinstance(expected,ARR.Change):
+        if isinstance(expected,RES.Change):
+            error = Q.CGConfigureDisplayWithDisplayMode(cfg,expected.before.tablet,mode,None)
+        elif isinstance(expected,ARR.Change):
             target = expected.opposite()
             error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
         else:
@@ -155,12 +170,13 @@ def _serve(channel):
         return 1
     if op in (0,1):
         start = Pair(primary, tablet, bool(op))
-    elif op==ARR.OPERATION:
-        details = _receive(channel,ARR.DETAILS.size)
+    elif op in (ARR.OPERATION,RES.OPERATION):
+        module = ARR if op==ARR.OPERATION else RES
+        details = _receive(channel,module.DETAILS.size)
         if details is None:
             return 1
         try:
-            start = ARR.Change.decode(primary,tablet,details)
+            start = module.Change.decode(primary,tablet,details)
         except ValueError:
             return 1
     else:
@@ -208,9 +224,10 @@ def worker(args):
 
 
 def _pack(request):
-    if isinstance(request,ARR.Change):
+    if isinstance(request,(ARR.Change,RES.Change)):
         d = request.before
-        return _REQUEST.pack(d.primary,d.tablet,ARR.OPERATION)+request.encode()
+        op = ARR.OPERATION if isinstance(request,ARR.Change) else RES.OPERATION
+        return _REQUEST.pack(d.primary,d.tablet,op)+request.encode()
     return _REQUEST.pack(request.primary,request.tablet,int(request.mirrored))
 
 
@@ -255,7 +272,7 @@ class Preview:
     def start(self, expected):
         if self.busy:
             return
-        if not isinstance(expected,(Pair,ARR.Change)) or _read(expected) != _baseline(expected):
+        if not isinstance(expected,(Pair,ARR.Change,RES.Change)) or _read(expected) != _baseline(expected):
             self.message = "屏幕已变化，请重新检查"
             return
         try:
@@ -319,7 +336,8 @@ class Preview:
             if actual != _baseline(self.before) and now - self.started < 4:
                 return
             if actual != _baseline(self.before):
-                self.message = "未确认原布局，请检查显示器设置"
+                self.message = ("未确认原档位，请检查显示器设置" if isinstance(self.before,RES.Change)
+                                else "未确认原布局，请检查显示器设置")
             elif not self.message:
                 self.message = "已恢复" + self.before.name
             self.phase = 'idle'

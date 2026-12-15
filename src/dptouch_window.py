@@ -29,6 +29,7 @@ import dptouch_preferences as PR
 import dptouch_settings_art as ART
 import dptouch_display_ui as DISPLAY_UI
 import dptouch_scale_ui as SCALE
+import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_gesture_guide as GUIDE
 import dptouch_pen_settings as PEN
 import dptouch_panel_settings as PANEL
@@ -3090,6 +3091,8 @@ class SettingsWindow(_Pane):
         PANEL.mirror_action(self)
 
     def onMirrorKeep_(self, sender):
+        if MODE_TRIAL.owns(self.app.mirror_preview):
+            return
         self.app.mirror_preview.keep()
         PANEL.refresh_mirror(self)
 
@@ -3685,8 +3688,8 @@ class SettingsWindow(_Pane):
         self.c["mode_status"] = _label("选择平板的显示模式", NSMakeRect(72, 372, 468, 21),
                                        size=13.5, bold=True)
         view.addSubview_(self.c["mode_status"])
-        view.addSubview_(_label("选中一行后，点按「应用」才会切换画面。",
-                                NSMakeRect(72, 351, 468, 17), size=11.5, dim=True))
+        self.c["mode_help"] = _label(MODE_TRIAL.HELP, NSMakeRect(72, 351, 468, 17), size=11.5, dim=True)
+        view.addSubview_(self.c["mode_help"])
         scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(20, 68, 520, 267))
         scroll.setHasVerticalScroller_(True)
         scroll.setAutohidesScrollers_(True)
@@ -3703,10 +3706,11 @@ class SettingsWindow(_Pane):
         view.addSubview_(scroll)
         self.c["disp"] = table
         self._disp_sig = None
-        for key, title, x, width, action in (("mode_scan", "重新扫描", 20, 108, "onDispRescan:"),
-                                            ("mode_compare", "档位对照…", 139, 112, "onCompareModes:"),
-                                            ("mode_cancel", "取消", 340, 90, "onModeCancel:"),
-                                            ("mode_apply", "应用", 450, 90, "onModeApply:")):
+        for key, title, x, width, action in (("mode_scan", "重新扫描", 20, 90, "onDispRescan:"),
+                                            ("mode_compare", "档位对照…", 118, 101, "onCompareModes:"),
+                                            ("mode_trial", "试用 15 秒", 227, 104, "onModeTrial:"),
+                                            ("mode_cancel", "取消", 352, 87, "onModeCancel:"),
+                                            ("mode_apply", "应用", 447, 93, "onModeApply:")):
             button = _button(title, NSMakeRect(x, 19, width, 30), self, action,
                              dark=key == "mode_apply")
             view.addSubview_(button)
@@ -3714,6 +3718,10 @@ class SettingsWindow(_Pane):
         self.c["mode_apply"].setKeyEquivalent_("\r")
         self.c["mode_cancel"].setKeyEquivalent_("\x1b")
         self.c["mode_apply"].setEnabled_(False)
+        self.c["mode_trial"].setEnabled_(False)
+
+    def onModeTrial_(self, sender):
+        MODE_TRIAL.start(self,sender)
 
     def onCompareModes_(self, sender):
         preferred = None
@@ -3726,6 +3734,7 @@ class SettingsWindow(_Pane):
 
     def onModePanel_(self, sender):
         if self.app.mirror_preview.busy:
+            MODE_TRIAL.reveal(self.app)
             return
         self.app._sync_display(force=True)
         self._sync_display()
@@ -3749,6 +3758,10 @@ class SettingsWindow(_Pane):
                  and self._disp_sig == self._mode_signature())
         pending = valid and index != getattr(self, "_mode_current_index", -1)
         self.c["mode_apply"].setEnabled_(pending)
+        why = MODE_TRIAL.unavailable(self.app) if pending and self.mode_panel.isVisible() else ""
+        self.c["mode_trial"].setEnabled_(pending and not why and self.mode_panel.isVisible())
+        self.c["mode_trial"].setToolTip_(why or "在 Mac 主屏确认，15 秒内未确认会自动恢复。")
+        self.c["mode_help"].setStringValue_(why or MODE_TRIAL.HELP)
         self.c["mode_status"].setStringValue_(
             ("待应用  ·  " if pending else "当前已应用  ·  ") + self.c["disp"].titleOfSelectedItem()
             if valid else "未识别到平板屏；不会改变任何显示设置")
@@ -3774,9 +3787,7 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _mode_signature(self):
         import dptouch_display as DP
-        target = getattr(self.app, "_disp_tgt", None) or {}
-        return (tuple(target.get(k) for k in ("id","vendor","model","serial","rotation","mirrored")),
-                tuple(DP.mode_key(m) for m in (getattr(self.app, "_disp_opts", None) or [])))
+        return DP.catalog_key(getattr(self.app,"_disp_tgt",None),getattr(self.app,"_disp_opts",None))
 
     @objc.python_method
     def _sync_display(self):
@@ -3793,12 +3804,22 @@ class SettingsWindow(_Pane):
         tgt = getattr(self.app, "_disp_tgt", None)
         sig = self._mode_signature()
         target = getattr(getattr(self.app, "engine", None), "target", {}) or {}
+        if has_popup:
+            self.c["mode_trial"].setEnabled_(False)
+            self.c["mode_change"].setTitle_("更改分辨率…")
+            self.c["mode_help"].setStringValue_(MODE_TRIAL.HELP)
         if self.app.mirror_preview.busy:
             if has_popup:
                 self.c["disp_summary"].setStringValue_("临时显示模式")
                 self.c["disp_hint"].setStringValue_("结束临时模式后可更改分辨率")
                 for key in ("mode_change", "mode_apply", "disp"):
                     self.c[key].setEnabled_(False)
+                session = self.app.mirror_preview
+                if MODE_TRIAL.owns(session):
+                    self.c["disp_summary"].setStringValue_("试用  ·  "+session.before.selected.label)
+                    self.c["disp_hint"].setStringValue_("可随时恢复原档位，断开、暂停或退出后结束")
+                    self.c["mode_change"].setTitle_("查看试用…")
+                    self.c["mode_change"].setEnabled_(session.phase!="stopping")
                 self.c["mode_status"].setStringValue_("已暂停档位切换")
                 self._disp_sig = None
             return

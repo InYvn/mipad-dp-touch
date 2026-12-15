@@ -470,6 +470,13 @@ def mode_key(m):
     return m["w"], m["h"], round(m["hz"], 1), bool(m["hidpi"])
 
 
+def catalog_key(target, choices):
+    """Bind one pending row to this screen, orientation and ordered catalog."""
+    identity = ("id","vendor","model","serial","builtin","main","rotation","mirrored","mirror_unknown")
+    return (tuple((target or {}).get(k) for k in identity),
+            tuple((*mode_key(m),m.get("pw"),m.get("ph")) for m in (choices or ())))
+
+
 def options(did, panel=PANEL_NATIVE, tol=ASPECT_TOL, aspect_only=True):
     """列出 HiDPI 档位，同尺寸下按刷新率降序，保留不同刷新率。
 

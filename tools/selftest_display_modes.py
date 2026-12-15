@@ -36,6 +36,26 @@ class DisplayModes(unittest.TestCase):
                 if expected:
                     self.assertTrue(apply.call_args.kwargs["hidpi"])
 
+    def test_only_a_current_menu_item_can_request_a_fresh_row(self):
+        sender = Mock()
+        sender.tag.return_value = 0
+        a = Mock(_disp_tgt=dict(self.tablet,serial=99),_disp_opts=[mode(120),mode()],
+                 mi_disp=[sender,Mock()],mirror_preview=app.MIRROR.Preview())
+        def choose(item=sender):
+            app.DPApp.actDisplayScale_.callable(a,item)
+        a.mi_disp[1].tag.return_value = 0
+        choose(a.mi_disp[1])
+        a._sync_display.assert_not_called()
+        a._sync_display.side_effect = lambda **k:a._disp_opts.reverse()
+        choose()
+        a._sync_display.side_effect = lambda **k:a._disp_tgt.update(serial=100)
+        choose()
+        a.apply_display_index.assert_not_called()
+        self.assertEqual(a._warn.call_count,2)
+        a._sync_display.side_effect = None
+        choose()
+        a.apply_display_index.assert_called_once_with(0)
+
     def test_every_temporary_layout_phase_blocks_permanent_changes(self):
         preview = app.MIRROR.Preview()
         original = dict(self.tablet, vendor=25001, model=4)

@@ -45,7 +45,11 @@ def build_sections(owner, parent, x, w, y, build_screen):
         else:
             top = build_dimming(owner, pane, 0, w, start)
             build_audio(owner, pane, 0, w, top)
-    select_section(owner, 1 if owner.app.mirror_preview.busy else getattr(owner, "_display_section", 0))
+    session = owner.app.mirror_preview
+    if session.busy:
+        select_section(owner, 0 if isinstance(session.before,MIRROR.RES.Change) else 1)
+    else:
+        select_section(owner, getattr(owner, "_display_section", 0))
     return y+height
 
 
@@ -223,8 +227,9 @@ def refresh_mirror(owner):
     session = owner.app.mirror_preview
     action, keep = owner.c["mirror_action"], owner.c["mirror_keep"]
     phase = session.phase
-    keep.setHidden_(phase not in ('preview', 'confirming'))
-    keep.setEnabled_(phase == 'preview' and session.seconds > 0)
+    trial = isinstance(session.before,MIRROR.RES.Change)
+    keep.setHidden_(trial or phase not in ('preview', 'confirming'))
+    keep.setEnabled_(not trial and phase == 'preview' and session.seconds > 0)
     if not session.busy:
         pair = MIRROR.current() if owner.app.enabled else None
         owner._mirror_pair = pair
