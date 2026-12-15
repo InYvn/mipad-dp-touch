@@ -240,6 +240,82 @@ class PairTests(unittest.TestCase):
             L.split((0,0,500,340),vertical=True)
 
 
+class GroupTests(unittest.TestCase):
+    def setUp(self):
+        self.windows = [Window((60+i*20,100,740,520),pid=100+i) for i in range(4)]
+        self.before = [w.rect for w in self.windows]
+        self.after = list(L.split(LAYOUT["screens"][0]["work"])) + list(L.split(
+            LAYOUT["screens"][1]["work"],vertical=True))
+
+    def start(self):
+        return L.Group.arrange(zip(self.windows,self.after),LAYOUT,"工作区")
+
+    def drain(self,task,*,fail=None,hook=None):
+        for i in range(125):
+            counts = [len(w.writes) for w in self.windows]
+            task.step(LAYOUT,i*.15)
+            self.assertLessEqual(sum(len(w.writes)-n for w,n in zip(self.windows,counts)),1)
+            if hook:
+                hook(task)
+            for idx,window in enumerate(self.windows):
+                if idx==fail:
+                    window.pending = None
+                window.commit()
+            if task.done:
+                return task
+        self.fail("group did not finish")
+
+    def test_preflight_last_before_first_write(self):
+        self.windows[-1].fixed = True
+        with self.assertRaises(L.Refused):
+            self.start()
+        self.assertFalse(any(w.writes for w in self.windows))
+
+    def test_rejection_at_each_step_rolls_back_every_confirmed_move(self):
+        for idx in range(4):
+            seen = []
+            def hook(t):
+                if t.back and t.back.window not in seen:
+                    seen.append(t.back.window)
+            job = self.drain(self.start(),fail=idx,hook=hook)
+            self.assertFalse(job.ok)
+            self.assertEqual(seen,self.windows[:idx][::-1])
+            self.assertEqual([w.rect for w in self.windows],self.before)
+
+    def test_rollback_skips_dragged_window_and_keeps_going(self):
+        manual = (22,90,718,602)
+        def move_during_rollback(t):
+            if t.reason and self.windows[1].rect==self.after[1]:
+                self.windows[1].rect = manual
+        job = self.drain(self.start(),fail=3,hook=move_during_rollback)
+        self.assertFalse(job.ok)
+        self.assertEqual(job.unrestored,1)
+        self.before[1] = manual
+        self.assertEqual([w.rect for w in self.windows],self.before)
+
+    def test_group_undo_preserves_later_manual_changes(self):
+        placed = self.drain(self.start())
+        self.assertTrue(placed.ok)
+        self.assertEqual([w.rect for w in self.windows],self.after)
+        self.before[2] = self.windows[2].rect = (77,80,630,450)
+        undo = self.drain(L.Group.restore(placed.record,LAYOUT,keep_changes=True))
+        self.assertTrue(undo.ok)
+        self.assertEqual(undo.skipped,1)
+        self.assertEqual([w.rect for w in self.windows],self.before)
+
+    def test_unplug_inside_rollback_never_writes_again(self):
+        def unplug(t):
+            if t.back:
+                count = sum(len(w.writes) for w in self.windows)
+                t.step(None,4.)
+                t.step(LAYOUT,5.)
+                self.assertTrue(t.done)
+                self.assertEqual(sum(len(w.writes) for w in self.windows),count)
+        job = self.drain(self.start(),fail=3,hook=unplug)
+        self.assertFalse(job.ok)
+        self.assertIn("屏幕",job.message)
+
+
 class SyntheticAXTests(unittest.TestCase):
     def setUp(self):
         ax, q = W.AX, W.Q

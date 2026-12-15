@@ -9,7 +9,7 @@ from . import layout as L
 from . import window as W
 
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 WIDTH, HEIGHT = 430, 306
 ACCENT = 0x2768DE
 LABELS = ("原尺寸", "铺满", "左半屏", "右半屏", "上半屏", "下半屏")
@@ -192,7 +192,7 @@ class MDPTouchPort(A.NSObject):
         tip = "尚无移动记录"
         if self.history:
             record = self.history[-1]
-            tip = ("撤回上次双窗口投送" if isinstance(record,L.PairRecord)
+            tip = ("撤回上次" + record.title if isinstance(record,L.GroupRecord)
                    else "撤回 " + record.window.app.name + " 的投送")
         C.state(self.controls["undo"], enabled=bool(not busy and self.history and ready))
         self.controls["undo"].setToolTip_(tip)
@@ -327,8 +327,10 @@ class MDPTouchPort(A.NSObject):
             elif key == "undo" and self.history:
                 try:
                     entry = self.history[-1]
-                    cls = L.Pair if isinstance(entry,L.PairRecord) else L.Move
-                    self.task = cls.restore(entry,layout)
+                    if isinstance(entry,L.GroupRecord):
+                        self.task = L.Group.restore(entry,layout,keep_changes=True)
+                    else:
+                        self.task = L.Move.restore(entry,layout)
                 except L.Refused:
                     self.history.pop()
                     raise

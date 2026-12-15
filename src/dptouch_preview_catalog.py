@@ -2,25 +2,25 @@
 PREVIEWS = [
     {
         "access": "点选布局或撤回时，通过辅助功能移动、缩放所选应用的普通窗口。不读取窗口标题和文档内容。",
-        "asset": "touchport-plugin-0.1.0.zip",
+        "asset": "touchport-plugin-0.2.0.zip",
         "blurb": "向平板投送一个或两个窗口，横竖分屏、主次排列或各用一屏。",
         "brand": "TouchPort",
         "entry": "touchport_plugin",
         "files": {
-            "plugin.json": "1ce27ae2acf00c08603aec15ad3b95e51e63fd1a9402761d6c46ebf38ad01ef1",
-            "touchport_plugin/__init__.py": "0dca7707abc116e2a3e4a4caa72f41e5400369a9ca5849684451a94988bd96e8",
+            "plugin.json": "21ae6ce28b4b596cd7e27a56d1168abdf1b5bf898b719f72a2d6da7ea4ca9d9f",
+            "touchport_plugin/__init__.py": "ef41537c2be5e5571db02745a94016966a26405b8c61d4ebf1df27926062ee34",
             "touchport_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
-            "touchport_plugin/layout.py": "50b338fdd8e7ebda92666b474f6314ab2a0c32811846979f21bdb110618888a6",
+            "touchport_plugin/layout.py": "2e5a2668822253aadddfd0fa64e6fd9ba99d99fe3882323c91dfc490b0808041",
             "touchport_plugin/window.py": "4dbebb8c8e7962313aa0806f783d97bf8872b35aa041de33ab1c53a0846a1cd1"
         },
         "id": "touchport",
         "min_host": "2.4.1",
         "name": "窗口投送",
-        "sha256": "46d5a584236663c307d0663f9ec2dd2bd5b56092a009d07dc8a399f8957f41ee",
-        "size": 39676,
+        "sha256": "8e9fc05fe190fcab98ef87c28302a1fd4cf0cfc23316187fa4d2aab62699f061",
+        "size": 40921,
         "source": "preview",
         "symbol": "rectangle.on.rectangle",
-        "version": "0.1.0"
+        "version": "0.2.0"
     },
     {
         "access": "仅在你打开后覆盖平板的可用画面。无需截屏，可手动导出透明 PNG 或保存、打开不含底图的笔迹文件。",
