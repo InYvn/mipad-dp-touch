@@ -1,0 +1,392 @@
+"""TouchView. Select one window, revalidate the DP-in target, display locally."""
+import AppKit as A
+import objc
+
+import dptouch_sdk as SDK
+import dptouch_window_feed as Feed
+from . import camera as G
+from . import views as V
+from . import _chrome as C
+
+VERSION = "0.1.0"
+ENDED = {
+    "cancelled": "已取消选择。没有共享窗口。",
+    "busy": "系统选择器正在使用中，请稍后再试。",
+    "rejected": "请选择其他应用的一个普通窗口。不能选择整屏或多窗口。",
+    "failed": "系统未提供所选窗口的画面。请检查共享提示或改选其他窗口。",
+    "changed": "屏幕、桌面或连接有变化，已结束镜像。请重新选择。",
+    "ended": "系统已停止提供画面。需要继续时，请重新选择窗口。",
+    "timeout": "等待选择或画面超时，已结束。可以重新选择。",
+}
+
+
+def _placed(panel,target):
+    screen = panel.screen()
+    return bool(panel.isVisible() and screen and not panel.ignoresMouseEvents() and
+                int(screen.deviceDescription()["NSScreenNumber"])==target["id"] and
+                A.NSEqualRects(panel.frame(),C.R(*target["visible"])) and
+                A.NSEqualRects(screen.frame(),C.R(*target["frame"])))
+
+
+class MDPTouchView(A.NSObject):
+    @objc.python_method
+    def configure(self,on_hide):
+        self.on_hide = on_hide
+        self.layout = self.target = self.win = self.output = self.timer = None
+        self.feed = self.screen = self.picture = None
+        self.tools = {}
+        self.mode,self.note = "sample",""
+        self.camera = G.Camera(G.SAMPLE,V.PREVIEW)
+        self.observing = self.mark = self.placing = False
+        self.gesture = self.selection = None
+        self.supported = Feed.available()
+        return self
+
+    @property
+    def is_visible(self):
+        return bool(self.win and (self.win.isVisible() or self.mode!="sample"))
+
+    @property
+    def choosing(self):
+        return self.mode=="choosing"
+
+    @objc.python_method
+    def build(self):
+        if self.win:
+            return
+        self.win = V.window(self)
+        self.output = V.window(self,True)
+        self.view,self.canvas,self.nav,self.buttons = V.controls(self)
+        self.refresh()
+
+    @objc.python_method
+    def caption(self):
+        if self.mode=="lesson":
+            return "平板练习中  ·  内置示例"
+        if self.feed:
+            return {"choosing":"等待系统选择器","starting":"正在连接所选窗口"}.get(
+                self.mode,"正在镜像一个窗口  ·  无声音")
+        if not self.supported:
+            return "内置练习  ·  当前构建未提供单窗选择器"
+        if self.target:
+            return "内置练习  ·  平板已就绪"
+        return "内置练习  ·  连接独立平板副屏后可选窗口"
+
+    @objc.python_method
+    def hint(self):
+        if self.note:
+            return self.note
+        if self.choosing:
+            return "在系统选择器里选一个窗口。窗口内可见的内容会同步到平板。"
+        if self.mark:
+            return "在取景区拖出要放大的范围。再点一次「框选」可取消。"
+        if self.feed:
+            return "在平板拖动取景。手势只调整镜像，原窗口仍在 Mac 上操作。"
+        if self.layout and self.layout.get("mirrored"):
+            return "当前为系统镜像。请改用扩展桌面，再选择单个窗口。"
+        return "试试框选一行时间。滚动或捏合可以缩放，拖动查看细节，双击回到整窗。"
+
+    @objc.python_method
+    def refresh(self):
+        if not self.win:
+            return
+        b = self.buttons
+        busy = self.mode!="sample"
+        C.state(b["lesson"],enabled=bool(self.target and not busy))
+        C.state(b["select"],enabled=busy or bool(self.target and self.supported),
+                caption={"sample":"选择窗口…","choosing":"取消选择","lesson":"结束练习"}.get(
+                    self.mode,"结束镜像"))
+        b["select"].accent = 0xC54A3C if busy else V.ACCENT
+        b["select"].setNeedsDisplay_(True)
+        for group in (b,self.tools):
+            if group:
+                C.state(group["mark"],active=self.mark,enabled=not self.choosing)
+                for i,value in enumerate(G.ZOOMS):
+                    C.state(group["z"+str(i)],enabled=not self.choosing,
+                            active=abs(value-self.camera.zoom)<.004)
+        if self.tools:
+            C.state(self.tools["stop"],caption="结束练习" if self.mode=="lesson" else "结束镜像")
+        for view in (self.view,self.canvas,self.canvas.outline,self.nav,self.screen,self.picture,
+                     self.picture.outline if self.picture else None):
+            if view:
+                view.setNeedsDisplay_(True)
+        if self.feed and self.picture:
+            self.feed.setPictureFrame_(C.R(*self.camera.layer))
+
+    @objc.python_method
+    def cancel_gesture(self):
+        self.mark = False
+        self.gesture = self.selection = None
+
+    @objc.python_method
+    def zoom(self,level,anchor=None):
+        if self.choosing:
+            return
+        self.cancel_gesture()
+        self.note = ""
+        self.camera = self.camera.scale(level,anchor)
+        self.refresh()
+
+    @objc.python_method
+    def locate(self,point):
+        if self.choosing:
+            return
+        self.cancel_gesture()
+        self.note = ""
+        camera = self.camera
+        if camera.zoom==1:
+            camera = camera.scale(2)
+        self.camera = camera.locate(point)
+        self.refresh()
+
+    @objc.python_method
+    def drag(self,surface,phase,point,clicks=1):
+        if self.choosing or (surface is not self.canvas and surface is not self.picture):
+            return
+        if phase=="down":
+            if clicks>=2:
+                self.zoom(1)
+                return
+            self.gesture = (surface,point,self.camera)
+            self.note = ""
+        if not self.gesture or self.gesture[0] is not surface:
+            return
+        _,start,original = self.gesture
+        if self.mark:
+            self.selection = original.selection(start,point)
+            if phase=="up":
+                self.camera = original.enclose(start,point)
+                if self.camera is original:
+                    self.note = "范围太小。请重新框选较大的区域。"
+                self.cancel_gesture()
+        else:
+            delta = tuple(b-a for a,b in zip(start,point))
+            self.camera = original.pan(delta)
+            if phase=="up":
+                self.cancel_gesture()
+        self.refresh()
+
+    @objc.python_method
+    def clear_screen(self):
+        if self.output:
+            self.output.setAlphaValue_(0.)
+            self.output.orderOut_(None)
+        if self.screen:
+            for b in self.tools.values():
+                b.setTarget_(None)
+            self.screen.owner = self.picture.owner = self.picture.outline.owner = None
+            self.picture.outline.surface = self.picture.outline = None
+            self.screen = self.picture = None
+            self.tools = {}
+            self.output.setContentView_(None)
+
+    @objc.python_method
+    def end(self,note=""):
+        if self.timer:
+            self.timer.invalidate()
+            self.timer = None
+        feed,self.feed = self.feed,None
+        self.mode,self.note = "sample",note
+        self.cancel_gesture()
+        try:
+            if feed:
+                feed.stop()
+        finally:
+            self.clear_screen()
+            self.camera = G.Camera(G.SAMPLE,V.PREVIEW)
+            self.refresh()
+
+    @objc.python_method
+    def set_layout(self,layout):
+        if layout==self.layout:
+            return
+        busy = self.mode!="sample"
+        self.layout,self.target = layout,G.destination(layout)
+        if busy:
+            self.end(ENDED["changed"])
+        else:
+            self.refresh()
+
+    @objc.python_method
+    def current(self):
+        return bool(self.win.isVisible() and self.target and self.layout==SDK.dp_layout())
+
+    @objc.python_method
+    def place(self):
+        if not self.current():
+            self.end(ENDED["changed"])
+            return
+        self.placing = True
+        try:
+            # Stage a blank, invisible output first. Verify the actual window
+            # position and fresh display identity before attaching any image.
+            self.output.setAlphaValue_(0.)
+            self.output.setFrame_display_(C.R(*self.target["visible"]),False)
+            view = self.target["visible"][2:]
+            self.screen,self.picture,self.tools = V.screen(self,view)
+            self.output.orderFrontRegardless()
+            if not _placed(self.output,self.target) or not self.current():
+                self.end(ENDED["changed"])
+                return
+            source = tuple(self.feed.imageSize()) if self.feed else G.SAMPLE
+            self.camera = G.Camera(source,(view[0],view[1]-V.BAR))
+            if self.feed:
+                self.mode = "starting"
+                if not self.feed.startInView_displayNumber_(self.picture,self.target["id"]):
+                    self.end(ENDED.get(self.feed.state(),ENDED["failed"]))
+                    return
+            if not self.current() or not _placed(self.output,self.target):
+                self.end(ENDED["changed"])
+                return
+            self.refresh()
+            self.output.setAlphaValue_(1.)
+        except Exception:
+            self.end(ENDED["failed"])
+        finally:
+            self.placing = False
+
+    @objc.python_method
+    def select(self,lesson):
+        if self.mode!="sample" or not self.current():
+            self.set_layout(SDK.dp_layout())
+            return
+        self.cancel_gesture()
+        self.note = ""
+        if lesson:
+            self.mode = "lesson"
+            self.place()
+        elif self.supported:
+            try:
+                self.feed = Feed.create()
+                self.mode = "choosing"
+                self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                    .15,self,"poll:",None,True)
+                self.refresh()
+                self.feed.selectWindow()
+            except Exception:
+                self.end(ENDED["failed"])
+
+    def poll_(self,timer):
+        if timer is not self.timer or not self.feed or self.placing:
+            return
+        try:
+            state = str(self.feed.state())
+            if state=="ready" and self.choosing:
+                self.place()
+            elif state=="live" and self.mode=="starting":
+                self.mode = "live"
+                self.refresh()
+            elif state!=self.mode:
+                self.end(ENDED.get(state,ENDED["failed"]))
+        except Exception:
+            self.end(ENDED["failed"])
+
+    def performAction_(self,sender):
+        key = str(sender.identifier())
+        if (sender is not self.buttons.get(key) and sender is not self.tools.get(key)) or not sender.isEnabled():
+            return
+        if key=="select":
+            if self.mode=="sample":
+                self.select(False)
+            else:
+                self.end("已结束本次显示。重新开始时请选择窗口。")
+        elif key=="stop":
+            self.end()
+        elif key=="lesson":
+            self.select(True)
+        elif key=="mark":
+            was = self.mark
+            self.cancel_gesture()
+            self.mark = not was
+            self.note = ""
+            self.refresh()
+        elif key.startswith("z"):
+            self.zoom(G.ZOOMS[int(key[1:])])
+
+    def windowShouldClose_(self,window):
+        self.hide()
+        return False
+
+    def windowDidMove_(self,notification):
+        if self.screen and not self.placing and notification.object()==self.output:
+            self.tick()
+
+    def windowDidResize_(self,notification):
+        self.windowDidMove_(notification)
+
+    def spaceChanged_(self,notification):
+        self.hide()
+
+    @objc.python_method
+    def tick(self):
+        if self.placing:
+            return
+        if self.mode!="sample" and not self.win.isVisible():
+            self.hide()
+            return
+        self.set_layout(SDK.dp_layout())
+        if self.screen and not _placed(self.output,self.target):
+            self.end(ENDED["changed"])
+
+    @objc.python_method
+    def show(self):
+        self.build()
+        self.set_layout(SDK.dp_layout())
+        self.note = ""
+        try:
+            center = A.NSWorkspace.sharedWorkspace().notificationCenter()
+            center.addObserver_selector_name_object_(
+                self,"spaceChanged:",A.NSWorkspaceActiveSpaceDidChangeNotification,None)
+            self.observing = True
+            main = next((s for s in (self.layout or {}).get("screens",())
+                         if s["id"]==self.layout["primary"]),None)
+            if main:
+                self.win.setFrame_display_(C.panel_frame(main,*self.win.frame().size),False)
+            else:
+                self.win.center()
+            self.refresh()
+            self.win.orderFrontRegardless()
+            if not self.win.isVisible():
+                self.hide()
+        except Exception:
+            self.hide()
+            raise
+
+    @objc.python_method
+    def hide(self):
+        if self.observing:
+            A.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(self)
+            self.observing = False
+        self.layout = self.target = None
+        self.end()
+        if self.win:
+            self.win.orderOut_(None)
+        if self.on_hide:
+            self.on_hide()
+
+    @objc.python_method
+    def toggle(self):
+        self.hide() if self.is_visible else self.show()
+
+    @objc.python_method
+    def suspend(self,reason):
+        if self.is_visible:
+            self.hide()
+
+    @objc.python_method
+    def close(self):
+        self.hide()
+        if self.win:
+            for b in self.buttons.values():
+                b.setTarget_(None)
+            self.view.owner = self.canvas.owner = self.nav.owner = self.canvas.outline.owner = None
+            self.canvas.outline.surface = self.canvas.outline = None
+            for w in (self.output,self.win):
+                w.setDelegate_(None)
+                w.close()
+            self.win = self.output = self.view = self.canvas = self.nav = None
+            self.buttons = {}
+
+
+def create(on_hide=None,log=None):
+    return MDPTouchView.alloc().init().configure(on_hide)

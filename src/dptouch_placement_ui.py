@@ -115,6 +115,8 @@ def _blocker(app):
     port = plugins.get("touchport")
     if getattr(stage,"live",None):
         return "请先结束双屏放映，再调整平板位置。"
+    if getattr(plugins.get("touchview"),"mode","sample")!="sample":
+        return "请先结束单窗镜像，再调整平板位置。"
     if getattr(port,"task",None):
         return "请等窗口投送完成。"
     trace = plugins.get("touchtrace")

@@ -135,9 +135,10 @@ def exercise(out,style):
         mouse(v,v.mouseUp_,(x+w*.85,y+h*.9))
         assert c.plan.region==(384,108,1248,648) and b["apply"].isEnabled()
         render(v,out,"digitizerArea"+style)
-        app._plug_ctls = {"touchstage":SimpleNamespace(is_visible=True)}
-        c.refresh()
-        assert not b["apply"].isEnabled()
+        for pid in ("touchstage","touchview"):
+            app._plug_ctls = {pid:SimpleNamespace(is_visible=True)}
+            c.refresh()
+            assert not b["apply"].isEnabled()
         app._plug_ctls = {}
         c.refresh()
         click(b["full"])

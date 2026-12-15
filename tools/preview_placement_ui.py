@@ -70,6 +70,7 @@ def exercise(out,style):
             click(b["right"])
             assert c.proposal==END and b["apply"].isEnabled()
             for pid,facts in (("touchstage",dict(live=True)),("touchstage",dict(job=True)),
+                              ("touchview",dict(mode="choosing")),("touchview",dict(mode="live")),
                               ("touchport",dict(task=True)),("touchink",dict(exporting=True))):
                 app._plug_ctls = {pid:SimpleNamespace(**facts)}
                 c.refresh()

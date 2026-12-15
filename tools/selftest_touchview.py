@@ -1,0 +1,142 @@
+"""No native picker, real windows, attached device or external sources."""
+from dataclasses import replace
+import copy
+import math
+from pathlib import Path
+import random
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock,patch
+
+from preview_test_support import LAYOUT,plugin
+import dptouch_extensions as X
+import dptouch_window_feed as Feed
+
+
+def setUpModule():
+    global mod,G
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    mod = plugin("touchview",tmp.name)
+    G = mod.G
+
+
+class Geometry(unittest.TestCase):
+    def check(self,c):
+        w,h = c.box
+        x,y,a,b = c.frame
+        self.assertAlmostEqual(c.source[0]/c.source[1],a/b)
+        self.assertAlmostEqual(c.layer[1],h-y-b)
+        self.assertEqual(c.layer[0],x)
+        u,v,p,q = c.crop
+        for dim,start,length,origin,span in ((w,x,a,u,p),(h,y,b,v,q)):
+            self.assertGreaterEqual(origin,-1e-10)
+            self.assertLessEqual(origin+span,1+1e-10)
+            self.assertAlmostEqual(start+origin*length,max(start,0))
+            self.assertAlmostEqual(start+(origin+span)*length,min(start+length,dim))
+            if dim>length:
+                self.assertAlmostEqual(start,(dim-length)/2)
+            else:
+                self.assertLessEqual(start,1e-9)
+                self.assertGreaterEqual(start+length,dim-1e-9)
+
+    def test_round_trips_and_both_axes_under_extreme_aspects(self):
+        r = random.Random(81022)
+        for source in ((1000,620),(620,1000),(3072,144),(168,3600),(1200,1200),(1512,982)):
+            for box in ((480,294),(1378,1994),(2560,1540),(1704,1044),(600,1010)):
+                whole = G.Camera(source,box)
+                for i in range(160):
+                    center = (r.uniform(-1,2),r.uniform(-1,2))
+                    camera = whole.scale(r.uniform(.02,6)).locate(center)
+                    self.check(camera)
+                    self.check(camera.pan((r.uniform(-1500,1500),r.uniform(-1500,1500))))
+                    points = [tuple(r.uniform(-100,limit+100) for limit in box) for _ in range(2)]
+                    detail = camera.enclose(*points)
+                    self.check(detail)
+                    self.assertEqual(detail,camera.enclose(*reversed(points)))
+                    self.assertTrue(1 <= detail.zoom <= 4)
+                    self.assertAlmostEqual(detail.scale(1).center[0],.5)
+                    self.assertAlmostEqual(detail.scale(1).center[1],.5)
+
+    def test_anchor_stays_on_the_same_source_point(self):
+        for point in ((0,0),(125,82),(399,106),(290,300),(200,150)):
+            c = G.Camera((800,600),(400,300))
+            for zoom in (1.5,2,3,4):
+                after = c.scale(zoom,point)
+                for i in (0,1):
+                    self.assertAlmostEqual((point[i]-after.frame[i])/after.size[i],point[i]/c.size[i])
+
+    def test_rectangle_controls_and_letterboxes(self):
+        c = G.Camera((800,600),(400,300))
+        d = c.enclose((140,105),(340,255))
+        self.assertEqual(d.zoom,2)
+        for a,b in zip(d.crop,(.35,.35,.5,.5)):
+            self.assertAlmostEqual(a,b)
+        self.assertIs(c,c.enclose((100,100),(110,110)))
+        bar = G.Camera((1080,469),(660,1300))
+        self.assertIs(bar,bar.enclose((10,10),(400,320)))
+        d = bar.enclose((10,390),(25,720))
+        self.check(d)
+        top = c.scale(2).locate((.1,.1))
+        self.assertAlmostEqual(top.frame[1],0)
+        self.assertAlmostEqual(top.layer[1],-300)
+        self.assertEqual(top.pan((100,100)),top)
+        self.assertEqual(top.pan((-500,-500)).center,(.75,.75))
+
+    def test_invalid_fit_is_rejected(self):
+        c = G.Camera(G.SAMPLE,(400,300))
+        for change in (dict(source=(0,120)),dict(box=(380,math.nan)),dict(zoom=5),dict(zoom=True),
+                       dict(center=(.5,math.inf)),dict(box=(1,)),dict(zoom=math.nan)):
+            with self.assertRaises(ValueError):
+                replace(c,**change)
+
+
+class Safety(unittest.TestCase):
+    def test_only_independent_verified_secondary(self):
+        self.assertEqual(G.destination(LAYOUT),LAYOUT["screens"][1])
+        for invalid in (None,[],{},dict(LAYOUT,primary=20),dict(LAYOUT,drawing=1),
+                        dict(LAYOUT,mirrored=True),dict(LAYOUT,pen_area={}),dict(LAYOUT,screens=57),
+                        dict(LAYOUT,screens=LAYOUT["screens"]*2),dict(LAYOUT,primary=True)):
+            self.assertIsNone(G.destination(invalid))
+        for change in (dict(builtin=True),dict(visible=(0,0,1704,980)),dict(visible=None),
+                       dict(id=1),dict(visible=(-1704,0,270,360)),dict(frame=(-1704,0,1704,math.nan))):
+            layout = copy.deepcopy(LAYOUT)
+            layout["screens"][1].update(change)
+            self.assertIsNone(G.destination(layout))
+
+    def test_loading_plugin_or_practicing_does_not_load_native_component(self):
+        self.assertIsNone(Feed._handle)
+        with patch.object(Feed,"create") as create:
+            c = mod.create()
+            c.zoom(3)
+            c.locate((.8,.6))
+            c.end()
+            c.close()
+            create.assert_not_called()
+        self.assertIsNone(Feed._handle)
+        with patch.object(sys,"frozen",True,create=True), patch.object(
+                sys,"executable","/test.app/Contents/MacOS/MipadDPTouch"):
+            self.assertEqual(Feed.library(),Path("/test.app/Contents/Frameworks/libDPTWindowFeed.dylib"))
+            self.assertFalse(Feed.available())
+
+    def test_only_stop_or_cancel_while_picker_is_open(self):
+        other = Mock(is_visible=False)
+        view = Mock(is_visible=True,choosing=True)
+        app = Mock(_plug_ctls=dict(touchview=view,touchink=other))
+        X.toggle(app,"touchink",other)
+        other.toggle.assert_not_called()
+        view.hide.assert_not_called()
+        app._warn.assert_called_once()
+        view.choosing = False
+        other.toggle.side_effect = lambda:setattr(other,"is_visible",True)
+        X.toggle(app,"touchink",other)
+        view.hide.assert_called_once()
+        view.is_visible = False
+        app._digitizer_ui = Mock(routing=True)
+        X.toggle(app,"touchview",view)
+        view.toggle.assert_not_called()
+
+
+if __name__=="__main__":
+    unittest.main()

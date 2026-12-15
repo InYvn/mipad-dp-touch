@@ -12,6 +12,22 @@ def verify_preview_files(pid, mod, ctl):
     """Exercise the frozen interpreter, PyObjC bridges and one disposable export."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
+    if pid == "touchview":
+        assert not ctl.is_visible and not ctl.output.isVisible()
+        assert not ctl.buttons["select"].isEnabled() and not ctl.feed and not mod.Feed._handle
+        ctl.zoom(3)
+        ctl.locate((.74,.47))
+        assert ctl.camera.zoom == 3 and ctl.camera.center[0] > .7
+        rep = ctl.view.bitmapImageRepForCachingDisplayInRect_(ctl.view.bounds())
+        ctl.view.cacheDisplayInRect_toBitmapImageRep_(ctl.view.bounds(),rep)
+        assert rep and rep.pixelsWide() >= mod.V.W
+        if ctl.supported:
+            feed = mod.Feed.create()
+            assert feed.state() == "idle" and not feed.startInView_displayNumber_(None,0)
+            feed.stop()
+            assert feed.state() == "stopped"
+            return "single window + practice + idle native layer (no picker)"
+        return "practice only (no native component)"
     if pid == "touchtrace":
         from Foundation import NSMutableData
         import Quartz as Q

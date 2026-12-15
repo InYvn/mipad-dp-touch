@@ -8,6 +8,7 @@ import dptouch_check_views as V
 import dptouch_input_check as C
 import dptouch_plugin_screens as Screens
 from dptouch_sdk import pen_pressure
+from dptouch_preview_catalog import PREVIEWS
 
 
 def _blocker(app):
@@ -21,8 +22,7 @@ def _blocker(app):
     if app.mirror_preview.phase not in ("idle","kept"):
         return "请先确认或恢复临时显示布局。"
     tools = getattr(app,"_plug_ctls",{})
-    if any(getattr(tools.get(pid),"is_visible",False) for pid in
-           ("touchport","touchink","touchstage","touchtrace")):
+    if any(getattr(tools.get(meta["id"]),"is_visible",False) for meta in PREVIEWS):
         return "请先收起双屏插件，以免遮住检查区。"
     return ""
 

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "plugins"
 CATALOG = ROOT / "src" / "dptouch_preview_catalog.py"
 FIELDS = ("id", "name", "brand", "version", "min_host", "blurb", "symbol", "entry", "access")
-ORDER = ("touchport", "touchink", "touchstage", "touchtrace")
+ORDER = ("touchport", "touchink", "touchstage", "touchtrace", "touchview")
 
 
 def package(pid):

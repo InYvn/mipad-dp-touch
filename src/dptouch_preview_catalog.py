@@ -107,5 +107,28 @@ PREVIEWS = [
         "source": "preview",
         "symbol": "square.on.square",
         "version": "0.2.0"
+    },
+    {
+        "access": "由你在系统选择器里共享一个窗口到平板。该窗口内切换标签、通知和文件也可能显示。仅本机实时显示，无声音，不保存画面。结束后需重新选择。",
+        "asset": "touchview-plugin-0.1.0.zip",
+        "blurb": "在平板上看 Mac 的一个窗口。可圈选放大和拖动取景，Mac 继续使用扩展桌面。",
+        "brand": "TouchView",
+        "entry": "touchview_plugin",
+        "files": {
+            "plugin.json": "ce2cce75d6ec4762dc21674e6b791c14ff00a691484740820334ba9b697db966",
+            "touchview_plugin/__init__.py": "82d1dc1ea8ad4cdd5922cc5df34884490092783aaededd9722227ebf2600135a",
+            "touchview_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
+            "touchview_plugin/camera.py": "8d50e23919f0cad39ab269f6dd9db9afdc8430da786cb4779b0b3fbd15032cba",
+            "touchview_plugin/sample.py": "41f737cdf13d3f4cd180302b3c40f523cddb82d2385343859ceeeb211df2d9af",
+            "touchview_plugin/views.py": "30b3bbffa0ae51de95e2641701a3da932859e7b682ee37919afaf6d93ca29004"
+        },
+        "id": "touchview",
+        "min_host": "2.4.1",
+        "name": "单窗镜像",
+        "sha256": "8af47d4683f60afe84b7b073b36dbf3cd1473675e128a48b4e7e102b59728f30",
+        "size": 38758,
+        "source": "preview",
+        "symbol": "macwindow.on.rectangle",
+        "version": "0.1.0"
     }
 ]
