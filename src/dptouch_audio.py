@@ -156,6 +156,7 @@ class AudioFollow:
     def _reset(self):
         self.session = None
         self.before = ''
+        self.held = ''   # last confirmed app-selected route, retained during a rebind
         self.target = ''
         self.phase = 'idle'
         self.waits = 0
@@ -178,7 +179,9 @@ class AudioFollow:
             self.options = ()
         return self.options
 
-    def _done(self, message):
+    def _done(self, message, *, relinquish=False):
+        if relinquish:
+            self.held = ''
         self.phase = 'done'
         self.message = message
 
@@ -186,13 +189,15 @@ class AudioFollow:
         """Best-effort handback. Never overwrite a newer choice or guess a fallback."""
         message = ''
         try:
-            if self.phase in ('pending', 'owned') and self.before and self.target:
+            if self.before and (self.held or self.phase == 'pending'):
                 audio = self._audio()
-                if audio.current() == self.target:
+                current = audio.current()
+                if (current and current != self.before and
+                        (current == self.held or (self.phase == 'pending' and current == self.target))):
                     previous = unique(self._outputs(), self.before)
                     if not previous:
                         message = '原输出不可用，保留系统选择'
-                    elif not audio.request(previous, self.target):
+                    elif not audio.request(previous, current):
                         message = '未能恢复原输出，请检查系统声音设置'
                     elif audio.current() == self.before:
                         message = '已恢复原输出'
@@ -224,10 +229,25 @@ class AudioFollow:
                 self.message = '未开启'
             return
         if self.session != preferred:
-            if self.session is not None:
-                self.stop()
+            # Changing a binding must not send sound back to the speakers
+            # between display outputs. First settle an in-flight request.
+            if self.phase == 'pending':
+                live = self._audio().current()
+                if live == self.target:
+                    self.held = live
+                elif (not live or live == (self.held or self.before)) and self.waits < 3:
+                    self.waits += 1
+                    return
+                elif live and live != (self.held or self.before):
+                    self.session = preferred
+                    self._done('声音输出已更改，本次连接不再切换', relinquish=True)
+                    return
+            if not self.held:
+                self._reset()
             self.session = preferred
             self.phase = 'waiting'
+            self.target = ''
+            self.waits = 0
         if self.phase == 'done':
             return
         audio = self._audio()
@@ -235,9 +255,10 @@ class AudioFollow:
         if self.phase in ('owned', 'pending'):
             if current == self.target:
                 self.phase = 'owned'
+                self.held = current
                 self.message = '已切换到平板音频'
-            elif current and (self.phase == 'owned' or current != self.before):
-                self._done('声音输出已更改，本次连接不再切换')
+            elif current and (self.phase == 'owned' or current != (self.held or self.before)):
+                self._done('声音输出已更改，本次连接不再切换', relinquish=True)
             elif self.phase == 'pending':
                 self.waits += 1
                 if self.waits >= 3:
@@ -248,6 +269,7 @@ class AudioFollow:
             self._done('已保存的输出无效，请重新选择')
             return
         if not current:
+            self.target = ''
             self.message = '等待系统声音输出就绪'
             return
         if not self.before:
@@ -255,10 +277,14 @@ class AudioFollow:
         outputs = self._outputs()
         candidate = choose(outputs, preferred)
         if candidate and current == candidate.key:
-            self._done('系统已在使用平板音频')
+            if current == self.held:
+                self.target, self.phase = current, 'owned'
+                self.message = '已切换到平板音频'
+            else:
+                self._done('系统已在使用平板音频', relinquish=True)
             return
-        if current != self.before:
-            self._done('声音输出已更改，本次连接不再切换')
+        if current != (self.held or self.before):
+            self._done('声音输出已更改，本次连接不再切换', relinquish=True)
             return
         if not candidate:
             self.target = ''
@@ -266,6 +292,7 @@ class AudioFollow:
                             else '等待已绑定的声音输出')
             return
         if not unique(outputs, self.before):
+            self.target = ''
             self.message = '无法确认原输出，暂不切换'
             return
         if self.target != candidate.key:

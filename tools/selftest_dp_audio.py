@@ -168,8 +168,75 @@ class RouteTests(unittest.TestCase):
         self.attach(preferred=TV.key)
         self.assertEqual(self.audio.live, TV.key)
         self.attach(preferred=MI.key)
-        self.assertEqual(self.audio.writes, [(14, SPEAKER.key), (11, TV.key), (12, SPEAKER.key)])
+        self.assertEqual(self.audio.writes, [(14, SPEAKER.key), (12, TV.key)])
         self.follow.stop()
+        self.assertEqual(self.audio.live, SPEAKER.key)
+
+    def test_rebinding_during_delayed_route_avoids_bouncing_to_speakers(self):
+        self.audio.available += (TV,)
+        self.audio.delayed = True
+        self.attach(2, TV.key)
+        self.attach(1, MI.key)
+        self.assertEqual(self.audio.writes, [(14, SPEAKER.key)])
+        self.audio.live = TV.key
+        self.attach(3, MI.key)
+        self.assertEqual(self.audio.writes, [(14, SPEAKER.key), (12, TV.key)])
+        self.audio.live = MI.key
+        self.attach(1, MI.key)
+        self.audio.delayed = False
+        self.follow.stop()
+        self.assertEqual(self.audio.live, SPEAKER.key)
+
+    def test_rebind_cancellation_keeps_manual_device_or_restores_original(self):
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                self.setUp()
+                self.audio.available += (TV,)
+                self.attach(preferred=TV.key)
+                self.attach(1, MI.key)
+                if manual:
+                    self.audio.live = HEADSET.key
+                    self.attach(1, MI.key)
+                self.follow.stop()
+                self.assertEqual(self.audio.live, HEADSET.key if manual else SPEAKER.key)
+                self.assertEqual(len(self.audio.writes), 1 if manual else 2)
+
+    def test_wait_for_two_consecutive_readable_outputs(self):
+        self.attach(1)
+        self.audio.live = ''
+        self.attach(1)
+        self.audio.live = SPEAKER.key
+        self.attach(1)
+        self.assertFalse(self.audio.writes)
+        self.attach(1)
+        self.assertEqual(self.audio.live, MI.key)
+
+    def test_same_destination_with_new_binding_never_rewrites_output(self):
+        self.attach()
+        self.attach(preferred=MI.key)
+        self.attach()
+        self.assertEqual(self.audio.writes, [(12, SPEAKER.key)])
+        self.follow.stop()
+        self.assertEqual(self.audio.live, SPEAKER.key)
+
+    def test_manual_intervention_while_rebinding_pending_output(self):
+        self.audio.available += (TV,)
+        self.audio.delayed = True
+        self.attach(2)
+        self.audio.live = HEADSET.key
+        self.attach(5, TV.key)
+        self.follow.stop()
+        self.assertEqual(self.audio.writes, [(12, SPEAKER.key)])
+        self.assertEqual(self.audio.live, HEADSET.key)
+
+    def test_failed_rebind_hands_back_older_owned_output(self):
+        self.audio.available += (TV,)
+        self.attach()
+        self.audio.fail = True
+        self.attach(3, TV.key)
+        self.audio.fail = False
+        self.follow.stop()
+        self.assertEqual(self.audio.writes, [(12, SPEAKER.key), (14, MI.key), (11, MI.key)])
         self.assertEqual(self.audio.live, SPEAKER.key)
 
     def test_disappearing_audio_service_does_not_escape_tick(self):
