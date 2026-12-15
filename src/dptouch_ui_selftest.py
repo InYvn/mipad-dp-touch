@@ -44,6 +44,45 @@ def verify_native_controls(app, report):
                 assert win.c['edid_status2'].stringValue() == detail
                 assert not UI.check_layout(win.win.contentView(), UI.W, win._H), state
         report('位置修正 AppKit 七种状态显示和布局通过')
+        # No system writes or external navigation. Use the real settings page and button.
+        import CoreFoundation as CF
+        with patch.object(CF, 'CFPreferencesCopyValue', return_value=False) as read, \
+                patch.object(module, 'open_prefs', return_value=True) as open_settings:
+            win.refresh(force=True)
+            read.assert_not_called()
+            win.page = 'keyboard'
+            win._relayout(animate=False)
+            read.assert_called_with('closeViewScrollWheelToggle', 'com.apple.universalaccess',
+                                    CF.kCFPreferencesCurrentUser, CF.kCFPreferencesAnyHost)
+            hint = win.c['scroll_zoom_hint']
+            button = win.c['open_zoom_settings']
+            scroll = win.c['settings_scroll']
+            doc = scroll.documentView()
+            center = NSMakePoint(button.bounds().size.width / 2, button.bounds().size.height / 2)
+            point = button.convertPoint_toView_(center, doc)
+            assert hint.isHidden() and button.isHiddenOrHasHiddenAncestor()
+            for value, visible in ((True, True), (False, False), (1, True), (0, False),
+                                   (None, False), ('false', False), (True, True)):
+                read.return_value = value
+                win.refresh(force=True)
+                assert bool(hint.isHidden()) != visible
+                assert bool(button.isHiddenOrHasHiddenAncestor()) != visible
+                assert (doc.hitTest_(point) == button) == visible
+                assert win.c['settings_scroll'] is scroll
+            assert not UI.check_layout(hint), UI.check_layout(hint)
+            assert not UI.check_layout(doc), UI.check_layout(doc)
+            open_settings.assert_not_called()
+            fire(button)
+            open_settings.assert_called_once_with(module.ZOOM_PREFS_URLS)
+            assert module.ZOOM_PREFS_URLS[0].endswith('Accessibility-Settings.extension?AX_ZOOM_ENABLE_GESTURE')
+            open_settings.return_value = False
+            with patch.object(win, 'toast') as toast:
+                fire(button)
+                toast.assert_called_once_with("请打开「系统设置 → 无障碍 → 缩放」")
+            read.side_effect = OSError('unavailable')
+            win.refresh(force=True)
+            assert hint.isHidden() and button.isHiddenOrHasHiddenAncestor()
+        report('悬浮键盘 AppKit 缩放提示随系统开关更新，读取失败隐藏，跳转按钮派发通过')
         forbidden = ('测量', '标定', '校准', '无需逐人')
         def audit_view(view):
             for method in ('title', 'stringValue', 'toolTip'):

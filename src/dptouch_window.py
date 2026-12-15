@@ -2042,6 +2042,25 @@ class SettingsWindow(_Pane):
             self.c["smooth"] = sw
             return sw
 
+        def zoom_hint(rect):
+            # 提示收在捏合行内。开关变化时只切换可见性，保留滚动位置和焦点。
+            width = rect.size.width
+            hint = NSView.alloc().initWithFrame_(
+                NSMakeRect(rect.origin.x, rect.origin.y - 8, width, 42))
+            hint.setHidden_(True)
+            hint.addSubview_(_line_view(NSMakeRect(0, 5, 1, 32)))
+            hint.addSubview_(_label("双指缩放时整个屏幕被放大？",
+                                    NSMakeRect(16, 19, width - 160, 18), size=12.5, bold=True))
+            hint.addSubview_(_label("关闭「配合修饰键使用滚动手势缩放」后，仍能在应用内缩放网页和图片。",
+                                    NSMakeRect(16, 2, width - 160, 16), size=11.5, dim=True))
+            button = _button("打开系统缩放设置…", NSMakeRect(width - 130, 8, 130, 26),
+                             self.app, "actOpenZoomSettings:", small=True)
+            button.setToolTip_("系统设置 → 无障碍 → 缩放")
+            hint.addSubview_(button)
+            self.c["scroll_zoom_hint"] = hint
+            self.c["open_zoom_settings"] = button
+            return hint
+
         y = self._group(v, x, y, w, [
             {"title": "平滑滚动", "desc": "只平滑已识别的平板滚轮，保留其他鼠标的滚动方式",
              "cw": 40, "control": smooth},
@@ -2051,7 +2070,7 @@ class SettingsWindow(_Pane):
             {"title": "双指滚动", "desc": "上下滚动页面；可在上方开启平滑滚动"},
             {"title": "双指轻点", "desc": "辅助点按（右键）"},
             {"title": "双指左右滑", "desc": "上一页 / 下一页"},
-            {"title": "双指捏合", "desc": "缩小 / 放大"},
+            {"title": "双指捏合", "desc": "缩小 / 放大", "cw": 550, "control": zoom_hint},
         ], title="双指")
 
         y = self._group(v, x, y, w, [

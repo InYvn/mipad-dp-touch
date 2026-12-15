@@ -242,6 +242,18 @@ def _refresh_pen(owner, st):
     owner.c["prefs_pen_hint"].setStringValue_(hint)
 
 
+def scroll_zoom_enabled():
+    """只读修饰键配合滚动的开关。当前放大倍率和触控调节状态与此无关。"""
+    try:
+        # 按用户和域读取单个键，避免跨进程修改后读到旧的应用偏好缓存。
+        from CoreFoundation import CFPreferencesCopyValue, kCFPreferencesCurrentUser, kCFPreferencesAnyHost
+        value = CFPreferencesCopyValue("closeViewScrollWheelToggle", "com.apple.universalaccess",
+                                       kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return value == 1  # CFBoolean 或数字 1。缺失或无法识别时不提示。
+    except Exception:
+        return False
+
+
 def refresh(owner, status, force=False):
     """Synchronize visible content only. Pass the window's current engine snapshot.
 
@@ -258,6 +270,8 @@ def refresh(owner, status, force=False):
         _refresh_permissions(owner, st)
     if "prefs_pen_hint" in c:
         _refresh_pen(owner, st)
+    if "scroll_zoom_hint" in c:
+        c["scroll_zoom_hint"].setHidden_(not scroll_zoom_enabled())
 
 
 def on_general(owner, sender):

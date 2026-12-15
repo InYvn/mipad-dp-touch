@@ -168,6 +168,10 @@ INPUT_PREFS_URLS = [
 DISPLAY_PREFS_URLS = [
     "x-apple.systempreferences:com.apple.Displays-Settings.extension",
 ]
+ZOOM_PREFS_URLS = [
+    "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?AX_ZOOM_ENABLE_GESTURE",
+    "x-apple.systempreferences:com.apple.preference.universalaccess?Zoom",
+]
 
 
 # --------------------------------------------------------------------------
@@ -296,6 +300,7 @@ def fanout_output():
 
 
 def open_prefs(urls):
+    """返回是否成功请求指定子页。只能打开系统设置首页时由调用者提示手动路径。"""
     for u in urls:
         try:
             rc = subprocess.call(["/usr/bin/open", u],
@@ -306,9 +311,9 @@ def open_prefs(urls):
             pass
     try:
         subprocess.call(["/usr/bin/open", "-b", "com.apple.systempreferences"])
-        return True
     except Exception:
-        return False
+        pass
+    return False
 
 
 # --------------------------------------------------------------------------
@@ -1020,16 +1025,16 @@ class DPApp(NSObject):
                 assert _b.keyEquivalent() in ("1", "2", "3")
                 assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
                 assert self.win.page == _dest, (self.win.page, _dest)
-            for _key in ("appearance", "display", "touch", "gestures", "permissions", "runtime"):
+            for _key in ("appearance", "display", "touch", "gestures", "keyboard", "permissions", "runtime"):
                 _b = self.win.c["nav_" + _key]
                 assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
                 assert self.win.page == _key
                 assert not UI.check_layout(self.win.win.contentView(), UI.W, self.win._H)
-            _p("顶部三段导航 + 六个设置分类: AppKit 派发与布局通过")
+            _p("顶部三段导航 + 设置分类: AppKit 派发与布局通过")
             self.win.page = "overview"
             self.win._relayout(animate=False)
             self.win.refresh(force=True)
-            _p("=== 九个目的地布局审计 (固定窗口 980x700, 新控件不得撑大) ===")
+            _p("=== 全部页面布局审计 (固定窗口 980x700, 新控件不得撑大) ===")
             for _pg in [p[0] for p in UI.PAGES]:
                 self.win.page = _pg
                 self.win._relayout(animate=False)
@@ -2675,6 +2680,10 @@ class DPApp(NSObject):
 
     def actOpenTouchSettings_(self, sender):
         open_prefs(["x-apple.systempreferences:com.apple.Touch-Settings.extension"])
+
+    def actOpenZoomSettings_(self, sender):
+        if not open_prefs(ZOOM_PREFS_URLS):
+            self.win.toast("请打开「系统设置 → 无障碍 → 缩放」")
 
     @objc.python_method
     def start_calibration(self):
