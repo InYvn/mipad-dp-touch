@@ -1,0 +1,148 @@
+"""Official local-only previews. Install to a disposable directory, never run live apps."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import dptouch_plugin as P
+import dptouch_extensions as X
+import package_dp_plugins as B
+
+PID = "dpfixture"
+HOST = "2.4.1"
+
+
+class PreviewTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rec = self.root / PID / "installed.json"
+        self.file = self.root / "demo.zip"
+        self.item = dict(name="测试", brand="Test", id=PID, version="1.0.0", source="preview", api=1,
+                         min_host=HOST, entry=PID+"_plugin", asset=self.file.name, access="test only")
+        self.entry = self.root / PID / "1.0.0" / (PID+"_plugin") / "__init__.py"
+        members = {"plugin.json": json.dumps(self.item).encode(),
+                   PID+"_plugin/__init__.py": b"VERSION = '1.0.0'\n"}
+        target = io.BytesIO()
+        with zipfile.ZipFile(target, "w") as archive:
+            for path, data in members.items():
+                archive.writestr(path, data)
+        self.blob = target.getvalue()
+        self.file.write_bytes(self.blob)
+        self.item.update(files={p:hashlib.sha256(v).hexdigest() for p,v in members.items()},
+                         size=len(self.blob), sha256=hashlib.sha256(self.blob).hexdigest())
+        for change in [patch.dict(os.environ, DPTOUCH_PLUGINS_DIR=tmp.name),
+                       patch.object(P, "PREVIEWS", [self.item])]:
+            change.start()
+            self.addCleanup(change.stop)
+        self.addCleanup(sys.modules.pop, PID+"_plugin", None)
+        self.app = Mock(_plug_busy="", _plug_ctls={})
+
+    def put(self):
+        return P.install_from_zip(self.blob, "preview", HOST, pid=PID)
+
+    def test_user_import_does_not_open_or_fetch_code(self):
+        with patch.object(X, "choose", return_value=self.file), patch.object(P, "_open") as get:
+            self.app._ask.return_value = 1
+            X.install(self.app, PID, HOST)
+            self.assertFalse(self.rec.exists())
+            self.assertFalse(self.app._plug_busy)
+            self.app._ask.side_effect = lambda *a: self.file.write_bytes(b"") # change after check
+            X.install(self.app, PID, HOST)
+            record = P.installed(PID)
+            self.assertTrue(X.matches(self.item, record))
+            self.assertNotIn(PID+"_plugin", sys.modules)
+            self.app._plug_ensure.assert_not_called()
+            self.assertIsNone(P.page_meta(PID))
+            self.assertFalse(P.check(PID)["ok"])
+            self.assertEqual(P.load(PID).VERSION, "1.0.0")
+            self.assertNotIn(str(self.entry.parents[1]), sys.path)
+            get.assert_not_called()
+            self.assertTrue(P.uninstall(PID))
+
+    def test_wrong_zip_modified_files_and_wrong_host(self):
+        for sample in (b"", b"X"+self.blob[1:], self.blob+b"z"):
+            self.file.write_bytes(sample)
+            with patch.object(X, "choose", return_value=self.file):
+                X.install(self.app, PID, HOST)
+            self.app._ask.assert_not_called()
+            self.assertFalse(self.rec.exists())
+        with self.assertRaises(P.PluginError):
+            P.install_from_zip(self.blob, "preview", "2.0.0", pid=PID)
+        with self.assertRaises(P.PluginError):
+            P.install_from_zip(self.blob, "preview", HOST, pid=PID, sha256="0"*64)
+        self.put()
+        self.entry.write_text("VERSION = '0'")
+        with self.assertRaises(P.PluginError):
+            P.load(PID)
+        self.assertNotIn(PID+"_plugin", sys.modules)
+
+    def test_record_write_failure_rolls_back_same_version(self):
+        self.put()
+        first = self.rec.read_bytes()
+        data = self.rec.parent / "data"
+        data.mkdir()
+        (data / "draft").write_bytes(b"keep")
+        self.entry.write_bytes(b"previous")
+        original = os.replace
+        def fail(src, dst):
+            if Path(dst) == self.rec:
+                raise OSError("disk full")
+            return original(src, dst)
+        with patch.object(os, "replace", side_effect=fail):
+            with self.assertRaises(OSError):
+                self.put()
+        self.assertEqual(self.rec.read_bytes(), first)
+        self.assertEqual(self.entry.read_bytes(), b"previous")
+        self.assertEqual((data / "draft").read_bytes(), b"keep")
+        self.assertFalse(list(self.rec.parent.glob(".install-*")))
+        self.put()
+        self.assertEqual(P.load(PID).VERSION, "1.0.0")
+        self.assertTrue(P.uninstall(PID))
+        self.assertTrue((data / "draft").exists())
+
+    def test_tick_and_screen_change_only_for_known_previews(self):
+        ctl = Mock(is_visible=True)
+        third = Mock(is_visible=True)
+        self.app._plug_ctls = {PID:ctl, "third":third}
+        log = Mock()
+        for kind in ("tick", "display", "exit"):
+            X.notify(self.app, kind, log)
+        ctl.tick.assert_called_once()
+        ctl.suspend.assert_called_once_with("display")
+        ctl.close.assert_called_once()
+        self.assertFalse(third.mock_calls)
+        ctl.is_visible = False
+        X.notify(self.app, "tick", log)
+        ctl.tick.assert_called_once()
+        ctl.is_visible = True
+        ctl.tick.side_effect = ValueError("document info")
+        X.notify(self.app, "tick", log)
+        ctl.hide.assert_called_once()
+        self.assertNotIn("document info", str(log.mock_calls))
+
+
+class CatalogTests(unittest.TestCase):
+    def test_deterministic_zip_and_bundled_pins(self):
+        items = B.builds()
+        self.assertEqual([m for m, _ in items], P.PREVIEWS)
+        self.assertEqual(B.catalog(items), B.CATALOG.read_text(encoding="utf-8"))
+        self.assertEqual(B.builds(), items)
+        for item, blob in items:
+            self.assertLess(len(blob), P.MAX_ZIP_BYTES)
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(set(z.namelist()), set(item["files"]))
+                self.assertNotIn("__pycache__", str(z.namelist()))
+
+
+if __name__ == "__main__":
+    unittest.main()

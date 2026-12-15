@@ -99,6 +99,30 @@ def screens():
     return out
 
 
+def dp_layout():
+    """已验证平板的当前显示布局。识别失败、屏幕休眠或桥接暂停时返回 None。
+
+    tablet 是物理屏 ID，drawing 是可绘制屏 ID。镜像时两者不同。
+    screens 中的 frame / visible 使用 AppKit 坐标，work 使用辅助功能坐标。
+    每次返回独立快照，不提供宿主、窗口或 HID 对象。
+    """
+    from dptouch_plugin_screens import current
+    return current(_PLUG.host())
+
+
+def pen_pressure(event):
+    """只从调用方窗口已经收到的专业笔事件读取压力。其他输入返回 None。"""
+    try:
+        import Quartz as Q
+        from dptouch_pro_pen import DEVICE_ID
+        if event.subtype() == Q.kCGEventMouseSubtypeTabletPoint and event.deviceID() == DEVICE_ID:
+            p = float(event.pressure())
+            return p if 0 <= p <= 1 else None
+    except Exception:
+        pass
+    return None
+
+
 # ---------------------------------------------------------------- 自己的目录
 def data_dir(plugin_id):
     """插件自己的数据目录（会创建）；只允许 ASCII 和数字下划线。"""

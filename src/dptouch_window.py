@@ -2327,6 +2327,9 @@ class SettingsWindow(_Pane):
         return y + 44
 
     _TILE_TINTS = {
+        "touchport": ((0.18, 0.46, 0.83), "rectangle.on.rectangle"),
+        "touchink": ((0.87, 0.30, 0.20), "pencil.tip"),
+        "touchstage": ((0.37, 0.32, 0.78), "rectangle.on.rectangle"),
         "touchcanvas": ((0.93, 0.42, 0.35), "note.text"),
         "touchkeys": ((0.30, 0.45, 0.80), "keyboard"),
         "touchbar": ((0.45, 0.35, 0.70), "slider.horizontal.3"),
@@ -2524,6 +2527,9 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _extension_row_actions(self, v, x, w, y, pid, rec, shown, local):
         """右对齐的一排操作: 打开 / 更新 / ⋯ 或 安装 / ↗。"""
+        import dptouch_plugin as PLUG
+        import dptouch_extensions as EXT
+        preview = PLUG.preview(pid)
         right = x + w
         menu = _IconButton.alloc().initWithFrame_(self._r(right - 30, y + 33, 30, 30))
         menu.setTitle_("")
@@ -2540,7 +2546,9 @@ class SettingsWindow(_Pane):
             menu.setRepresentedObject_(pid)
             self.c["mk_%s_del" % pid] = menu
             v.addSubview_(menu)
-            if not local:
+            if preview and not EXT.matches(preview, rec):
+                right -= 38
+            elif not local and not preview:
                 upd = _button("更新", self._r(right - 30 - 8 - 62, y + 33, 62, 30),
                               self, "onMarketUpdatePid:", small=True, dark=True)
                 upd.setRepresentedObject_(pid)
@@ -2549,6 +2557,16 @@ class SettingsWindow(_Pane):
                 open_x = right - 30 - 8 - 62 - 8 - 64
             else:
                 open_x = right - 30 - 8 - 64
+        if preview and not EXT.matches(preview, rec):
+            install_x = right - 110
+            install = _button("导入 ZIP…", self._r(install_x, y + 33, 110, 30), self,
+                              "onMarketInstallPid:", small=True, dark=True)
+            install.setRepresentedObject_(pid)
+            install.setToolTip_(preview["asset"])
+            self.c["mk_%s_main" % pid] = install
+            v.addSubview_(install)
+            return install_x
+        if rec:
             main = _button("收起" if shown else "打开", self._r(open_x, y + 33, 64, 30),
                            self, "onMarketTogglePid:", small=True)
             main.setRepresentedObject_(pid)
@@ -2581,6 +2599,7 @@ class SettingsWindow(_Pane):
     @objc.python_method
     def _market_cards(self, v, x, w, y):
         import dptouch_plugin as PLUG
+        import dptouch_extensions as EXT
         busy = getattr(self.app, "_plug_busy", "") or ""
         ctls = getattr(self.app, "_plug_ctls", {}) or {}
         active = getattr(self, "_extension_filter", 0)
@@ -2613,7 +2632,13 @@ class SettingsWindow(_Pane):
                                  size=11, dim=True))
             v.addSubview_(_label(meta["blurb"], self._r(tx, y + 36, w - 300, 16),
                                  size=12, dim=True))
-            if busy == "install" and not rec:
+            if meta.get("source") == "preview":
+                if EXT.matches(meta, rec):
+                    status, col = "已安装预览版 " + meta["version"], _color("systemGreenColor")
+                else:
+                    status = ("需要配套版本" if rec else "本地预览") + " · " + meta["asset"]
+                    col = _color("secondaryLabelColor")
+            elif busy == "install" and not rec:
                 status, col = "正在安装…", brand_color()
             elif rec:
                 status, col = "已安装 %s" % rec.get("version", "?"), _color("systemGreenColor")
@@ -2957,13 +2982,17 @@ class SettingsWindow(_Pane):
     def onMarketMenuPid_(self, sender):
         """行尾 ⋯: 项目主页 / 卸载 (设计稿的更多菜单)。"""
         from AppKit import NSMenu, NSMenuItem
+        import dptouch_plugin as PLUG
         pid = sender.representedObject()
         menu = NSMenu.alloc().initWithTitle_("")
-        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("项目主页", "onMarketOpenPid:", "")
-        item.setTarget_(self)
-        item.setRepresentedObject_(pid)
-        menu.addItem_(item)
-        menu.addItem_(NSMenuItem.separatorItem())
+        if PLUG.get(pid).get("repo") or PLUG.preview(pid):
+            title, action = (("重新导入 ZIP…", "onMarketInstallPid:") if PLUG.preview(pid)
+                             else ("项目主页", "onMarketOpenPid:"))
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, "")
+            item.setTarget_(self)
+            item.setRepresentedObject_(pid)
+            menu.addItem_(item)
+            menu.addItem_(NSMenuItem.separatorItem())
         drop = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("卸载", "onMarketUninstallPid:", "")
         drop.setTarget_(self)
         drop.setRepresentedObject_(pid)
@@ -3034,7 +3063,7 @@ class SettingsWindow(_Pane):
         for meta in PLUG.registry():
             pid = meta["id"]
             b = self.c.get("mk_%s_main" % pid)
-            if b is None:
+            if b is None or str(b.action()) != "onMarketTogglePid:":
                 continue
             ctl = ctls.get(pid)
             try:
@@ -3043,7 +3072,7 @@ class SettingsWindow(_Pane):
                 _pm = None
             shown = (self.page == "plugin:%s" % pid) if _pm else (
                 ctl is not None and bool(getattr(ctl, "is_visible", False)))
-            b.setTitle_("收起" if shown else "显示")
+            b.setTitle_("收起" if shown else "打开")
 
     def onPrefsGeneral_(self, sender):
         PR.on_general(self, sender)

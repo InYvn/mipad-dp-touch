@@ -4,7 +4,7 @@
 
 设计约束（用户定过的）
 ----------------------
-* **不随 App 打包**：插件只在用户点「安装」后，从公开仓库现场拉。
+* **不随 App 打包**：正式插件按需从仓库下载，开发预览只接受本版清单指定的外置 ZIP。
 * 安装前必须让用户看到来源、版本、大小；不偷偷装。
 * 完整性：发版正文里必须写该资产的 SHA256，缺了就拒绝安装。
 * 进程内加载：插件跑在 dptouch 进程里，共用它的「设备控制和数据访问」授权，
@@ -26,6 +26,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -36,6 +37,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from dptouch_preview_catalog import PREVIEWS
 
 UA = "MipadDPTouch"
 API_TIMEOUT = 15
@@ -218,7 +220,7 @@ def _local_meta(pid):
 def local_plugins():
     """已安装但没有写进 PLUGINS 的插件 id 列表。"""
     base = plugins_dir()
-    known = {p["id"] for p in PLUGINS}
+    known = {p["id"] for p in (*PLUGINS, *PREVIEWS)}
     out = []
     try:
         names = sorted(os.listdir(base))
@@ -233,7 +235,7 @@ def local_plugins():
 
 
 def registry():
-    out = [dict(p) for p in PLUGINS]
+    out = [dict(p) for p in (*PREVIEWS, *PLUGINS)]
     for pid in local_plugins():
         m = _local_meta(pid)
         if m:
@@ -242,7 +244,7 @@ def registry():
 
 
 def get(pid):
-    for p in PLUGINS:
+    for p in (*PLUGINS, *PREVIEWS):
         if p["id"] == pid:
             return dict(p)
     m = _local_meta(pid)
@@ -312,6 +314,8 @@ def _open(url, timeout=API_TIMEOUT, opener=None):
 def check(pid=DEFAULT_ID, opener=None):
     """读该插件仓库的 latest release。返回 ok/why/version/url/size/sha256/notes/asset/page。"""
     meta = get(pid)
+    if not meta.get("repo"):
+        return {"ok": False, "why": "本地插件请使用配套的 ZIP 文件", "id": pid}
     api = "https://api.github.com/repos/%s/releases/latest" % meta["repo"]
     page = releases_page(pid)
     out = {"ok": False, "why": "", "version": "", "url": "", "size": 0,
@@ -450,6 +454,38 @@ def _version_name(value):
     return re.fullmatch(r"v?[0-9][A-Za-z0-9._+-]*", str(value or ""))
 
 
+def preview(pid):
+    return next((p for p in PREVIEWS if p["id"] == pid), None)
+
+
+def preview_bytes(pid, path):
+    """Read once. Never hand the extractor a path that can change after confirmation."""
+    item = preview(pid)
+    if not item or not os.path.isfile(path):
+        raise PluginError("请选择本版配套的插件 ZIP。")
+    with open(path, "rb") as f:
+        blob = f.read(min(item["size"], MAX_ZIP_BYTES) + 1)
+    _check_preview(item, blob)
+    return blob
+
+
+def _check_preview(item, blob):
+    if (len(blob) != item["size"] or len(blob) > MAX_ZIP_BYTES or
+            hashlib.sha256(blob).hexdigest() != item["sha256"]):
+        raise PluginError("文件与本版 %s 不匹配。请使用配套的 %s。" % (item["brand"], item["asset"]))
+
+
+def _verify_preview_directory(item, folder):
+    if os.path.islink(folder):
+        raise PluginError("预览插件目录无效")
+    for name, expected in item["files"].items():
+        path = os.path.join(folder, name)
+        if (os.path.islink(os.path.dirname(path)) or os.path.islink(path) or
+                not os.path.isfile(path) or os.path.getsize(path) > item["size"]
+                or sha256_file(path) != expected):
+            raise PluginError("预览插件文件有变动，请重新导入配套的 ZIP。")
+
+
 def installed(pid=DEFAULT_ID, base=None):
     """读 installed.json；没装或坏了返回 None。"""
     root = plugin_root(pid, base)
@@ -468,24 +504,63 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
                      expected_version=None):
     """校验 → 解压到 <root>/<version> → 写 installed.json（原子替换）。"""
     root = plugin_root(pid, base)
+    if os.path.islink(root):
+        raise PluginError("无法使用符号链接作为插件目录")
+    item = preview(pid)
+    if item:
+        blob = zip_path if isinstance(zip_path, bytes) else preview_bytes(pid, zip_path)
+        _check_preview(item, blob)
+        source, expected_version = "preview", item["version"]
+    else:
+        with open(zip_path, "rb") as z:
+            blob = z.read(MAX_ZIP_BYTES + 1)
+        if len(blob) > MAX_ZIP_BYTES:
+            raise PluginError("插件包超过大小限制")
+    digest = hashlib.sha256(blob).hexdigest()
+    if sha256 and digest != sha256.lower():
+        raise PluginError("插件包 SHA256 不匹配")
     os.makedirs(root, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix=".install-", dir=root)
     try:
-        safe_extract(zip_path, tmp)
-        meta = read_manifest(os.path.join(tmp, "plugin.json"))
+        payload = os.path.join(tmp, "package")
+        os.mkdir(payload)
+        safe_extract(io.BytesIO(blob), payload)
+        if item:
+            _verify_preview_directory(item, payload)
+        meta = read_manifest(os.path.join(payload, "plugin.json"))
         validate_manifest(meta, host_version, pid)
         ver = str(meta["version"])
         if expected_version is not None and ver != expected_version.removeprefix("v"):
             raise PluginError("插件包版本 %s 与发行版本 %s 不一致" % (ver, expected_version))
         final = os.path.join(root, ver)
-        if os.path.isdir(final):
-            shutil.rmtree(final)
-        os.replace(tmp, final)
+        if os.path.islink(final) or (os.path.lexists(final) and not os.path.isdir(final)):
+            raise PluginError("插件版本目录不可用")
         rec = {"id": pid, "version": ver, "dir": ver, "source": source,
-               "sha256": sha256 or sha256_file(zip_path),
+               "sha256": digest,
                "installed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
-        with open(os.path.join(root, "installed.json"), "w", encoding="utf-8") as f:
+        marker = os.path.join(tmp, "installed.json")
+        with open(marker, "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False, indent=2)
+        # Keep a usable old program until the new marker is committed. Never
+        # move the plugin's data directory, even on a same-version reinstall.
+        backup = os.path.join(tmp, "before")
+        replaced = False
+        if os.path.isdir(final):
+            os.replace(final, backup)
+        try:
+            os.replace(payload, final)
+            replaced = True
+            os.replace(marker, os.path.join(root, "installed.json"))
+        except Exception:
+            try:
+                if replaced:
+                    os.replace(final, payload)
+                if os.path.isdir(backup):
+                    os.replace(backup, final)
+            except OSError as exc:
+                tmp = None  # keep the previous version if the disk cannot be repaired
+                raise PluginError("无法恢复旧版本，请检查插件目录中的 .install- 备份") from exc
+            raise
         # 只清理旧版本目录。SDK 的 data 与安装目录同级，升级/重装不能清掉。
         for name in os.listdir(root):
             p = os.path.join(root, name)
@@ -493,7 +568,8 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
                 shutil.rmtree(p, ignore_errors=True)
         return rec
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def uninstall(pid=DEFAULT_ID, base=None):
@@ -530,12 +606,22 @@ def load(pid=DEFAULT_ID, base=None, force=False):
     rec = installed(pid, base)
     if rec is None:
         raise PluginError("插件尚未安装")
+    if not _version_name(rec.get("version")):
+        raise PluginError("插件版本目录无效")
     entry = get(pid)["entry"]
+    item = preview(pid)
+    if item:
+        if (rec.get("version") != item["version"] or rec.get("sha256") != item["sha256"] or
+                rec.get("source") != "preview" or rec.get("id") != pid):
+            raise PluginError("请先导入与当前 App 配套的预览插件。")
+        _verify_preview_directory(item, os.path.join(plugin_root(pid, base), rec["version"]))
     cached = sys.modules.get(entry)
     if cached is not None:
+        if item and getattr(cached, "_preview_digest", None) != item["sha256"]:
+            raise PluginError("请重新启动 App 使用已更新的插件。")
         return cached
     pkg_dir = os.path.join(plugin_root(pid, base), rec["version"])
-    if pkg_dir not in sys.path:
+    if not item and pkg_dir not in sys.path:
         sys.path.insert(0, pkg_dir)
     spec = importlib.util.spec_from_file_location(
         entry, os.path.join(pkg_dir, entry, "__init__.py"),
@@ -546,6 +632,8 @@ def load(pid=DEFAULT_ID, base=None, force=False):
     sys.modules[entry] = mod
     try:
         spec.loader.exec_module(mod)
+        if item:
+            mod._preview_digest = item["sha256"]
     except BaseException:
         # A failed import must not stay cached: the next attempt would return
         # the half-built module instead of retrying after the user reinstalls.
@@ -564,6 +652,8 @@ def page_meta(pid):
 
     宿主只认 id/title/icon/order，不懂插件内部实现。
     """
+    if preview(pid):
+        return None  # local preview packages have no auto-loaded sidebar pages
     rec = installed(pid)
     if not rec:
         return None

@@ -63,6 +63,7 @@ from dptouch_function_keys import FunctionKeys
 from dptouch_gesture_bridge import IconCheck
 import dptouch_update as UPD
 import dptouch_plugin as PLUG
+import dptouch_extensions as EXT
 import dptouch_lock as LOCK
 import dptouch_wake as WAKE
 import dptouch_unlock as UNLOCK
@@ -95,7 +96,7 @@ def _sync_system_appearance(mode=None):
 CFG_DIR = os.path.expanduser("~/Library/Application Support/MipadDPTouch")
 CFG_PATH = os.path.join(CFG_DIR, "config.json")
 LOG_PATH = os.path.expanduser("~/Library/Logs/MipadDPTouch.log")
-if os.environ.get("DPTOUCH_SELFTEST_WINDOW"):
+if os.environ.get("DPTOUCH_SELFTEST_WINDOW") or os.environ.get("DPTOUCH_SELFTEST_PLUGIN"):
     import tempfile
     CFG_DIR = os.environ.get("DPTOUCH_TEST_DIR") or tempfile.mkdtemp(prefix="dptouch-window-", dir=os.environ.get("TMPDIR"))
     os.makedirs(CFG_DIR, exist_ok=True)
@@ -217,7 +218,7 @@ def macos_at_least(major, minor):
 
 def _migrate_legacy_paths():
     """改名前 (Xiaomi DP Touch) 的配置与日志搬一次; 新路径已有则什么都不做。"""
-    if os.environ.get("DPTOUCH_SELFTEST_WINDOW"):
+    if os.environ.get("DPTOUCH_SELFTEST_WINDOW") or os.environ.get("DPTOUCH_SELFTEST_PLUGIN"):
         return
     try:
         if not os.path.exists(CFG_PATH) and os.path.exists(LEGACY_CFG_PATH):
@@ -495,7 +496,8 @@ class DPApp(NSObject):
         try:
             import dptouch_scroll as _ss
             self.smoother = _ss.ScrollSmoother(log, self._tablet_event, px=self.cfg.get("smooth_px", 28.0))
-            if self.cfg.get("smooth_scroll") is True and not os.environ.get("DPTOUCH_SELFTEST_WINDOW"):
+            if (self.cfg.get("smooth_scroll") is True and not os.environ.get("DPTOUCH_SELFTEST_WINDOW")
+                    and not os.environ.get("DPTOUCH_SELFTEST_PLUGIN")):
                 self.smoother.start()
         except Exception as _e:
             log("平滑滚动初始化失败: %r" % (_e,))
@@ -517,7 +519,7 @@ class DPApp(NSObject):
                 or os.environ.get("DPTOUCH_SELFTEST_TARGET") \
                 or os.environ.get("DPTOUCH_SELFTEST_SCREEN") \
                 or os.environ.get("DPTOUCH_SELFTEST_UPDATE") \
-                or os.environ.get("DPTOUCH_SELFTEST_WINDOW"):
+                or os.environ.get("DPTOUCH_SELFTEST_WINDOW") or os.environ.get("DPTOUCH_SELFTEST_PLUGIN"):
             return True
         try:
             import fcntl
@@ -1888,6 +1890,7 @@ class DPApp(NSObject):
         self.mi_plug_uninstall = self._mk(self.mg_plug, "卸载屏幕键盘插件…", "actKeyboardUninstall:")
         self.mi_plug_auto.setEnabled_(False)
         self.mi_plug_uninstall.setEnabled_(False)
+        EXT.add_menu(self)
         # 更新只在菜单里占一行: 标题会随进度变成「正在下载更新 42%」
         self.mi_check = self._mk(m, "检查更新…", "actCheckUpdate:")
         self._sep(m)
@@ -2290,6 +2293,7 @@ class DPApp(NSObject):
     @objc.python_method
     def _end_panel_session(self, *, exiting=False):
         # A failed window cleanup must not prevent other independent handbacks.
+        EXT.notify(self, "exit" if exiting else "pause", log)
         self.icon_check.stop()
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("亮度查询", self.brightness_probe.cancel, ()),
@@ -2703,6 +2707,7 @@ class DPApp(NSObject):
 
     def applicationDidChangeScreenParameters_(self, notification):
         # AppKit may relocate windows to another display during a disconnect.
+        EXT.notify(self, "display", log)
         self._disp_tick = self._tgt_tick = 0
         PEN_GUIDE.discard(self)
         self.brightness_probe.cancel()
@@ -2911,6 +2916,7 @@ class DPApp(NSObject):
         else:
             self.mi_plug_auto.setState_(0)
         self.mi_plug_uninstall.setEnabled_(bool(rec) and not self._plug_busy)
+        EXT.sync_menu(self)
         self._sync_kb_item()
 
     @objc.python_method
@@ -2968,6 +2974,12 @@ class DPApp(NSObject):
     @objc.python_method
     def _plug_on_hide(self):
         self._plug_sync()
+        self.win.market_changed(full=False)
+
+    def actPreviewPlugin_(self, sender):
+        pid = str(sender.representedObject())
+        if PLUG.preview(pid) and PLUG.installed(pid):
+            self.actPluginToggle_(pid)
 
     @objc.python_method
     def _plug_warn_perm(self):
@@ -3041,7 +3053,12 @@ class DPApp(NSObject):
             log("插件加载失败(%s): %r" % (pid, e))
             self._warn("插件加载失败", "%s\n\n可以在「插件与工具」里卸载后重装。" % e)
             return
-        ctl.toggle()
+        try:
+            ctl.toggle()
+        except Exception as e:
+            self._warn("插件未能打开", str(e))
+            return
+        self._plug_sync()
         try:
             self.win.market_changed(full=False)
         except Exception:
@@ -3049,6 +3066,9 @@ class DPApp(NSObject):
 
     def actPluginInstall_(self, pid):
         if not pid or self._plug_busy:
+            return
+        if PLUG.preview(pid):
+            EXT.install(self, pid, APP_VERSION)
             return
         self._plug_busy = "check"
         self._plug_pending = {"pid": pid}
@@ -3333,6 +3353,7 @@ class DPApp(NSObject):
 
     @objc.python_method
     def _plug_tick(self):
+        EXT.notify(self, "tick", log)
         t = self._tool_in
         if t:
             self._tool_in = None

@@ -67,6 +67,7 @@ if grep -riq --include='*.py' 'oink' src/ 2>/dev/null; then
 fi
 
 echo "==> 语法检查"
+"$VENV/bin/python" tools/package_dp_plugins.py
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_pen_alignment.py src/dptouch_pen_guide.py src/dptouch_pen_settings.py \
   src/dptouch_mapping.py src/dptouch_mirror.py src/dptouch_viewport.py src/dptouch_panel_settings.py \
