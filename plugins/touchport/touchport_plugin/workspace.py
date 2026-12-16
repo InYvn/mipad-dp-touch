@@ -100,7 +100,7 @@ class Member:
 
 
 def capture(app,layout):
-    """Only read the selected app's focused (or main) standard window."""
+    """Recording never changes a window's geometry or minimized state."""
     areas = screens(layout)
     window = W.Window(app)
     frame = L.measured(window,layout)
@@ -166,8 +166,5 @@ class Plan:
         selected = [resolve(m.bundle,m.name,apps) for m in self.members]
         entries = []
         for app,(_,frame) in zip(selected,wanted):
-            try:
-                entries.append((W.Window(app),frame))
-            except L.Refused as e:
-                raise L.Refused(f"「{app.name}」{e}") from e
+            entries.append((W.Window(app),frame))
         return L.Group.arrange(entries,layout,"工作区收回" if gather else "双屏工作区")

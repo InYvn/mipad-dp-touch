@@ -17,6 +17,7 @@ def run(root,out,style):
     windows = {}
     for i,app in enumerate(apps):
         win = Mock(app=app)
+        win.minimized.return_value = False
         win.read.return_value = (32+i*40,118,730,472)
         def write(key,val,target=win):
             prev = target.read.return_value

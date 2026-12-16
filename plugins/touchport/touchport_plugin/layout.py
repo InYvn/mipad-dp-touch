@@ -15,6 +15,10 @@ class Refused(Exception):
     """A human-readable reason for doing nothing."""
 
 
+class Busy(Refused):
+    """A transient AX read failure during an outstanding write."""
+
+
 def geometry(value):
     if (not isinstance(value, (tuple, list)) or len(value) != 4 or
             not all(type(n) in (int, float) and -100000 <= n <= 100000 for n in value)
@@ -133,40 +137,49 @@ class Record:
     before: tuple
     after: tuple
     layout: dict
+    before_minimized: bool = False
+    after_minimized: bool = False
 
 
 class Move:
     """Finite write/read/rollback state machine, advanced on the AppKit thread."""
-    def __init__(self, window, layout, before, wanted, *, undo=False):
+    def __init__(self, window, layout, before, wanted, *, undo=False,
+                 before_minimized=False, wanted_minimized=False):
         self.window = window
         self.layout = layout
         self.before = self.last = geometry(before)
         self.wanted = geometry(wanted)
+        self.before_minimized = self.last_minimized = before_minimized
+        self.wanted_minimized = wanted_minimized
         self.undo = undo
         self.done = self.ok = self.rolling = False
         self.reason = self.message = ""
         self.awaiting = None
+        self.check_after = 0.
         self.deadline = 0.
         self.count = 0
         self.record = None
-        if equal(before, wanted):
+        toggle = before_minimized != wanted_minimized
+        if equal(before, wanted) and not toggle:
             raise Refused("窗口已经在目标位置。")
-        window.check(not equal(before[2:], wanted[2:]))
+        window.check(not equal(before[2:], wanted[2:]), minimized=before_minimized, toggle=toggle)
 
     @classmethod
     def begin(cls, window, layout, target, mode):
         screen = destination(layout, target)
         frame = measured(window,layout)
-        return cls(window, layout, frame, placement(screen["work"], frame, mode))
+        return cls(window, layout, frame, placement(screen["work"], frame, mode),
+                   before_minimized=window.minimized())
 
     @classmethod
     def restore(cls, record, layout):
         if not layout or record.layout != layout:
             raise Refused("屏幕布局已变化，保留当前位置。")
         frame = geometry(record.window.read())
-        if not equal(frame, record.after):
-            raise Refused("窗口已经移动或缩放，保留你的调整。")
-        return cls(record.window, layout, frame, record.before, undo=True)
+        if not equal(frame, record.after) or record.window.minimized() != record.after_minimized:
+            raise Refused("窗口位置或状态已变化，保留你的调整。")
+        return cls(record.window, layout, frame, record.before, undo=True,
+                   before_minimized=record.after_minimized, wanted_minimized=record.before_minimized)
 
     def finish(self, message):
         self.done = True
@@ -176,13 +189,14 @@ class Move:
     def _failed(self, reason):
         self.awaiting = None
         if self.rolling:
-            self.finish("未能恢复原位置，请检查窗口。")
-        elif equal(self.last, self.before):
+            self.finish("未能恢复原状态，请检查窗口。")
+        elif equal(self.last, self.before) and self.last_minimized == self.before_minimized:
             self.finish(reason)
         else:
             self.reason = reason
             self.rolling = True
             self.wanted = self.before
+            self.wanted_minimized = self.before_minimized
 
     def step(self, layout, now):
         if self.done:
@@ -190,43 +204,73 @@ class Move:
         if layout != self.layout:
             self.finish("屏幕发生变化，已停止操作。")
             return
+        if self.awaiting is not None and now < self.check_after:
+            return
         try:
             actual = geometry(self.window.read())
+            minimized = self.window.minimized()
             if self.awaiting is not None:
-                if equal(actual, self.awaiting):
-                    self.last, self.awaiting = actual, None
+                frame, state = self.awaiting
+                if equal(actual, frame) and minimized == state:
+                    self.last, self.last_minimized, self.awaiting = actual, minimized, None
                 elif now < self.deadline:
                     return
-                elif equal(actual, self.last):
-                    self._failed("应用未接受请求。")
+                elif equal(actual, self.last) and minimized == self.last_minimized:
+                    if state == minimized:
+                        self._failed("应用未接受请求。")
+                    elif state:
+                        self._failed("应用未能最小化窗口。")
+                    else:
+                        self._failed("请先手动还原窗口。")
                     return
-            if not equal(actual, self.last):
+            if not equal(actual, self.last) or minimized != self.last_minimized:
                 # Includes a user drag, the app snapping to its own minimum
                 # or the OS moving a window after an intervening layout change.
-                self.finish("窗口位置或尺寸已变化，未继续调整。")
+                self.finish("窗口位置或状态已变化，未继续调整。")
                 return
             action = _next(actual, self.wanted)
-            if not action:
+            # Unminimize before geometry writes. Minimize only after the
+            # original geometry is confirmed, including during a rollback.
+            next_minimized = False if action else self.wanted_minimized
+            toggle = minimized != next_minimized
+            if not action and not toggle:
                 if self.rolling:
-                    self.finish(self.reason + " 已恢复原位置。")
+                    self.finish(self.reason + " 已恢复原状态。")
                 else:
                     self.ok = True
-                    self.record = Record(self.window, self.before, actual, self.layout)
+                    self.record = Record(self.window, self.before, actual, self.layout,
+                                         self.before_minimized, minimized)
                     self.finish("已恢复上一步。" if self.undo else "已移动并核对窗口位置。")
                 return
-            if self.count >= 8:
+            if self.count >= 10:
                 self.finish("应用反复调整窗口，已停止。")
+                return
+            self.count += 1
+            # A setter timeout is ambiguous. Never issue a second write until
+            # both the frame and the minimized state have been confirmed.
+            if toggle:
+                self.awaiting = actual, next_minimized
+                # The Dock animation can block AX on the other process.
+                # Yield to the run loop before the first bounded readback.
+                self.check_after = now + .50
+                self.deadline = now + 1.5
+                self.window.write("minimized", next_minimized)
                 return
             attr, target = action
             self.window.check(attr == "size")
-            self.count += 1
-            self.awaiting = target
+            self.awaiting = target, False
+            self.check_after = now
             self.deadline = now + .48
-            # A setter timeout is ambiguous. Never issue a second write until
-            # the next measured frame confirms what actually happened.
             self.window.write(attr, target[:2] if attr == "position" else target[2:])
+        except Busy as e:
+            if self.awaiting is None or now >= self.deadline:
+                self.finish(str(e))
         except Refused as e:
-            self.finish(str(e))
+            if self.awaiting is not None:
+                # A lost acknowledgement is not a safe starting point for rollback.
+                self.finish(str(e))
+            else:
+                self._failed(str(e))
         except Exception:
             self.finish("窗口暂时不可用，请检查应用。")
 
@@ -266,10 +310,11 @@ class Group:
                 raise Refused("请选择不同的应用。")
             seen.add(window.app.pid)
             before = measured(window,layout)
-            if equal(before,geometry(rect)):
+            minimized = window.minimized()
+            if equal(before,geometry(rect)) and not minimized:
                 window.check(False)
                 continue
-            plans.append(Move(window,layout,before,rect))
+            plans.append(Move(window,layout,before,rect,before_minimized=minimized))
         if not plans:
             raise Refused("窗口已经在目标位置。")
         return cls(plans,layout,title)
@@ -318,7 +363,8 @@ class Group:
         verified = []
         for entry in self.finished[:-1]:
             try:
-                if equal(geometry(entry.window.read()),entry.after):
+                if (equal(geometry(entry.window.read()),entry.after)
+                        and entry.window.minimized() == entry.after_minimized):
                     verified.append(entry)
             except Exception:
                 pass

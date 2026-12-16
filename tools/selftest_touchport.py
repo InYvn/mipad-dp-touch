@@ -18,12 +18,13 @@ def setUpModule():
 
 
 class Window:
-    def __init__(self, rect=(30, 70, 980, 710), fixed=False, pid=1):
+    def __init__(self, rect=(30, 70, 980, 710), fixed=False, pid=1, minimized=False):
         self.app = Mock(pid=pid)
         self.rect = rect
         self.writes = []
         self.dead = False
         self.fixed = fixed
+        self.mini = minimized
         self.pending = None
 
     def read(self):
@@ -31,17 +32,28 @@ class Window:
             raise L.Refused("已关闭")
         return self.rect
 
-    def check(self, resize):
+    def minimized(self):
+        return self.mini
+
+    def check(self, resize, *, minimized=False, toggle=False):
+        if self.mini != minimized:
+            raise L.Refused("窗口状态已变化")
         if resize and self.fixed:
             raise L.Refused("固定尺寸")
 
     def write(self, attr, value):
-        assert attr in ("position", "size")
-        self.pending = self.rect[:2]+value if attr == "size" else value+self.rect[2:]
+        if attr == "minimized":
+            assert type(value) is bool and value != self.mini
+            self.pending = value
+        else:
+            assert attr in ("position", "size") and not self.mini
+            self.pending = self.rect[:2]+value if attr == "size" else value+self.rect[2:]
         self.writes.append((attr, value))
 
     def commit(self):
-        if self.pending:
+        if type(self.pending) is bool:
+            self.mini, self.pending = self.pending, None
+        elif self.pending:
             self.rect, self.pending = self.pending, None
 
 
@@ -117,6 +129,73 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.rect, initial)
         self.assertIn("已恢复", task.message)
 
+    def test_minimized_same_frame_is_an_undoable_change(self):
+        target = L.destination(LAYOUT, "tablet")["work"]
+        w = Window(target, minimized=True)
+        move = run(L.Move.begin(w, LAYOUT, "tablet", "fit"))
+        self.assertTrue(move.ok)
+        self.assertFalse(w.mini)
+        self.assertEqual(w.writes, [("minimized", False)])
+        undo = run(L.Move.restore(move.record, LAYOUT))
+        self.assertTrue(undo.ok)
+        self.assertTrue(w.mini)
+        self.assertEqual(w.writes[-1], ("minimized", True))
+        self.assertEqual(w.rect, target)
+
+    def test_animation_retries_only_reads_and_times_out(self):
+        for replies in (True, False):
+            w = Window(minimized=True)
+            move = L.Move.begin(w, LAYOUT, "tablet", "left")
+            move.step(LAYOUT, 0.)
+            w.commit()
+            with patch.object(w, "read", side_effect=L.Busy("动画中")) as read:
+                move.step(LAYOUT, .08)
+                read.assert_not_called()
+                move.step(LAYOUT, .52)
+                read.assert_called_once()
+                self.assertFalse(move.done)
+                self.assertEqual(w.writes, [("minimized", False)])
+                if not replies:
+                    move.step(LAYOUT, 2.)
+            if replies:
+                move.step(LAYOUT, .65)
+                w.commit()
+                self.assertTrue(run(move).ok)
+            else:
+                self.assertTrue(move.done)
+                self.assertFalse(move.ok)
+                self.assertEqual(len(w.writes), 1)
+
+    def test_refused_resize_rolls_back_restore_and_geometry(self):
+        w = Window(minimized=True)
+        before = w.rect
+        move = L.Move.begin(w, LAYOUT, "tablet", "fit")
+        for i in range(35):
+            move.step(LAYOUT, i*.15)
+            if w.pending and w.writes[-1][0] == "size":
+                w.pending = None
+            w.commit()
+        self.assertTrue(move.done)
+        self.assertFalse(move.ok)
+        self.assertTrue(w.mini)
+        self.assertEqual(w.rect, before)
+        self.assertEqual([k for k,_ in w.writes],
+                         ["minimized", "position", "size", "position", "minimized"])
+
+    def test_manual_minimize_or_unplug_stops_writes(self):
+        w = Window(minimized=True)
+        move = L.Move.begin(w, LAYOUT, "tablet", "left")
+        move.step(LAYOUT, 0.)
+        w.commit()
+        move.step(None, .05)
+        move.step(LAYOUT, 1.)
+        self.assertTrue(move.done)
+        self.assertEqual(w.writes, [("minimized", False)])
+        placed = run(L.Move.begin(w, LAYOUT, "tablet", "left"))
+        w.mini = True
+        with self.assertRaisesRegex(L.Refused, "保留"):
+            L.Move.restore(placed.record, LAYOUT)
+
     def test_no_replay_after_manual_move_disconnect_or_close(self):
         for change in ("manual", "disconnect", "closed"):
             w = Window()
@@ -178,6 +257,42 @@ class PairTests(unittest.TestCase):
         with self.assertRaises(L.Refused):
             L.Pair.begin(self.a,self.b,LAYOUT,"tablet","screens")
         self.assertFalse(self.a.writes)
+
+    def test_minimized_companion_and_undo_share_one_record(self):
+        self.b.mini = True
+        task = L.Pair.begin(self.a, self.b, LAYOUT, "mac", "columns")
+        self.assertFalse(self.a.writes or self.b.writes)
+        self.assertTrue(self.drain(task).ok)
+        self.assertEqual(self.b.writes[0], ("minimized", False))
+        self.assertEqual((self.a.rect,self.b.rect), L.pair_placement(LAYOUT,"mac","columns"))
+        self.assertTrue(self.drain(L.Group.restore(task.record, LAYOUT)).ok)
+        self.assertEqual(self.b.writes[-1], ("minimized", True))
+        self.assertEqual((self.a.rect,self.b.rect), self.before)
+        self.assertEqual((self.a.mini,self.b.mini), (False,True))
+
+    def test_failed_companion_reminimizes_confirmed_first(self):
+        self.a.mini = True
+        task = L.Pair.begin(self.a, self.b, LAYOUT, "mac", "columns")
+        self.assertFalse(self.drain(task, ignore_second=True).ok)
+        self.assertEqual((self.a.rect,self.b.rect), self.before)
+        self.assertTrue(self.a.mini)
+        self.assertEqual(self.a.writes[-1], ("minimized", True))
+
+    def test_denied_restore_or_later_manual_minimize_preserves_both(self):
+        self.b.mini = True
+        task = L.Pair.begin(self.a,self.b,LAYOUT,"tablet","columns")
+        self.assertFalse(self.drain(task, ignore_second=True).ok)
+        self.assertEqual(self.b.writes, [("minimized", False)])
+        self.assertEqual(self.a.rect, self.before[0])
+        self.b.pending = None
+        task = self.drain(L.Pair.begin(self.a,self.b,LAYOUT,"tablet","columns"))
+        self.b.mini = True
+        changed = self.b.rect
+        undo = L.Group.restore(task.record, LAYOUT, keep_changes=True)
+        self.assertTrue(self.drain(undo).ok)
+        self.assertEqual(undo.skipped, 1)
+        self.assertEqual((self.a.rect,self.b.rect), (self.before[0],changed))
+        self.assertTrue(self.b.mini)
 
     def test_rejected_second_only_rolls_back_confirmed_first(self):
         task = L.Pair.begin(self.a,self.b,LAYOUT,"tablet","lead")
@@ -319,7 +434,8 @@ class GroupTests(unittest.TestCase):
 class SyntheticAXTests(unittest.TestCase):
     def setUp(self):
         ax, q = W.AX, W.Q
-        self.attrs = dict(AXFocusedWindow="synthetic", AXRole="AXWindow", AXSubrole="AXStandardWindow",
+        self.attrs = dict(AXFocusedWindow="synthetic", AXMainWindow=None, AXHidden=False,
+                          AXRole="AXWindow", AXSubrole="AXStandardWindow",
                           AXMinimized=False, AXModal=False, AXFullScreen=False, AXSheets=None,
                           AXPosition=ax.AXValueCreate(1, q.CGPointMake(-40,30)),
                           AXSize=ax.AXValueCreate(2, q.CGSizeMake(720, 480)))
@@ -336,6 +452,10 @@ class SyntheticAXTests(unittest.TestCase):
                                 ("AXUIElementGetPid", (0,self.process.pid)), ("AXUIElementSetMessagingTimeout", 0),
                                 ("AXUIElementIsAttributeSettable",(0, True))):
             stack.enter_context(patch.object(ax, function, return_value=value))
+        self.count = stack.enter_context(patch.object(ax, "AXUIElementGetAttributeValueCount",
+                                                    return_value=(0, 1)))
+        self.single = stack.enter_context(patch.object(ax, "AXUIElementCopyAttributeValues",
+                                                     return_value=(0, ["synthetic"])))
         self.write = stack.enter_context(patch.object(ax, "AXUIElementSetAttributeValue", return_value=0))
 
     def test_values_via_real_pyobjc_structs_only(self):
@@ -350,8 +470,79 @@ class SyntheticAXTests(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(tuple(value),(500,300))
         self.assertFalse({"AXValue", "AXTitle", "AXWindows", "AXDocument"} & set(self.read))
+        self.count.assert_not_called()
+        self.single.assert_not_called()
 
-    def test_sheets_modals_and_minimized_leave_window_alone(self):
+    def test_main_precedes_single_window_fallback(self):
+        self.attrs.update(AXFocusedWindow=None, AXMainWindow="main")
+        self.assertEqual(W.Window(self.process).element, "main")
+        self.count.assert_not_called()
+        self.single.assert_not_called()
+
+    def test_single_minimized_no_focus_reads_no_titles_and_confirms_before_writes(self):
+        self.attrs.update(AXFocusedWindow=None, AXMinimized=True)
+        w = W.Window(self.process)
+        self.single.assert_called_once_with("app", "AXWindows", 0, 1, None)
+        self.assertEqual(w.element, "synthetic")
+        move = L.Move.begin(w, LAYOUT, "mac", "fit")
+        self.write.assert_not_called()
+        move.step(LAYOUT, 0)
+        self.write.assert_called_once_with("synthetic", "AXMinimized", False)
+        move.step(LAYOUT, .35)
+        self.assertEqual(self.write.call_count, 1)
+        self.attrs["AXMinimized"] = False
+        move.step(LAYOUT, .5)
+        self.assertEqual(self.write.call_args.args[:2], ("synthetic", "AXPosition"))
+        self.assertFalse({"AXTitle", "AXWindows", "AXValue", "AXDocument"} & set(self.read))
+        self.assertTrue(all(call.args == ("app", "AXWindows", 0, 1, None)
+                            for call in self.single.call_args_list))
+
+    def test_multiple_none_or_unavailable_never_fetch_a_candidate(self):
+        self.attrs.update(AXFocusedWindow=None, AXMinimized=True)
+        for response, hint in [((0, 0), "打开"), ((0, 2), "多个窗口"),
+                               ((W.AX.kAXErrorCannotComplete, 0), "切到")]:
+            self.count.return_value = response
+            with self.assertRaisesRegex(L.Refused, hint) as exc:
+                W.Window(self.process)
+            self.assertIn("Demo", str(exc.exception))
+        self.single.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_no_guess_when_reference_changes_after_preflight(self):
+        self.attrs.update(AXFocusedWindow=None, AXMinimized=True)
+        for count, candidate in ((2, "synthetic"), (1, "other")):
+            self.single.return_value = (0, ["synthetic"])
+            self.count.return_value = (0, 1)
+            move = L.Move.begin(W.Window(self.process), LAYOUT, "tablet", "fit")
+            self.single.return_value = (0, [candidate])
+            self.count.return_value = (0, count)
+            move.step(LAYOUT, 0)
+            self.assertTrue(move.done)
+            self.assertFalse(move.ok)
+        self.write.assert_not_called()
+
+    def test_fallback_fails_closed_and_respects_permissions(self):
+        self.attrs.update(AXFocusedWindow=None, AXMinimized=True)
+        for result in ((0, []), (0, ["one","two"]), (0, [None]), (-1, None)):
+            self.single.return_value = result
+            with self.assertRaises(L.Refused):
+                W.Window(self.process)
+        self.single.return_value = (0, ["synthetic"])
+        with patch.object(W.AX, "AXUIElementGetPid", return_value=(0, self.process.pid+1)):
+            with self.assertRaises(L.Refused):
+                W.Window(self.process)
+        for key, value in (("AXHidden", True), ("AXModal", True), ("AXSheets", [True]),
+                           ("AXFullScreen", True), ("AXSubrole", "AXDialog"), ("AXMinimized", None)):
+            with patch.dict(self.attrs, {key:value}), self.assertRaises(L.Refused):
+                L.Move.begin(W.Window(self.process), LAYOUT, "mac", "left")
+        with patch.object(W.AX, "AXUIElementIsAttributeSettable",
+                          side_effect=lambda w,k,_: (0,k!="AXMinimized")):
+            with self.assertRaisesRegex(L.Refused, "Demo"):
+                L.Move.begin(W.Window(self.process), LAYOUT, "mac", "left")
+        self.write.assert_not_called()
+
+    def test_sheets_modals_and_nonunique_minimized_leave_window_alone(self):
+        self.count.return_value = (0, 2)
         for name, state in [("AXSheets", [True]), ("AXFullScreen", True), ("AXModal",True),
                             ("AXSubrole","AXDialog"), ("AXMinimized",True)]:
             with patch.dict(self.attrs, {name:state}):

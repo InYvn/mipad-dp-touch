@@ -1,10 +1,10 @@
-"""Read a single selected application's focused standard window, on demand."""
+"""Bind one standard window of the explicitly selected app, on demand."""
 import os
 from dataclasses import dataclass
 import AppKit as A
 import ApplicationServices as AX
 import Quartz as Q
-from .layout import Refused, geometry
+from .layout import Busy, Refused, geometry
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,8 @@ def _read(element, name, *, optional=False):
         return result
     if optional and err in (AX.kAXErrorAttributeUnsupported, AX.kAXErrorNoValue):
         return None
+    if err == AX.kAXErrorCannotComplete and name in ("AXPosition", "AXSize", "AXMinimized"):
+        raise Busy("窗口暂时没有响应，请核对状态后重试。")
     raise Refused("此窗口暂时无法访问，请切到普通窗口重试。")
 
 
@@ -79,14 +81,33 @@ class Window:
             raise Refused("请先在系统设置中允许本 App 使用辅助功能。")
         if not app or not app.live():
             raise Refused("请先切到要移动的应用，或手动选择。")
-        source = _bind(AX.AXUIElementCreateApplication(app.pid))
-        element = _read(source, "AXFocusedWindow", optional=True)
+        self.source = _bind(AX.AXUIElementCreateApplication(app.pid))
+        element = _read(self.source, "AXFocusedWindow", optional=True)
         if element is None:
-            element = _read(source, "AXMainWindow", optional=True)
+            element = _read(self.source, "AXMainWindow", optional=True)
         if element is None:
-            raise Refused("没有找到可移动的普通窗口。")
+            element = self._only_window()
         self.element = _bind(element)
         self._validate()
+
+    def _only_window(self):
+        # Minimized windows often lose both focus and main status. Request
+        # exactly one reference, only after checking the selected app's count.
+        name = self.app.name
+        err, count = AX.AXUIElementGetAttributeValueCount(self.source, "AXWindows", None)
+        if err:
+            raise Refused(f"请先切到「{name}」的普通窗口。")
+        if count == 0:
+            raise Refused(f"请先打开「{name}」的普通窗口。")
+        if count != 1:
+            raise Refused(f"「{name}」有多个窗口，请先选中目标窗口。")
+        err, refs = AX.AXUIElementCopyAttributeValues(self.source, "AXWindows", 0, 1, None)
+        if (err or not refs or len(refs) != 1 or refs[0] is None
+                or AX.AXUIElementGetAttributeValueCount(self.source, "AXWindows", None) != (0, 1)):
+            raise Refused(f"请先还原「{name}」的普通窗口。")
+        if _read(self.source, "AXHidden", optional=True):
+            raise Refused(f"请先显示「{name}」。")
+        return refs[0]
 
     def _validate(self):
         err, pid = AX.AXUIElementGetPid(self.element, None)
@@ -98,23 +119,41 @@ class Window:
         return geometry(_value(self.element, "AXPosition", AX.kAXValueCGPointType) +
                         _value(self.element, "AXSize", AX.kAXValueCGSizeType))
 
-    def check(self, resize):
+    def minimized(self):
         self._validate()
+        state = _read(self.element, "AXMinimized")
+        if type(state) is not bool:
+            raise Refused("无法确认窗口是否已最小化。")
+        return state
+
+    def check(self, resize, *, minimized=False, toggle=False):
         w = self.element
+        if self.minimized() != minimized:
+            raise Refused(f"请先还原「{self.app.name}」的窗口。")
+        if minimized and self._only_window() != w:
+            raise Refused(f"「{self.app.name}」的窗口已变化，请重新选择。")
         if (_read(w, "AXRole") != "AXWindow" or _read(w, "AXSubrole") != "AXStandardWindow"
-                or _read(w, "AXMinimized") or _read(w, "AXFullScreen", optional=True)
+                or _read(w, "AXFullScreen", optional=True)
                 or _read(w, "AXModal", optional=True) or _read(w, "AXSheets", optional=True)):
-            raise Refused("请退出全屏、关闭对话框，选择普通窗口。")
+            if minimized:
+                raise Refused(f"请先手动还原「{self.app.name}」并选择普通窗口。")
+            raise Refused(f"请在「{self.app.name}」退出全屏或关闭对话框。")
+        if toggle and not _writable(w, "AXMinimized"):
+            raise Refused(f"请手动切换「{self.app.name}」的最小化状态。")
         if not _writable(w, "AXPosition"):
-            raise Refused("应用不允许移动此窗口。")
+            raise Refused(f"「{self.app.name}」不允许移动此窗口。")
         if resize and not _writable(w, "AXSize"):
-            raise Refused("窗口大小固定，请尝试「原尺寸」。")
+            raise Refused(f"「{self.app.name}」窗口固定，请尝试「原尺寸」。")
 
     def write(self, attribute, value):
         if attribute == "position":
             prop, val = "AXPosition", AX.AXValueCreate(AX.kAXValueCGPointType, Q.CGPointMake(*value))
         elif attribute == "size":
             prop, val = "AXSize", AX.AXValueCreate(AX.kAXValueCGSizeType, Q.CGSizeMake(*value))
+        elif attribute == "minimized" and type(value) is bool:
+            self.check(False, minimized=not value, toggle=True)
+            AX.AXUIElementSetAttributeValue(self.element, "AXMinimized", value)
+            return
         else:
             raise Refused("不支持的窗口操作。")
         self._validate()

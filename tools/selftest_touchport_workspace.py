@@ -61,6 +61,29 @@ class Workspaces(unittest.TestCase):
         with self.assertRaisesRegex(L.Refused,"完整"):
             S.capture(app,LAYOUT)
 
+    def test_record_is_read_only_but_explicit_apply_restores_minimized_member(self):
+        app = self.apps[0]
+        w = self.windows[app]
+        before = w.rect
+        w.mini = True
+        with self.assertRaises(L.Refused):
+            S.capture(app, LAYOUT)
+        plan = S.Plan((self.plan.members[0],))
+        preview = plan.project(LAYOUT)
+        task = plan.begin(LAYOUT, preview)
+        self.assertFalse(w.writes)
+        for action in ("apply","undo"):
+            if action == "undo":
+                task = L.Group.restore(task.record, LAYOUT)
+            for i in range(25):
+                task.step(LAYOUT, i*.15)
+                w.commit()
+                if task.done:
+                    break
+            self.assertTrue(task.ok, task.message)
+            self.assertEqual(w.mini, action == "undo")
+            self.assertEqual(w.rect, before if w.mini else preview[0][1])
+
     def test_placement_does_not_use_stale_pid_or_launch_missing_app(self):
         rects = self.plan.project(LAYOUT)
         self.choices.return_value = self.apps[1:]

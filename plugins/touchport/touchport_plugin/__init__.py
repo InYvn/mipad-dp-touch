@@ -13,7 +13,7 @@ from . import studio_view as Studio
 from .library import Library
 
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 WIDTH, HEIGHT = 430, 306
 ACCENT = 0x2768DE
 LABELS = ("原尺寸", "铺满", "左半屏", "右半屏", "上半屏", "下半屏")
@@ -248,6 +248,9 @@ class MDPTouchPort(A.NSObject):
             record = self.history[-1]
             tip = ("撤回上次" + record.title if isinstance(record,L.GroupRecord)
                    else "撤回 " + record.window.app.name + " 的投送")
+            records = record.records if isinstance(record,L.GroupRecord) else (record,)
+            if any(item.before_minimized for item in records):
+                tip += "，并将原先最小化的窗口重新最小化"
         C.state(self.controls["undo"], enabled=bool(not busy and self.history and ready))
         self.controls["undo"].setToolTip_(tip)
         self.view.desk = self.desk if self.workspace else None

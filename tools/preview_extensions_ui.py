@@ -44,6 +44,7 @@ def port(base, out, suffix):
     mod = plugin("touchport", base)
     process = mod.W.App(771, 173., "预览","org.example.Preview")
     window = Mock(app=process)
+    window.minimized.return_value = False
     window.read.return_value = (16, 66, 1240, 712)
     def put(attr, data):
         current = window.read.return_value
@@ -84,23 +85,31 @@ def port(base, out, suffix):
             click(b["swap"])
             assert ctl.displayed==second and ctl.second==process
             other = Mock(app=second)
+            other.minimized.return_value = True
             other.read.return_value = (30,70,840,620)
             def put_second(attr,data):
+                if attr=="minimized":
+                    other.minimized.return_value = data
+                    return
+                assert not other.minimized()
                 old = other.read.return_value
                 other.read.return_value = old[:2]+data if attr=="size" else data+old[2:]
             other.write.side_effect = put_second
             select.side_effect = lambda app: other if app==second else window
-            click(b["rows"])
-            for _ in range(12):
-                ctl.advance_(ctl.timer)
-            assert other.read()==(-1704,-210,1704,551)
-            assert window.read()==(-1704,349,1704,551)
-            assert len(ctl.history)==1
-            click(b["undo"])
-            for _ in range(12):
-                ctl.advance_(ctl.timer)
-            assert not ctl.history
+            with patch.object(mod, "time") as clock:
+                clock.monotonic.side_effect = iter(range(40))
+                click(b["rows"])
+                for _ in range(12):
+                    ctl.advance_(ctl.timer)
+                assert not other.minimized() and other.read()==(-1704,-210,1704,551)
+                assert window.read()==(-1704,349,1704,551)
+                assert len(ctl.history)==1 and "最小化" in b["undo"].toolTip()
+                click(b["undo"])
+                for _ in range(12):
+                    ctl.advance_(ctl.timer)
+            assert not ctl.history and other.minimized()
             assert window.read()==(16,66,1240,712) and other.read()==(30,70,840,620)
+            other.minimized.return_value = False
             port_workspaces(mod,ctl,base,{process:window,second:other},out,suffix)
             select.reset_mock()
             click(b["single"])
@@ -128,6 +137,7 @@ def port_workspaces(mod,ctl,base,windows,out,suffix):
     fourth = mod.W.App(775,183.,"访达","org.example.Finder")
     def synthetic(app,rect):
         target = Mock(app=app)
+        target.minimized.return_value = False
         target.read.return_value = rect
         def assign(attr,data):
             prev = target.read.return_value
