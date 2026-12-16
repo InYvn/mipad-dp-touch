@@ -1,114 +1,249 @@
 {
-  "version": "2.3.0",
-  "renderer": "Installed build: DPTOUCH_SELFTEST_WINDOW=shot:<path> (AppKit offscreen render)",
-  "environment": {
-    "DPTOUCH_SHOT_DONE": "1",
-    "DPTOUCH_SHOT_APPEARANCE": "light",
-    "DPTOUCH_SHOT_REDUCED": "0",
-    "DPTOUCH_SHOT_PAGE": "<page>",
-    "DPTOUCH_TEST_DIR": "<isolated directory>",
-    "DPTOUCH_SELFTEST_LOG": "<isolated log>"
-  },
-  "fixture": "Documentation fixture with permission-ready native mode; not live hardware verification. Display settings reflect read-only host enumeration.",
+  "version": "2.4.1",
+  "renderer": "tools/capture_settings.py",
+  "fixture": "AppKit at 2x with example displays, input and permissions. No live devices.",
   "images": [
     {
-      "page": "appearance",
-      "file": "settings-appearance.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 171910,
-      "sha256": "8f6881de662f62443dd0d5beac316ed0644a1d2e584628356e74bb7ea94db758",
-      "selftest_rc": 0
-    },
-    {
-      "page": "display",
-      "file": "settings-display.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 221104,
-      "sha256": "a0f5bb19f19abf7e3635b28e81513e71ba494054fd8fb58f64ed4e34d2e4929e",
-      "selftest_rc": 0
-    },
-    {
-      "page": "general",
-      "file": "settings-general.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 235991,
-      "sha256": "34b06b66af2e42e8e70d36bcc498cdbc72e293c58589fb2de7507b87988f9f23",
-      "selftest_rc": 0
-    },
-    {
-      "page": "gestures",
-      "file": "settings-gestures.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 276289,
-      "sha256": "545d52ad4f1634514fdea15b02bcb95349df49ce0f9916c823d9b1154470d498",
-      "selftest_rc": 0
-    },
-    {
       "page": "overview",
-      "file": "settings-overview.png",
+      "theme": "light",
+      "file": "settings-overview.webp",
       "dimensions": [
         1960,
         1456
       ],
-      "bytes": 266802,
-      "sha256": "0add8eb66156089b63f0dd3ac48735aed56a152ed4002bb5a12ccc0b903114fd",
-      "selftest_rc": 0
-    },
-    {
-      "page": "permissions",
-      "file": "settings-permissions.png",
-      "dimensions": [
-        1960,
-        1456
-      ],
-      "bytes": 202128,
-      "sha256": "0a0b8b0ba9857ee9654da4973911adda92b05928d40b8c59a0a8905e14bce1ea",
-      "selftest_rc": 0
+      "bytes": 148398,
+      "sha256": "03ec39243299402bf2b5e16bd06d076e08c9d5d848939d7924541a9c18ea60d8"
     },
     {
       "page": "plugins",
-      "file": "settings-plugins.png",
+      "theme": "light",
+      "file": "settings-plugins.webp",
       "dimensions": [
         1960,
         1456
       ],
-      "bytes": 294853,
-      "sha256": "88bf782567a9b4f2bde390057dae1c93f6c9d958bf400880dcf6367d0fa29799",
-      "selftest_rc": 0
+      "bytes": 140264,
+      "sha256": "c72b516a002d875a1aa3d0605e625264989a033e2874ec117ffae453e986cc39"
     },
     {
-      "page": "runtime",
-      "file": "settings-runtime.png",
+      "page": "general",
+      "theme": "light",
+      "file": "settings-general.webp",
       "dimensions": [
         1960,
         1456
       ],
-      "bytes": 214067,
-      "sha256": "8ca7cac9032d0c3d54f7feb1ae3431f26bd1a4954bb68b85c1a2fe9c1274cf6e",
-      "selftest_rc": 0
+      "bytes": 85454,
+      "sha256": "23aa4f68ff08cae9c4a78641f174a11c54f9aceda572fdafc82f1f4e76719e3f"
+    },
+    {
+      "page": "appearance",
+      "theme": "light",
+      "file": "settings-appearance.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 129550,
+      "sha256": "c11d39e188b5740855bdda6cc6c4d4de52220f7cedc5ae345f1cadc23b98db8b"
+    },
+    {
+      "page": "display",
+      "theme": "light",
+      "file": "settings-display.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 191512,
+      "sha256": "4d7639f1286e5f93b34b453527e058e3e310ac7c1295e0074af122b70a4acec4"
     },
     {
       "page": "touch",
-      "file": "settings-touch.png",
+      "theme": "light",
+      "file": "settings-touch.webp",
       "dimensions": [
         1960,
         1456
       ],
-      "bytes": 237181,
-      "sha256": "c6ae8a971627995d166c321c86fc319eae4df92d3080e6af0ce27d3e901315ed",
-      "selftest_rc": 0
+      "bytes": 143450,
+      "sha256": "293c4d730eb39b905014997bbb47ef0e48eac4b5ded87f35f1e88b8e43b34aa2"
+    },
+    {
+      "page": "gestures",
+      "theme": "light",
+      "file": "settings-gestures.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 192426,
+      "sha256": "30c6b156f1d888615680615f182708e8bebcc8e2e68004f0918748bfe782c0ac"
+    },
+    {
+      "page": "professional",
+      "theme": "light",
+      "file": "settings-professional.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 189720,
+      "sha256": "ae1aae4ce45f4e02429f6f1ccb8b02312b151cdd955d79cb53806b649aed9a17"
+    },
+    {
+      "page": "keyboard",
+      "theme": "light",
+      "file": "settings-keyboard.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 175298,
+      "sha256": "6c2bf301c752085d01f4df3219be4b2341cac203e77826227da4b555bf0b99b4"
+    },
+    {
+      "page": "permissions",
+      "theme": "light",
+      "file": "settings-permissions.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 113954,
+      "sha256": "58e3366d9c348073f093e7bb8b1f136d0fd100cfccbe0d7b136541359b41aa45"
+    },
+    {
+      "page": "runtime",
+      "theme": "light",
+      "file": "settings-runtime.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 122712,
+      "sha256": "54d9733e55b92f656fa84665da9471f9a56aa6f4fbcb27e67e8e7619a41edcca"
+    },
+    {
+      "page": "overview",
+      "theme": "dark",
+      "file": "settings-overview-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 146624,
+      "sha256": "f16e6b6eaf13a42511bbff0f77bce84baca4429293b3181237cdf1793bbcaa6d"
+    },
+    {
+      "page": "plugins",
+      "theme": "dark",
+      "file": "settings-plugins-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 143394,
+      "sha256": "62f5296dc6df870cbba69be5b2f3bf3c7b9eeeb142f0e0f2e43e9bf86d17c726"
+    },
+    {
+      "page": "general",
+      "theme": "dark",
+      "file": "settings-general-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 85484,
+      "sha256": "099806362a840e1701765132b528ab3d5cf4c9a97d47049a29bba78bd55ea65f"
+    },
+    {
+      "page": "appearance",
+      "theme": "dark",
+      "file": "settings-appearance-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 128766,
+      "sha256": "9288fe6ed7eb5058a607586f42974da6d95a70a6769794e5a413bf4292da266a"
+    },
+    {
+      "page": "display",
+      "theme": "dark",
+      "file": "settings-display-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 124500,
+      "sha256": "d3ac19f31474916f6649f636b6ad48a7f75dd17659ff98a0ac41e9ee119e4f85"
+    },
+    {
+      "page": "touch",
+      "theme": "dark",
+      "file": "settings-touch-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 141660,
+      "sha256": "e582ed2fa17f7d1e92a16b51c838ec1c84f35ecc3a54dc22dac29ebbdd91302a"
+    },
+    {
+      "page": "gestures",
+      "theme": "dark",
+      "file": "settings-gestures-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 194858,
+      "sha256": "edbfbc33adb225582aae3a9725370d4d594bb9865ae36879ac7e5335069c0c4d"
+    },
+    {
+      "page": "professional",
+      "theme": "dark",
+      "file": "settings-professional-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 192304,
+      "sha256": "9b038351020ccdd69334c48133b8797c6c1ddce959ac9c20c51f77c166943e20"
+    },
+    {
+      "page": "keyboard",
+      "theme": "dark",
+      "file": "settings-keyboard-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 176058,
+      "sha256": "a43580d2b05232a416e270e8ac6023ad4711ee73e49916b18f6e0b3753ac7959"
+    },
+    {
+      "page": "permissions",
+      "theme": "dark",
+      "file": "settings-permissions-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 112910,
+      "sha256": "0a12f6b6848eacdc22d93de71ea4724b749bdd96b5b0ddc9799b65a01915d400"
+    },
+    {
+      "page": "runtime",
+      "theme": "dark",
+      "file": "settings-runtime-dark.webp",
+      "dimensions": [
+        1960,
+        1456
+      ],
+      "bytes": 123716,
+      "sha256": "2b84063e2ce77ac36805d81d68861cf9ee755f1ef0d67b1dc9d33bf4c3ac076e"
     }
   ]
 }

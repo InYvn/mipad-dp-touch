@@ -1,42 +1,61 @@
 <div align="center">
-  <h1>
-    <img src="docs/logo.png?v=2.4.1" width="170" alt="Mipad DP Touch Enhanced"/>
-    <br/>
-    Mipad DP Touch <img alt="Enhanced" src="https://img.shields.io/badge/-Enhanced-ff6900?style=flat-square">
-  </h1>
-  <p>小米平板 9 Pro Max，变身 Mac 原生触控屏。</p>
-  <p>通过 USB-C DP-in 连接，接入 macOS 27.3 系统原生触控。轻点、拖拽、滚动、右键与多指手势，直接在屏幕上完成。搭配小米焦点触控笔 Pro，笔尖上的点击、滚动与拖拽也一并就位。</p>
-  <p><a href="https://inyvn.github.io/mipad-dp-touch/">官网与操作教程</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases">下载安装包</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://qm.qq.com/q/oGB1vlEU0K">QQ 交流群</a></p>
-
-![平台](https://img.shields.io/badge/platform-macOS%2027-blue)
-![版本](https://img.shields.io/badge/version-2.4.1-ff6900)
-[![许可](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![QQ 群](https://img.shields.io/badge/QQ%E7%BE%A4-1136539169-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/oGB1vlEU0K)
-
+  <img src="docs/logo.png" width="82" alt="">
+  <h1>Mipad DP Touch <img src="docs/assets/enhanced-badge.svg" alt="Enhanced" width="86"></h1>
+  <p><strong>用一根 USB-C 线，把小米平板 9 Pro Max 变成 Mac 触控副屏。</strong></p>
+  <p>用笔点按、拖拽或写画。搭配平板模块，macOS 27.3 起支持原生多点触控。</p>
+  <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.4.1"><strong>下载 2.4.1</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
+  <a href="https://inyvn.github.io/mipad-dp-touch/settings.html#device"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-overview-dark.webp"><img src="docs/assets/settings-overview.webp" width="790" alt="设备工作台 · MacBook 与小米平板连接，分列显示器、手指触控和触控笔状态"></picture></a>
+  <p><sub>主线界面预览 · 图中为示例连接，正式版 2.4.1 的布局有所不同。</sub></p>
 </div>
+
+<details>
+<summary><strong>浏览界面图册</strong> · 点标题看说明，点图放大</summary>
+
+<table>
+  <tr>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#general"><strong>通用</strong></a><br><a href="docs/assets/settings-general.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-general-dark.webp"><img src="docs/assets/settings-general.webp" alt="通用 · 登录时启动、输入桥接、连接行为和更新"></picture></a></td>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#appearance"><strong>外观</strong></a><br><a href="docs/assets/settings-appearance.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-appearance-dark.webp"><img src="docs/assets/settings-appearance.webp" alt="外观 · 预览浅色和深色外观"></picture></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#display"><strong>显示器</strong></a><br><a href="docs/assets/settings-display.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-display-dark.webp"><img src="docs/assets/settings-display.webp" alt="显示器 · HiDPI 分辨率、刷新率和笔的光标基准屏"></picture></a></td>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#touch"><strong>手指触控</strong></a><br><a href="docs/assets/settings-touch.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-touch-dark.webp"><img src="docs/assets/settings-touch.webp" alt="手指触控 · 当前输入状态和触控方式"></picture></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#pen-input"><strong>触控笔导航</strong></a><br><a href="docs/assets/settings-gestures.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-gestures-dark.webp"><img src="docs/assets/settings-gestures.webp" alt="触控笔导航 · 轻点、快速滑动、停住再滑和停住不动的动作"></picture></a></td>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#pen-input"><strong>专业笔模式</strong></a><br><a href="docs/assets/settings-professional.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-professional-dark.webp"><img src="docs/assets/settings-professional.webp" alt="专业笔模式 · 接管数位笔后暂停导航手势"></picture></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#keyboard"><strong>悬浮键盘</strong></a><br><a href="docs/assets/settings-keyboard.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-keyboard-dark.webp"><img src="docs/assets/settings-keyboard.webp" alt="悬浮键盘 · 触控板手势演示和平滑滚动"></picture></a></td>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#extensions"><strong>扩展</strong></a><br><a href="docs/assets/settings-plugins.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-plugins-dark.webp"><img src="docs/assets/settings-plugins.webp" alt="扩展 · 插件预览、安装和第三方工具"></picture></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#permissions"><strong>权限</strong></a><br><a href="docs/assets/settings-permissions.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-permissions-dark.webp"><img src="docs/assets/settings-permissions.webp" alt="权限 · 辅助功能和输入监控授权状态"></picture></a></td>
+    <td width="50%"><a href="https://inyvn.github.io/mipad-dp-touch/settings.html#bridge"><strong>诊断</strong></a><br><a href="docs/assets/settings-runtime.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-runtime-dark.webp"><img src="docs/assets/settings-runtime.webp" alt="诊断 · 输入计数、触控可视化和详细日志"></picture></a></td>
+  </tr>
+</table>
+
+</details>
 
 ## 准备
 
-- 小米平板 9 Pro Max、小米焦点触控笔 Pro，以及支持视频传输的 USB-C 全功能线。
-- Mac 运行 macOS 27；使用系统原生触控时运行 macOS 27.3 或以上。
+- 小米平板 9 Pro Max 和支持视频传输的 USB-C 全功能线。使用笔功能时另备小米焦点触控笔 Pro。
+- Mac 运行 macOS 27。系统原生触控需要 macOS 27.3 或以上。
 - 平板进入 DP-in，通过 USB-C 连接 Mac。
 - 手指触控使用平板侧模块 `mipad-dp-touch-module-v2.4.1.zip`，拆分笔与触控接口，保留双指缩放修正；安装需要平板 root 权限和匹配的硬件及固件。
 - 悬浮键盘 F 区：普通 F7–F12 为媒体键（上一首 / 播放暂停 / 下一首 / 静音 / 音量），Fn+F1–F12 发送标准功能键；F1/F2 亮度与 F3–F6 受 Android / 厂商驱动限制。
 
 ## 按你的配置看功能
 
-以下按 Mac 运行 **macOS 27**、App 使用默认「自动 · 推荐」列出；✅ 表示该配置可用，— 表示不提供该项功能。
+下表以 macOS 27 和 App 默认的「自动 · 推荐」为例。
 
-| 用户配置 | DP-in 显示画面 | 笔操作 | 悬浮键盘 | 手指点击与拖拽 | 系统原生多点手势 | 自动触控位置修正 | App 显示器设置 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 无 App、无模块 | ✅ | 仅移动光标，无法点击 | — | — | — | — | — |
-| 仅 App、无模块 | ✅ | 点击 · 滚动 · 拖拽 · 右键；专业笔模式（压感 · 倾斜） | — | — | — | — | ✅ |
-| App + 模块，macOS 27.2 及以下 | ✅ | 点击 · 滚动 · 拖拽 · 右键；专业笔模式（压感 · 倾斜） | 触控板手势；F7–F12 媒体 / Fn+Fx 功能键 | ✅ 模拟鼠标 | — | — | ✅ |
-| App + 模块，macOS 27.3 及以上 | ✅ | 点击 · 滚动 · 拖拽 · 右键；专业笔模式（压感 · 倾斜） | 触控板手势；F7–F12 媒体 / Fn+Fx 功能键 | ✅ 系统原生 | ✅ | ✅ | ✅ |
+| 使用条件 | 屏幕与触控笔 | 手指与悬浮键盘 |
+| --- | --- | --- |
+| 只接 DP-in | 平板显示 Mac 画面。笔只能移动光标，无法点击 | 不支持 |
+| 安装 Mac App | 调分辨率和刷新率。笔可点击、滚动、拖拽、右键，专业笔模式支持压感和倾斜 | 需要平板模块 |
+| App + 模块，27.0 至 27.2 | 同上 | 兼容模拟支持点击、拖拽和双指滚动。支持悬浮键盘和触控板手势 |
+| App + 模块，27.3 及以上 | 同上，已验证设备可自动修正触控位置 | 系统原生点击、拖拽和多点手势。支持悬浮键盘和触控板手势 |
 
-- **DP-in 显示画面**由平板硬件与系统提供，不依赖 App 或模块；App 的显示器设置提供分辨率、HiDPI 与刷新率档位选择，无需模块。
-- **笔手势映射**通过 App 桥接笔的轻点、滚动、拖拽与右键，原厂笔接口无需模块即可使用。
-- **兼容模拟**还提供手指双指滚动；**系统原生**模式下，手指输入与多点手势交给 macOS 处理。
+- DP-in 显示画面由平板硬件和系统提供。使用 App 调整 HiDPI、刷新率和映射原厂笔手势都无需平板模块。
 - **自动触控位置修正**在 App + 模块的原生模式下，对已验证设备自动应用；退出 App 后恢复。
 
 ### 悬浮键盘
@@ -51,7 +70,7 @@
 | 普通 F7–F12 | 上一首、播放暂停、下一首、静音、音量 − / + |
 | Fn+F1–F12 | 发送标准 F1–F12 |
 
-- 平滑滚动在 App 的「设置 → 悬浮键盘 → 滚动」中开关；与第三方滚动平滑工具二选一。
+- 平滑滚动可在「设置 → 悬浮键盘」中开关。与第三方平滑滚动工具二选一。
 - F1/F2 亮度、F3–F6（麦克风 / 截图 / Siri / 勿扰）受 Android 与厂商驱动限制，暂不可映射。
 - 需要模块 2.4.1 及以上；安装或更新模块后按提示热重启，并拔插一次 DP。
 
@@ -108,70 +127,30 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 
 ## 设备工作台与设置
 
-点击菜单栏图标 →「打开主界面…」，或按 **⌘,**。窗口顶部是「设备 / 扩展 / 设置」三个入口；进入设置后，左侧是七个分类。
+点 Mac 菜单栏里的应用图标，选择「打开主界面…」（<kbd>⌘</kbd> + <kbd>,</kbd>）。窗口顶部有三个入口。
 
-![设备工作台](docs/assets/settings-overview.png?v=2.4.1)
+- [**设备**](https://inyvn.github.io/mipad-dp-touch/settings.html#device) 根据 Mac 机型显示连接示意图。MacBook 和 iMac 自带屏幕，Mac mini、Mac Studio 和 Mac Pro 只显示机身，平板可以作为唯一显示器。点下方的显示器、手指触控或触控笔状态，直接打开对应设置。
+- [**扩展**](https://inyvn.github.io/mipad-dp-touch/settings.html#extensions) 通过「全部」「已安装」「第三方工具」筛选。点缩略图看预览，在插件卡片里安装、打开、更新或卸载。
+- **设置** 按应用、设备和系统分成八项。点下表中的名称查看官网图解。
 
-**设备**：Mac 与平板的连接示意图，主机按本机家族绘制（MacBook / iMac 自带屏；Mac mini / Mac Studio / Mac Pro 只画机身，平板可作为唯一显示器）；下面是显示器、手指触控、触控笔三项独立状态，点任一项直接跳到对应设置。
-**扩展**：已安装、可探索的插件与第三方工具，支持「全部 / 已安装 / 第三方工具」筛选；插件可打开、更新、卸载，未安装的从发行页获取。
-**设置**：通用、外观、显示器、手指触控、触控笔、悬浮键盘、权限、诊断。
-
-<details>
-<summary>查看扩展、通用、外观、显示器、手指触控、触控笔、悬浮键盘、权限、诊断的界面</summary>
-
-### 扩展
-
-![扩展](docs/assets/settings-plugins.png?v=2.4.1)
-
-### 通用
-
-![通用](docs/assets/settings-general.png?v=2.4.1)
-
-### 外观
-
-![外观](docs/assets/settings-appearance.png?v=2.4.1)
-
-### 显示器
-
-![显示器](docs/assets/settings-display.png?v=2.4.1)
-
-### 手指触控
-
-![手指触控](docs/assets/settings-touch.png?v=2.4.1)
-
-### 触控笔
-
-![触控笔](docs/assets/settings-gestures.png?v=2.4.1)
-
-### 权限
-
-![权限](docs/assets/settings-permissions.png?v=2.4.1)
-
-### 诊断
-
-![诊断](docs/assets/settings-runtime.png?v=2.4.1)
-
-</details>
-
-| 分类 | 内容 |
+| 设置 | 可以做什么 |
 | --- | --- |
-| 设备 | 连接关系、显示器 / 手指触控 / 触控笔状态，直达对应设置 |
-| 扩展 | 已安装与可探索的插件、第三方工具，安装 / 更新 / 卸载 |
-| 通用 | 开机启动、自动启用桥接、保持唤醒、断开锁屏、自动检查更新 |
-| 外观 | 跟随系统 / 浅色 / 深色 |
-| 显示器 | 分辨率与刷新率、笔的光标基准屏、屏幕排列预览、位置修正 |
-| 手指触控 | 自动 / 原生 / 兼容模拟、接收触摸接口、系统触控设置 |
-| 触控笔 | 导航交互 / 专业笔模式、四类手势的动作绑定、滚动方向与速度 |
-| 权限 | 辅助功能、输入监控、授权后重启 |
-| 诊断 | 详细日志、触控可视化、高级选项、启动引导 |
+| [通用](https://inyvn.github.io/mipad-dp-touch/settings.html#general) | 登录时启动、启用输入桥接、保持唤醒、断开时锁屏、检查更新 |
+| [外观](https://inyvn.github.io/mipad-dp-touch/settings.html#appearance) | 跟随系统，或固定为浅色、深色 |
+| [显示器](https://inyvn.github.io/mipad-dp-touch/settings.html#display) | 分辨率、HiDPI、刷新率、笔的光标基准屏、设备位置修正 |
+| [手指触控](https://inyvn.github.io/mipad-dp-touch/settings.html#touch) | 自动选择、原生触控、兼容模拟、接收手指触控、系统触控手势 |
+| [触控笔](https://inyvn.github.io/mipad-dp-touch/settings.html#pen-input) | 导航交互、专业笔模式、手势绑定、滚动方向和速度 |
+| [悬浮键盘](https://inyvn.github.io/mipad-dp-touch/settings.html#keyboard) | 平滑滚动、触控板手势列表和操作演示 |
+| [权限](https://inyvn.github.io/mipad-dp-touch/settings.html#permissions) | 检查辅助功能和输入监控，授权后重新检测 |
+| [诊断](https://inyvn.github.io/mipad-dp-touch/settings.html#bridge) | 触控可视化、详细日志、高级选项和启动引导 |
 
-「显示器」中，点击屏幕排列图上的在线屏幕即可选择笔的光标基准屏，也可选「自动」或用右侧菜单选择。分辨率点「更改…」，在面板中选择档位后点「应用」。
+**想让笔落在平板上？** 在「显示器」里点排列图中的平板，或用旁边的菜单选择。点「自动」可恢复跟随光标。要调整画面大小，点「更改分辨率…」，选好档位后点「应用」。
 
 菜单栏提供桥接开关、显示缩放、光标基准屏、设置、日志和更新入口。菜单与窗口共用配置，设置保存在 `~/Library/Application Support/MipadDPTouch/config.json`。
 
 ## 更新与卸载
 
-菜单栏「检查更新…」和高级选项中的「立即检查更新」可检查新版本。有更新时点「下载并安装」，App 会下载、校验 SHA256、替换并重新打开。「高级选项 → 自动检查更新」控制自动检查。
+在菜单栏选择「检查更新…」，或进入「设置 → 通用」点「检查更新」。有更新时点「下载并安装」，App 会下载、校验 SHA-256、替换并重新打开。通用设置中还可以关闭「自动检查更新」。
 
 卸载 Mac App 时，退出 App，再从「应用程序」删除。平板模块通过平板的模块管理器卸载，详见[平板侧说明](tablet/README.md#卸载)。
 
@@ -212,7 +191,7 @@ cd mipad-dp-touch
 - [INSTALL.md](INSTALL.md)：安装、权限授权与卸载说明。
 - [平板侧说明](tablet/README.md)：模块安装、热重启与卸载说明。
 - [CHANGELOG.md](CHANGELOG.md)：版本更新记录。
-- [官网](https://inyvn.github.io/mipad-dp-touch/)：操作教程。
+- [操作教程](https://inyvn.github.io/mipad-dp-touch/tutorial.html) · [配置图解](https://inyvn.github.io/mipad-dp-touch/settings.html) · [常见问题](https://inyvn.github.io/mipad-dp-touch/faq.html) · [隐私与卸载](https://inyvn.github.io/mipad-dp-touch/settings.html#privacy)
 
 ## 交流
 
