@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check the local static site, including relative assets and fragments, without a server."""
+import hashlib
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import re
@@ -27,7 +29,7 @@ class Page(HTMLParser):
             assert 'alt' in values, (self.file, 'missing alt', values.get('src'))
         if tag == 'video':
             assert values.get('preload') == 'none' and not values.get('src'), self.file
-        for name in ('href', 'src', 'data-src', 'poster', 'data-poster'):
+        for name in ('href', 'src', 'data-src', 'poster', 'data-poster', 'data-dark'):
             if name in values:
                 self.links.append(values[name])
         for name in ('aria-controls', 'aria-labelledby', 'for'):
@@ -37,6 +39,40 @@ class Page(HTMLParser):
                 self.links.append(source.strip().split()[0])
         if values.get('property') == 'og:image':
             self.links.append(Path(urlsplit(values['content']).path).relative_to('/mipad-dp-touch').as_posix())
+
+
+def check_screens(guide):
+    """Guard against missing sections, stale images and mismatched README links."""
+    readme = Page(DOCS.parent / 'README.md')
+    links = re.findall(r'https://inyvn\.github\.io/mipad-dp-touch/settings\.html#([\w-]+)',
+                       readme.file.read_text(encoding='utf-8'))
+    required = {'device', 'extensions', 'general', 'appearance', 'display', 'touch',
+                'pen-input', 'keyboard', 'permissions', 'bridge', 'privacy'}
+    assert required <= set(links) <= guide.ids, (required - set(links), set(links) - guide.ids)
+
+    assets = DOCS / 'assets'
+    manifest = json.loads((assets / 'settings-manifest.json').read_text(encoding='utf-8'))
+    assert (DOCS.parent / manifest['renderer']).is_file()
+    expected = {'overview', 'plugins', 'general', 'appearance', 'display', 'touch',
+                'gestures', 'professional', 'keyboard', 'permissions', 'runtime'}
+    seen = set()
+    for row in manifest['images']:
+        key = row['page'], row['theme']
+        assert key not in seen, key
+        seen.add(key)
+        file = row['file']
+        data = (assets / file).read_bytes()
+        assert len(data) == row['bytes'] and hashlib.sha256(data).hexdigest() == row['sha256'], file
+        assert data[8:12] == b'WEBP' and row['dimensions'] == [1960, 1456], file
+        assert f'docs/assets/{file}' in readme.links, ('README', file)
+        if key[0] in expected:
+            assert f'assets/{file}' in guide.links, ('settings.html', file)
+    for page in expected | {name for name, _ in seen}:
+        assert (page, 'light') in seen and (page, 'dark') in seen, page
+    for path in readme.links:
+        if path.startswith('docs/'):
+            assert (DOCS.parent / urlsplit(path).path).is_file(), path
+    print(f'PASS: {len(seen)} guide and README screenshots, hashes and section links')
 
 
 def check():
@@ -57,9 +93,11 @@ def check():
             if url.fragment and dest in pages:
                 assert unquote(url.fragment) in pages[dest].ids, (file, href)
             total += 1
-    for name in re.findall(r'url\(["\x27]?([^"\x27)]+)', (DOCS/'site.css').read_text(encoding='utf-8')):
-        if not name.startswith('data:'):
-            assert (DOCS/name).is_file(), name
+    for css in DOCS.glob('*.css'):
+        for name in re.findall(r'url\(["\x27]?([^"\x27)]+)', css.read_text(encoding='utf-8')):
+            if not name.startswith('data:'):
+                assert (DOCS/name).is_file(), name
+    check_screens(pages[DOCS / 'settings.html'])
     print(f'PASS: {len(pages)} pages, {total} local links, labels, assets and anchors')
 
 
