@@ -25,6 +25,8 @@ GUI 是"我改我看不见"的东西, 所以布局给了离线质检: ``check_la
 import os
 
 import Quartz  # Register CGColorRef and CALayer metadata before AppKit builds any views.
+import dptouch_motion as MOTION
+import dptouch_navigation as NAV
 import dptouch_preferences as PR
 import dptouch_settings_art as ART
 import dptouch_display_ui as DISPLAY_UI
@@ -448,10 +450,7 @@ def _line_view(rect):
 
 def reduce_motion():
     """系统「减弱动态效果」开关。开了就不做动画 (golden-gate 的硬要求)。"""
-    try:
-        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
-    except Exception:
-        return False
+    return MOTION.reduce_motion()
 
 
 import hid_bridge as HB
@@ -506,7 +505,7 @@ def _icon(name, size=NAV_ICON, weight=0.0, color=None):
 class _NavButton(NSButton):
     """侧栏导航项: 图标 + 文字 (+ 徽标由调用方另放)。
 
-    悬停浅底、选中灰底 —— 都自己画 (设计稿的 .nav button:hover/.active)。
+    悬停态由按钮绘制，选中底色在按钮下方独立移动。
     用 NSButton 而不是裸 NSView: 点击/目标/动作、首击、键盘可达全是现成的。
     """
     key = ""
@@ -526,37 +525,30 @@ class _NavButton(NSButton):
                                                                     self, None))
         objc.super(_NavButton, self).updateTrackingAreas()
 
+    def isAccessibilitySelected(self):
+        return bool(self.state())
+
     def mouseEntered_(self, ev):
+        if not self.state() and not self._hover:
+            NAV.dissolve(self)
         self._hover = True
         self.setNeedsDisplay_(True)
 
     def mouseExited_(self, ev):
+        if not self.state() and self._hover:
+            NAV.dissolve(self)
         self._hover = False
         self.setNeedsDisplay_(True)
 
     def drawRect_(self, rect):
         r = 9.0 if self.tab else 11.0
         path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r)
-        if self.tab:
-            # 顶部目的地: 选中 = 白底浮起, 未选中融进灰色轨道 (设计稿的分段控件)
-            if self.state():
-                (rgba(.32, .32, .34) if _is_dark() else NSColor.whiteColor()).set()
-                path.fill()
-                _line().set()
-                path.setLineWidth_(1.0)
-                path.stroke()
-            elif self._hover:
-                _color("labelColor").colorWithAlphaComponent_(0.05).set()
-                path.fill()
-        elif self.state():
-            if self.sidebar:
-                ART.wash(ART.tint(self.key), .15 if _is_dark() else .094).set()
-            else:
-                brand_color(0.13 if _is_dark() else 0.10).set()
+        if self.state() and not (self.tab or self.sidebar):
+            brand_color(0.13 if _is_dark() else 0.10).setFill()
             path.fill()
-        elif self._hover:
-            _color("labelColor").colorWithAlphaComponent_(0.05).set()
-            NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), r, r).fill()
+        elif self._hover and not self.state():
+            _color("labelColor").colorWithAlphaComponent_(0.05).setFill()
+            path.fill()
         objc.super(_NavButton, self).drawRect_(rect)
 
 
@@ -568,7 +560,7 @@ class _FilterButton(NSButton):
 
     def drawRect_(self, rect):
         w, h = self.bounds().size
-        if self.state() or self.isHighlighted():
+        if self.isHighlighted() and not self.state():
             ART.fill(ART.wash(ART.tint("brand"), .14 if _is_dark() else .09), 0, 0, w, h, 10)
         ART.text(self.title(), 0, (h-18)/2, w, 13,
                  ART.tint("brand") if self.state() else _color("secondaryLabelColor"),
@@ -690,7 +682,28 @@ class _Switch(NSButton):
             self.setButtonType_(_BTN_SWITCH)
             self.setBordered_(False)
             self.setTitle_("")
+            size = self.bounds().size.height
+            thumb = NAV.MDPSwitchThumb.alloc().initWithFrame_(NSMakeRect(0, 0, size, size))
+            thumb.setWantsLayer_(True)
+            thumb.setAccessibilityElement_(False)
+            self.addSubview_(thumb)
+            self.thumb = thumb
         return self
+
+    def setState_(self, state):
+        objc.super(_Switch, self).setState_(state)
+        if hasattr(self, "thumb"):
+            self.thumb.sync()
+
+    def setEnabled_(self, enabled):
+        objc.super(_Switch, self).setEnabled_(enabled)
+        if hasattr(self, "thumb"):
+            self.thumb.setNeedsDisplay_(True)
+
+    def sendAction_to_(self, action, target):
+        # A native click changes the NSButtonCell before it sends the action.
+        self.thumb.sync()
+        return objc.super(_Switch, self).sendAction_to_(action, target)
 
     def acceptsFirstMouse_(self, event):
         return True
@@ -704,9 +717,6 @@ class _Switch(NSButton):
         ART.fill(track, 0, 0, w, h, h/2)
         if self.isHighlighted() and self.isEnabled():
             ART.fill(ART.rgb(0, .10), 0, 0, w, h, h/2)
-        cx = w-h/2 if on else h/2
-        ART.dot(ART.rgb(0, .08), cx, h/2+.5, h/2-1.3)
-        ART.dot(ART.rgb(0xFFFFFF, 1 if self.isEnabled() else .64), cx, h/2, h/2-2)
 
 
 class _IconButton(NSButton):
@@ -1327,9 +1337,11 @@ def _ident(v):
 
 
 def _layout_views(root):
-    """Flatten only our material host, not composite controls or AppKit internals."""
+    """Audit app-owned containers without descending into AppKit internals."""
     for child in root.subviews():
-        if _ident(child) == "navigation-material":
+        if _ident(child) in ("page-deck", "page-viewport", "settings-sidebar"):
+            yield from _layout_views(child)
+        elif _ident(child) == "navigation-material":
             content = child.contentView() if child.respondsToSelector_("contentView") else child
             yield from content.subviews()
         else:
@@ -1728,20 +1740,22 @@ class SettingsWindow(_Pane):
         self.win.setBackgroundColor_(NSColor.windowBackgroundColor())
         self.win.setTitlebarAppearsTransparent_(False)
         self.win.setReleasedWhenClosed_(False)   # 关掉不销毁: 下次还能开
+        NAV.observe(self)
         self.win.center()
         self._layout()
         # 高级选项窗口: 独立小窗。内容全在主窗口这类里算 frame 会牵动整页重排,
         # 而且「高级」本来就该离常用开关远一点。
         self.adv = AdvancedWindow.alloc().initWithOwner_(self)
 
+    def stopNavigation_(self, notification):
+        NAV.stop(self.win.contentView(), recursive=True)
+        if "guide_pad" in self.c:
+            self.c["guide_pad"].stop()
+            self.c["guide_replay"].setHidden_(reduce_motion())
+
     @objc.python_method
     def _relayout(self, animate=True):
-        """按当前状态重建内容并调整窗口高度。
-
-        清空 contentView 重建, 再按实际用到的尺寸改窗口高度 —— 顶边留在原处,
-        不然改高度窗口会往上长 (用户会觉得"跳了一下")。
-        高度真变了就做 0.22s 的动画 + 内容淡入 (减弱动态效果开着时直接切)。
-        """
+        """Rebuild native controls immediately. Only user navigation moves the page."""
         if self._onboarding is not None and self._onboarding.intro_busy():
             return          # 品牌动画在播: 重建会把动画打断并直接跳到终态
         v = self.win.contentView()
@@ -1759,125 +1773,146 @@ class SettingsWindow(_Pane):
             visible = old_scroll.contentView().bounds()
             self._market_offset = max(0.0, old_scroll.documentView().bounds().size.height
                                       - visible.size.height - visible.origin.y)
-        for sub in list(v.subviews()):
-            try:
-                sub.removeFromSuperview()
-            except Exception:
-                pass
-        self.c = {}
-        self._layout()
-        try:
+        change = NAV.begin(self, animate)
+        if change:
+            self._mount_page()
+        else:
+            v.setSubviews_([])
+            self.c = {}
+            self._layout()
+        # Our window has a fixed content size. Don't force an intermediate
+        # display pass while new views still contain placeholder labels.
+        if abs(v.bounds().size.height-self._H) > .5:
             f = self.win.frame()
-            old_h = self.win.contentRectForFrameRect_(f).size.height
-            new_h = self._H
-            # 顶边不动: 高度差补回原点的 y
-            target = NSMakeRect(f.origin.x, f.origin.y + (old_h - new_h),
-                                f.size.width, f.size.height + (new_h - old_h))
-            if animate and abs(new_h - old_h) > 0.5 and not reduce_motion():
-                from AppKit import NSAnimationContext
-                v.setWantsLayer_(True)
-                v.setAlphaValue_(0.0)        # 先隐形, 免得看见文字在跳
-                NSAnimationContext.beginGrouping()
-                ctx = NSAnimationContext.currentContext()
-                ctx.setDuration_(0.22)
-                try:
-                    from Quartz import CAMediaTimingFunction
-                    ctx.setTimingFunction_(
-                        CAMediaTimingFunction.functionWithName_("easeOut"))
-                except Exception:
-                    pass
-                ctx.setCompletionHandler_(lambda: v.setAlphaValue_(1.0))
-                self.win.animator().setFrame_display_(target, True)
-                v.animator().setAlphaValue_(1.0)
-                NSAnimationContext.endGrouping()
-            else:
-                self.win.setFrame_display_(target, True)
-                v.setAlphaValue_(1.0)
-        except Exception as e:
-            try:
-                self.app.log("重排后改窗口高度失败: %r" % (e,))
-            except Exception:
-                pass
+            delta = self._H-v.bounds().size.height
+            self.win.setFrame_display_(NSMakeRect(f.origin.x, f.origin.y-delta,
+                                                   f.size.width, f.size.height+delta), False)
         # ★重排完接着用**同一份状态**刷新: 这里若不带 st, 刷新会再去问一次引擎, 而引擎的
         #   真实状态可能和刚喂进来的不一致 (无头自检喂假状态时必现) —— 于是"权限完成态变了"
         #   再次成立, 又翻回上一版, 来回重排 (实测: 权限就绪那一版永远排不出来)。
         self.refresh(self._last_st or None, force=True)
+        if change is not None and change.host == self._page_viewport:
+            change.finish(self)
 
     @objc.python_method
     def _layout(self):
-        """外壳 + 当前页。侧栏常驻, 只有激活的那一页进视图树。
-
-        ★只加激活页: 四页叠在一起的话布局自检会把它们判成互相重叠 (隐藏视图也有 frame)。
-        切页 = 整窗重建 (_relayout), 和权限态切换走同一条路。
-        """
+        """Create the shell once per appearance. Navigation replaces its page only."""
         v = self.win.contentView()
         self._H = H
+        self._rendered_page = self._page_viewport = self._side_host = None
+        self._fixed_controls = self._side_controls = None
         if self._onboarding is not None:
-            # 引导覆盖整个应用窗口：不再画侧栏/内容区/状态条
             self._onboarding.render(v, W, H)
             return True
-        self._laid_perm_done = self._perms_done()
         self._nav_reduced = _reduce_transparency()
         self._nav_material = "plain"
-        setting = top_destination(self.page) == "settings"
         v.addSubview_(_fill_view(self._r(0, 0, W, H), _page_bg(), ident="line"))
         bottom = H - STRIP_H
-        if setting:
-            # 侧栏的白色一直延伸到窗口顶, 把 logo 也托在同一块底色上 (设计稿的一体化窗面)
-            v.addSubview_(_fill_view(self._r(0, 0, 208.0, bottom), _card_bg(), ident="line"))
-            v.addSubview_(_line_view(self._r(208.0, 0, 1, bottom)))
+        deck = NAV.container(v, self._r(0, 0, W, bottom), "page-deck")
+        self._page_viewport = NAV.container(deck, self._r(0, TOPBAR_H, W, bottom-TOPBAR_H),
+                                            "page-viewport")
         self._toolbar(v)
-        if setting:
-            self._sidebar(v, TOPBAR_H, bottom - TOPBAR_H)
-        self._page(v, TOPBAR_H, bottom - TOPBAR_H)
         v.addSubview_(_line_view(self._r(0, bottom, W, 1)))
         v.addSubview_(_label("v%s · MIT License" % self.version, self._r(34, bottom + 11, 220, 16),
                              size=11, dim=True))
         self._nav_button(v, "help_diagnostics", "runtime", "questionmark.circle", "帮助与诊断",
                          W - 156, bottom + 4, 124, 28)
+        self._fixed_controls = dict(self.c)
+        self._mount_page()
         return True
+
+    @objc.python_method
+    def _mount_page(self):
+        """Keep the top bar and sidebar alive, including first responder and tracking areas."""
+        pane = self._page_viewport
+        deck = pane.superview()
+        self.c = dict(self._fixed_controls)
+        self._laid_perm_done = self._perms_done()
+        self._rendered_page = (self.page, bool(getattr(self, "_quick_active", False)))
+        active = top_destination(self.page)
+        for key, _, _ in TOP_TABS:
+            button = self.c["tab_"+key]
+            if bool(button.state()) != (key == active):
+                self._mark_navigation(button, key == active)
+        self.c["tab_selection"].setFrame_(self.c["tab_"+active].frame())
+        bottom = H-STRIP_H
+        if active == "settings":
+            if self._side_host is None:
+                # Leave one point for the native separator's antialiased edge.
+                side = NAV.container(deck, self._r(0, 0, 210, bottom), "settings-sidebar")
+                self._side_host = side
+                side.addSubview_(_fill_view(self._r(0, 0, 208., bottom), _card_bg(), ident="line"))
+                side.addSubview_(_line_view(self._r(208., 0, 1, bottom)))
+                self._sidebar(side, TOPBAR_H, bottom-TOPBAR_H)
+                self._side_controls = {k: b for k, b in self.c.items() if k not in self._fixed_controls}
+            else:
+                if self._side_host.superview() is None:
+                    deck.addSubview_(self._side_host)
+                self.c.update(self._side_controls)
+                for key, button in self._side_controls.items():
+                    if key.startswith("nav_") and bool(button.state()) != (button.key == self.page):
+                        self._mark_navigation(button, button.key == self.page)
+                selected, mark = self.c.get("nav_"+self.page), self.c.get("side_selection")
+                if selected is not None and mark is not None:
+                    mark.tint_key = self.page
+                    mark.setFrame_(selected.frame())
+                    mark.setNeedsDisplay_(True)
+        elif self._side_host is not None and self._side_host.superview() is not None:
+            NAV.stop(self._side_host, recursive=True)
+            self._side_host.removeFromSuperview()
+        self._page(pane, TOPBAR_H, bottom-TOPBAR_H)
+
+    @objc.python_method
+    def _mark_navigation(self, button, selected):
+        NAV.stop(button)
+        button.setState_(int(selected))
+        w, h = button.bounds().size
+        label = button.caption_view
+        if button.tab:
+            label.setFont_(NSFont.boldSystemFontOfSize_(13.) if selected else NSFont.systemFontOfSize_(13.))
+            width = self._text_width(str(label.stringValue()), 13., selected)
+            x = max(8., (w-23-width)/2)
+            label.setFrame_(NSMakeRect(x+23, (h-19)/2, width+4, 19))
+            if button.glyph is not None:
+                button.glyph.setFrameOrigin_((x, (h-16)/2))
+                button.glyph.setContentTintColor_(brand_color() if selected else _color("secondaryLabelColor"))
+        elif button.sidebar:
+            label.setFont_(NSFont.systemFontOfSize_weight_(13.5, .32 if selected else .06))
+            if button.glyph is not None:
+                button.glyph.setHidden_(not selected)
+        button.setNeedsDisplay_(True)
 
     @objc.python_method
     def _nav_button(self, v, control, key, symbol, title, x, y, w, h, selected=False, shortcut=None):
         btn = _NavButton.alloc().initWithFrame_(self._r(x, y, w, h))
         btn.key = key
+        btn.tab = control.startswith("tab_")
+        btn.sidebar = control.startswith("nav_")
         btn.setTitle_("")
         btn.setBordered_(False)
-        btn.setState_(int(selected))
         btn.setAccessibilityLabel_(title)
         btn.setTarget_(self)
         btn.setAction_("onNav:")
         if shortcut:
             btn.setKeyEquivalent_(shortcut)
             btn.setKeyEquivalentModifierMask_(1 << 20)
-        btn.tab = control.startswith("tab_")
-        btn.sidebar = control.startswith("nav_")
         if btn.sidebar:
-            btn.setAccessibilitySelected_(bool(selected))
-        tint = brand_color() if selected else _color("secondaryLabelColor")
-        label = _label(title, NSMakeRect(35, (h - 19) / 2, w - 38, 19),
-                       size=13, bold=selected)
-        if btn.tab:                     # 顶部三段: 图标 + 文字整体居中
-            text_w = self._text_width(title, 13.0, selected) if hasattr(self, "_text_width") else 40.0
-            start = max(8.0, (w - (16 + 7 + text_w)) / 2.0)
-            label.setFrame_(NSMakeRect(start + 23, (h - 19) / 2, text_w + 4, 19))
-            icon_x = start
+            ART.tile(btn, NSMakeRect(10, (h-26)/2, 26, 26), symbol, key, 17)
+            rect = NSMakeRect(43, (h-20)/2, w-65, 20)
+            btn.glyph = _icon("chevron.right", 10, .35, ART.tint(key))
+            if btn.glyph is not None:
+                btn.glyph.setFrameOrigin_((w-21, (h-10)/2))
         else:
-            icon_x = 11
-        if btn.sidebar:
-            ART.tile(btn, NSMakeRect(10, (h - 26) / 2, 26, 26), symbol, key, 17)
-            label.setFrame_(NSMakeRect(43, (h - 20) / 2, w - 65, 20))
-            label.setFont_(NSFont.systemFontOfSize_weight_(13.5, .32 if selected else .06))
-            if selected:
-                arrow = _icon("chevron.right", 10, .35, ART.tint(key))
-                if arrow is not None:
-                    arrow.setFrameOrigin_((w - 21, (h - 10) / 2))
-                    btn.addSubview_(arrow)
-        ic = None if btn.sidebar else _icon(symbol, 16, 0, tint)
-        if ic is not None:
-            ic.setFrame_(NSMakeRect(icon_x, (h - 16) / 2, 16, 16))
-            btn.addSubview_(ic)
-        btn.addSubview_(label)
+            rect = NSMakeRect(35, (h-19)/2, w-38, 19)
+            btn.glyph = _icon(symbol, 16)
+            if btn.glyph is not None:
+                btn.glyph.setFrameOrigin_((11, (h-16)/2))
+        btn.caption_view = _label(title, rect, size=13, bold=selected)
+        if btn.glyph is not None:
+            btn.addSubview_(btn.glyph)
+        btn.addSubview_(btn.caption_view)
+        if btn.tab or btn.sidebar:
+            self._mark_navigation(btn, selected)
         v.addSubview_(btn)
         self.c[control] = btn
         return btn
@@ -1901,6 +1936,7 @@ class SettingsWindow(_Pane):
         for i, (key, icon, title) in enumerate(TOP_TABS):
             self._nav_button(v, "tab_" + key, "tab:" + key, icon, title,
                              tx + i * tab_w, 11, tab_w, 32, active == key, str(i + 1))
+        self.c["tab_selection"] = NAV.marker(v, self.c["tab_"+active], self.c["tab_device"], "tab")
         self.c["toolbar_status"] = _label("", self._r(W - 238, 17, 164, 20),
                                             size=12, dim=True, right=True)
         v.addSubview_(self.c["toolbar_status"])
@@ -1929,6 +1965,9 @@ class SettingsWindow(_Pane):
                 self._nav_button(v, "nav_" + key, key, icon, label, 12, y, edge - 24, 40, self.page == key)
                 y += 43
             y += 17
+        selected = self.c.get("nav_"+self.page)
+        if selected is not None:
+            self.c["side_selection"] = NAV.marker(v, selected, self.c["nav_general"], "side")
 
     @objc.python_method
     def _page(self, v, y0, h):
@@ -2361,6 +2400,8 @@ class SettingsWindow(_Pane):
             button.setTag_(i)
             v.addSubview_(button)
             self.c["extension_filter_%d" % i] = button
+        self.c["filter_selection"] = NAV.marker(v, self.c["extension_filter_%d" % active],
+                                                 self.c["extension_filter_0"], "filter")
         search = NSSearchField.alloc().initWithFrame_(self._r(x+w-223, y+1, 223, 29))
         search.setPlaceholderString_("搜索扩展")
         search.setAccessibilityLabel_("在当前分类搜索扩展")
@@ -2406,6 +2447,7 @@ class SettingsWindow(_Pane):
     def onExtensionSearch_(self, sender):
         if sender == self.c.get("extension_search"):
             self._extension_query = str(sender.stringValue())
+            NAV.stop(self.c.get("market_scroll"))
             self._refresh_gallery()
 
     def onClearExtensionSearch_(self, sender):
@@ -2898,22 +2940,36 @@ class SettingsWindow(_Pane):
         PR.on_general(self, sender)
 
     def onPrefsAppearance_(self, sender):
+        if getattr(sender, "art", None) != self.app.cfg.get("appearance", "system"):
+            NAV.dissolve(self.win.contentView(), .18)
         PR.on_appearance(self, sender)
 
     def onPrefsPermission_(self, sender):
         PR.on_permission(self, sender)
 
     def onPrefsPenMode_(self, sender):
+        previous = self.app.cfg.get("pro_pen") is True
         PR.on_pen_mode(self, sender)
+        if previous != (self.app.cfg.get("pro_pen") is True):
+            NAV.settle([self.c.get("prefs_pen_hint"), self.c.get("pen_pad")])
 
     def onExtensionFilter_(self, sender):
-        if sender.tag() != getattr(self, "_extension_filter", 0):
-            self._extension_filter = sender.tag()
+        old, new = getattr(self, "_extension_filter", 0), int(sender.tag())
+        if new in range(3) and new != old and "market_scroll" in self.c:
+            mark = self.c["filter_selection"]
+            origin = NAV.current(mark)
+            self._extension_filter = new
             for index in range(3):
                 control = self.c["extension_filter_%d" % index]
                 control.setState_(int(index == self._extension_filter))
                 control.setAccessibilitySelected_(index == self._extension_filter)
                 control.setNeedsDisplay_(True)
+            mark.setFrame_(self.c["extension_filter_%d" % new].frame())
+            if NAV.enabled(mark):
+                NAV.travel(mark, origin)
+            else:
+                NAV.stop(mark)
+            NAV.section(self.c["market_scroll"], old, new)
             self._refresh_gallery()
 
     def onNav_(self, sender):
@@ -2929,13 +2985,14 @@ class SettingsWindow(_Pane):
             if top_destination(key) == "settings":
                 self._settings_page = key
             self.page = key
-            self._relayout(animate=False)
+            self._relayout(animate=True)
 
     def onTheme_(self, sender):
         """浅色 / 深色外观切换 (设计稿右上角那颗月亮)。"""
         from AppKit import NSApp, NSAppearance
         try:
             dark = "Dark" in str(NSApp.effectiveAppearance().name())
+            NAV.dissolve(self.win.contentView(), .18)
             self.app.set_appearance_mode("light" if dark else "dark")
             self.toast("已切换为%s外观" % ("浅色" if dark else "深色"))
         except Exception as e:
@@ -3004,6 +3061,7 @@ class SettingsWindow(_Pane):
     def show(self):
         if self.win is None:
             return False
+        was_visible = self.win.isVisible() and not self.win.isMiniaturized()
         try:
             self._focus_left = 6            # 头几拍接着抢(菜单刚收起时激活会被忽略)
             self._activate()
@@ -3014,32 +3072,9 @@ class SettingsWindow(_Pane):
             self.app.log("打开设置窗口失败: %r" % (e,))
             return False
         self.refresh(force=True)
-        self._fade_in()
+        if not was_visible and NAV.enabled(self.win.contentView()):
+            NAV.enter(self.win.contentView(), duration=.18, opacity=.36)
         return True
-
-    @objc.python_method
-    def _fade_in(self):
-        """窗口出现时淡入 0.18s (减弱动态效果开着就直接显示)。"""
-        if reduce_motion():
-            return
-        try:
-            from AppKit import NSAnimationContext
-            v = self.win.contentView()
-            v.setWantsLayer_(True)
-            v.setAlphaValue_(0.0)
-            NSAnimationContext.beginGrouping()
-            ctx = NSAnimationContext.currentContext()
-            ctx.setDuration_(0.18)
-            try:
-                from Quartz import CAMediaTimingFunction
-                ctx.setTimingFunction_(CAMediaTimingFunction.functionWithName_("easeOut"))
-            except Exception:
-                pass
-            ctx.setCompletionHandler_(lambda: v.setAlphaValue_(1.0))
-            v.animator().setAlphaValue_(1.0)
-            NSAnimationContext.endGrouping()
-        except Exception:
-            pass
 
     @objc.python_method
     def _pulse_dot(self, on):
@@ -3839,7 +3874,11 @@ class SettingsWindow(_Pane):
         self.refresh(force=True)
 
     def onShowGesture_(self, sender):
-        GUIDE.select(self, int(sender.tag()))
+        previous, selected = getattr(self, "_guide_index", 0), int(sender.tag())
+        GUIDE.select(self, selected)
+        if previous != selected:
+            NAV.settle([self.c.get("guide_title"), self.c.get("guide_detail")],
+                       dy=-5 if selected > previous else 5)
 
     def onReplayGesture_(self, sender):
         GUIDE.select(self, getattr(self, "_guide_index", 0))
