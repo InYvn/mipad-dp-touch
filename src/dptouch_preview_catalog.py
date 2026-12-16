@@ -2,30 +2,30 @@
 PREVIEWS = [
     {
         "access": "按需列出运行中的应用。通过辅助功能记录或移动普通窗口。投送时可还原应用唯一的最小化窗口，撤回时重新最小化。工作区仅在本机保存应用名称、标识和相对位置。不读取窗口标题或文档内容。",
-        "asset": "touchport-plugin-0.3.1.zip",
+        "asset": "touchport-plugin-0.3.2.zip",
         "blurb": "在双屏示意图上拖动分区和分隔线，安排最多四个应用。可先离线设计，接线后应用，拔线前收回。",
         "brand": "TouchPort",
         "entry": "touchport_plugin",
         "files": {
-            "plugin.json": "1439e2b0e3c9ea75f51f2058dc966879ef134c3c95de856426d4f8e2a61e765b",
-            "touchport_plugin/__init__.py": "b650057ee24f9a56c8ae18289daade749df26c03b919f1fb68bceb68e68e119e",
+            "plugin.json": "d3c4700aa6df016123af2c9cd948100ae9bd78fce80a433557b62198e425399f",
+            "touchport_plugin/__init__.py": "1067b177ff80363b41ea74fe0d03e2e52a88c65382831679575b8271c34c8064",
             "touchport_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchport_plugin/designer.py": "e6b3f53f4d577faaf23c4cff2dffebc17194762c9c309b0a8bb7f28802731204",
-            "touchport_plugin/layout.py": "9e40d704fe97da6b7a5eca9a9978ef7e9ede07e19c2a08a7fbcf7b5162af4411",
+            "touchport_plugin/layout.py": "1217856bfa9d19c66c82870f6b245ad655bd2f4fd90f8ffe6392597a1e47fb8d",
             "touchport_plugin/library.py": "ac7039da08836c4bd0e0dbafb32e513a24cf2b8a54c9a0ee2154bde34400aa14",
             "touchport_plugin/studio_view.py": "8a6c2732ec653fcca5ceb5b3a61b429d401ddf3edc9671f8e42be8b450e1d033",
-            "touchport_plugin/window.py": "2a836102ed918af8dd43d114d98f6f2d249053bebe54bbdfc3bbfb87a3656403",
+            "touchport_plugin/window.py": "68a23df62e79602fb7ccddbd3f6545a610699e7f499e59c8856c4d2b2c0c23cf",
             "touchport_plugin/workspace.py": "ef1eaf2cc022711eda703214720ecd875000791609af84e4951288554dcd2eb1",
             "touchport_plugin/workspace_view.py": "74832ebbfe45ae234dd858f40dfec3894079748392a6c7fc5cca681de9d69fff"
         },
         "id": "touchport",
         "min_host": "2.4.1",
         "name": "窗口投送",
-        "sha256": "f4481cd544bf2efdfe89b33da924f9c507fe6fcb336787b61cc378421b132c6e",
-        "size": 109717,
+        "sha256": "3c98b5b82e24e1716a9594b7a2b4bb2c611ec3b887a19c8c7475799ee1469df0",
+        "size": 116655,
         "source": "preview",
         "symbol": "rectangle.on.rectangle",
-        "version": "0.3.1"
+        "version": "0.3.2"
     },
     {
         "access": "只覆盖平板可用画面。可保存全部笔迹或导出透明 PNG。取字只处理选中的画笔笔迹。主动复制时写入本机剪贴板。不截屏。",

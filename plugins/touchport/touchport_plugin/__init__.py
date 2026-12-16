@@ -13,7 +13,7 @@ from . import studio_view as Studio
 from .library import Library
 
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 WIDTH, HEIGHT = 430, 306
 ACCENT = 0x2768DE
 LABELS = ("原尺寸", "铺满", "左半屏", "右半屏", "上半屏", "下半屏")

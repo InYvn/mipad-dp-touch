@@ -105,6 +105,23 @@ def pair_placement(layout,target,mode):
     return split(work,vertical=vertical,lead=mode=="lead")
 
 
+def fitted_split(wanted, axis, limits):
+    """Keep the requested divider as close as possible, then give up the gutter."""
+    a, b = map(list, wanted)
+    origin = axis - 2
+    extent = b[origin] + b[axis] - a[origin]
+    floor = 180 if axis == 3 else 280
+    low, high = (max(floor, math.ceil(n)) for n in limits)
+    if low + high > extent:
+        raise Refused("高度不足，请试「左右对半」。" if axis == 3 else
+                      "宽度不足，请试「上下对半」。")
+    gap = min(8, extent - low - high)
+    a[axis] = max(low, min(a[axis], extent - gap - high))
+    b[origin] = a[origin] + a[axis] + gap
+    b[axis] = extent - gap - a[axis]
+    return tuple(a), tuple(b)
+
+
 def measured(window,layout):
     frame = geometry(window.read())
     if not any(x < frame[0]+frame[2] and frame[0] < x+w and
@@ -116,6 +133,20 @@ def measured(window,layout):
 
 def equal(a, b):
     return len(a) == len(b) and all(abs(x-y) <= 1 for x, y in zip(a, b))
+
+
+def _clamped_axes(previous, requested, actual):
+    """Only a shrink at a fixed origin can reveal a minimum window size."""
+    if not equal(previous[:2], requested[:2]) or not equal(actual[:2], previous[:2]):
+        return ()
+    axes = []
+    for i in (2, 3):
+        if abs(actual[i] - requested[i]) <= 1:
+            continue
+        if not requested[i] + 1 < actual[i] <= previous[i]:
+            return ()
+        axes.append(i)
+    return tuple(axes)
 
 
 def _next(current, wanted):
@@ -140,6 +171,12 @@ class Record:
     before_minimized: bool = False
     after_minimized: bool = False
 
+    def confirmed_frame(self):
+        frame = geometry(self.window.read())
+        if equal(frame, self.after) and self.window.minimized() == self.after_minimized:
+            return frame
+        return None
+
 
 class Move:
     """Finite write/read/rollback state machine, advanced on the AppKit thread."""
@@ -159,6 +196,9 @@ class Move:
         self.deadline = 0.
         self.count = 0
         self.record = None
+        self.paired = self.accepted = self.retried_position = False
+        self.sample = None
+        self.limited = ()
         toggle = before_minimized != wanted_minimized
         if equal(before, wanted) and not toggle:
             raise Refused("窗口已经在目标位置。")
@@ -198,6 +238,24 @@ class Move:
             self.wanted = self.before
             self.wanted_minimized = self.before_minimized
 
+    def _size_limit(self, actual, frame, now):
+        # Never classify a rejected/timed-out write, a drag, or a transient
+        # animation frame as an app-imposed minimum. A second click at the
+        # minimum can leave the frame completely unchanged.
+        axes = _clamped_axes(self.last, frame, actual)
+        if not axes:
+            self.sample = None
+            return False
+        if self.sample is None or self.sample[0] != actual:
+            self.sample = actual, now
+        if now < self.deadline or now - self.sample[1] < .18:
+            return False
+        self.limited = axes
+        self.record = Record(self.window, self.before, actual, self.layout,
+                             self.before_minimized, False)
+        self.finish("窗口尺寸受限。")
+        return True
+
     def step(self, layout, now):
         if self.done:
             return
@@ -213,10 +271,20 @@ class Move:
                 frame, state = self.awaiting
                 if equal(actual, frame) and minimized == state:
                     self.last, self.last_minimized, self.awaiting = actual, minimized, None
+                elif (self.paired and self.accepted and not self.rolling
+                      and not (state or minimized or self.last_minimized)
+                      and self._size_limit(actual, frame, now)):
+                    return
                 elif now < self.deadline:
                     return
                 elif equal(actual, self.last) and minimized == self.last_minimized:
-                    if state == minimized:
+                    if (self.paired and self.accepted and not self.rolling
+                            and not self.retried_position and not equal(frame[:2], actual[:2])):
+                        # A newly restored window may ignore its first move.
+                        # Retry only once, and only at the exact prior frame.
+                        self.retried_position = True
+                        self.awaiting = None
+                    elif state == minimized:
                         self._failed("应用未接受请求。")
                     elif state:
                         self._failed("应用未能最小化窗口。")
@@ -246,6 +314,8 @@ class Move:
                 self.finish("应用反复调整窗口，已停止。")
                 return
             self.count += 1
+            self.sample = None
+            self.accepted = False
             # A setter timeout is ambiguous. Never issue a second write until
             # both the frame and the minimized state have been confirmed.
             if toggle:
@@ -261,7 +331,8 @@ class Move:
             self.awaiting = target, False
             self.check_after = now
             self.deadline = now + .48
-            self.window.write(attr, target[:2] if attr == "position" else target[2:])
+            value = target[:2] if attr == "position" else target[2:]
+            self.accepted = self.window.write(attr, value) is True
         except Busy as e:
             if self.awaiting is None or now >= self.deadline:
                 self.finish(str(e))
@@ -280,6 +351,17 @@ class GroupRecord:
     records: tuple
     layout: dict
     title: str
+
+
+def _plans(states, targets):
+    plans = []
+    for entry, rect in zip(states, targets):
+        if equal(entry.after, geometry(rect)) and not entry.after_minimized:
+            entry.window.check(False)
+            continue
+        plans.append(Move(entry.window, entry.layout, entry.after, rect,
+                          before_minimized=entry.after_minimized))
+    return plans
 
 
 class Group:
@@ -304,23 +386,24 @@ class Group:
     def arrange(cls, entries, layout, title):
         panel(layout)
         seen = set()
-        plans = []
+        states, targets = [], []
         for window, rect in entries:
             if window.app.pid in seen:
                 raise Refused("请选择不同的应用。")
             seen.add(window.app.pid)
             before = measured(window,layout)
             minimized = window.minimized()
-            if equal(before,geometry(rect)) and not minimized:
-                window.check(False)
-                continue
-            plans.append(Move(window,layout,before,rect,before_minimized=minimized))
+            states.append(Record(window, before, before, layout, minimized, minimized))
+            targets.append(rect)
+        plans = _plans(states, targets)
         if not plans:
             raise Refused("窗口已经在目标位置。")
-        return cls(plans,layout,title)
+        job = cls(plans,layout,title)
+        job.states = states
+        return job
 
-    @classmethod
-    def restore(cls, entry, layout, *, keep_changes=False):
+    @staticmethod
+    def restore(entry, layout, *, keep_changes=False):
         if not layout or layout != entry.layout:
             raise Refused("屏幕布局已变化，保留当前位置。")
         plans = []
@@ -334,7 +417,8 @@ class Group:
                 skipped += 1
         if not plans:
             raise Refused("窗口已变化或不可用，保留当前位置。")
-        return cls(plans,layout,entry.title,undo=True,skipped=skipped)
+        # Undo always restores exact prior states, never a new split.
+        return Group(plans,layout,entry.title,undo=True,skipped=skipped)
 
     def finish(self,message):
         self.message = message
@@ -357,14 +441,13 @@ class Group:
             self.unrestored += int(not self.back.ok)
             self.back = None
 
-    def _complete(self,layout):
+    def _complete(self,layout,now):
         # Recheck earlier windows. A later manual change must not become an
         # Undo target. The last window was just acknowledged by Move.step.
         verified = []
         for entry in self.finished[:-1]:
             try:
-                if (equal(geometry(entry.window.read()),entry.after)
-                        and entry.window.minimized() == entry.after_minimized):
+                if entry.confirmed_frame() is not None:
                     verified.append(entry)
             except Exception:
                 pass
@@ -375,6 +458,19 @@ class Group:
         action = "已撤回" if self.undo else "已应用"
         self.finish(action + self.title + (f"，另有 {skipped} 个窗口已变化。" if skipped else "。"))
 
+    def _abort(self, reason):
+        if not self.finished:
+            self.finish(reason)
+            return
+        self.reason = reason
+        self.rollback = self.finished.copy()
+
+    def _record(self, entry):
+        self.finished.append(entry)
+
+    def _rejected(self, task):
+        self._abort(task.message)
+
     def step(self,layout,now):
         if self.done:
             return
@@ -384,25 +480,95 @@ class Group:
         if self.reason:
             self._rollback(layout,now)
             return
-        task = self.plans[0]
-        task.step(layout,now)
-        if not task.done:
-            return
-        if not task.ok:
-            if not self.finished:
-                self.finish(task.message)
+        if self.plans:
+            task = self.plans[0]
+            task.step(layout,now)
+            if not task.done:
                 return
-            self.reason = task.message
-            self.rollback = self.finished.copy()
-            return
-        self.finished.append(task.record)
-        self.plans.pop(0)
+            if not task.ok:
+                self._rejected(task)
+                return
+            self._record(task.record)
+            self.plans.pop(0)
         if not self.plans:
-            self._complete(layout)
+            self._complete(layout,now)
 
 
 class Pair(Group):
+    """A constrained split can move its divider once per window.
+
+    Keep a single original-to-current record for each bound window across
+    retries so that both Undo and partial failure restore the user's layout.
+    """
     @classmethod
     def begin(cls, one, two, layout, target, mode):
         wanted = pair_placement(layout,target,mode)
-        return cls.arrange(zip((one,two),wanted),layout,"双窗口投送")
+        job = cls.arrange(zip((one,two),wanted),layout,"双窗口投送")
+        job.requested = job.targets = wanted
+        job.axis = None if mode == "screens" else (3 if wanted[0][0] == wanted[1][0] else 2)
+        job.limits = [0, 0]
+        job.settling = None
+        for plan in job.plans:
+            plan.paired = True
+        return job
+
+    def _record(self, entry):
+        index = 0 if self.states[0].window is entry.window else 1
+        original = self.states[index]
+        net = Record(entry.window, original.before, entry.after, self.layout,
+                     original.before_minimized, entry.after_minimized)
+        self.states[index] = net
+        self.finished = [r for r in self.finished if r.window is not entry.window]
+        if not equal(net.before, net.after) or net.before_minimized != net.after_minimized:
+            self.finished.append(net)
+        return index
+
+    def _rejected(self, task):
+        if not task.limited:
+            return super()._rejected(task)
+        index = self._record(task.record)
+        if task.limited != (self.axis,) or self.limits[index]:
+            self._abort("窗口最小尺寸超出可用区域。")
+            return
+        self.limits[index] = task.record.after[self.axis]
+        try:
+            self.targets = fitted_split(self.requested, self.axis, self.limits)
+            if any(r.confirmed_frame() is None for r in self.states):
+                raise Refused("窗口已变化，停止分屏。")
+            self.plans = _plans(self.states, self.targets)
+            for plan in self.plans:
+                plan.paired = True
+        except Refused as exc:
+            self._abort(str(exc))
+        except Exception:
+            self._abort("无法重新核对窗口。")
+
+    def _complete(self, layout, now):
+        # A window may snap back after the first AX acknowledgement. Include
+        # the side that started at its target and required no initial write.
+        if self.settling is None:
+            self.settling = now
+        try:
+            current = [r.confirmed_frame() for r in self.states]
+            if any(frame is None or not equal(frame, target)
+                   for frame, target in zip(current, self.targets)):
+                self._abort("窗口位置已变化，未完成分屏。")
+                return
+        except Exception:
+            self._abort("无法核对两个窗口的位置。")
+            return
+        if now - self.settling < .22:
+            return
+        a, b = current
+        if self.axis and a[self.axis-2] + a[self.axis] > b[self.axis-2]:
+            self._abort("窗口重叠，未完成分屏。")
+            return
+        if not self.finished:
+            self.finish("已按窗口最小尺寸排列。")
+            return
+        self.record = GroupRecord(tuple(self.finished), layout, self.title)
+        self.ok = True
+        if any(self.limits):
+            self.finish("已按最小高度上下分屏。" if self.axis == 3 else "已按最小宽度左右分屏。")
+        else:
+            self.finish("已应用双窗口投送。")

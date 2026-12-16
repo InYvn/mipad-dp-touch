@@ -159,6 +159,6 @@ class Window:
         self._validate()
         if not val:
             raise Refused("窗口尺寸无效。")
-        # Even a timed-out AX operation can take effect. The move controller
-        # reads back the result before another operation is allowed.
-        AX.AXUIElementSetAttributeValue(self.element, prop, val)
+        # A successful setter can be clamped to the app's minimum. Even a
+        # timeout can take effect, so the controller always reads back first.
+        return AX.AXUIElementSetAttributeValue(self.element, prop, val) == 0
