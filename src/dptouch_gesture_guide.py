@@ -5,6 +5,7 @@ from time import monotonic
 import AppKit as A
 import objc
 
+import dptouch_motion as motion
 import dptouch_settings_art as art
 
 
@@ -232,6 +233,58 @@ def select(owner, index, play=True):
     owner.c["guide_detail"].setStringValue_(GESTURES[index][2])
     owner.c["guide_replay"].setHidden_(reduce_motion())
     owner.c["guide_pad"].select_gesture(index, play)
+
+
+class MDPKeyboardScroll(A.NSScrollView):
+    """Keep the scroller, clip bounds and hit testing together during a jump."""
+    _jump = None
+
+    @objc.python_method
+    def _move(self, point, animated):
+        clip = self.contentView()
+        if not animated and self._jump is None:
+            clip.scrollToPoint_(point)
+            self.reflectScrolledClipView_(clip)
+            return
+        token = self._jump = object() if animated else None
+
+        def update(ctx):
+            ctx.setDuration_(motion.DUR["page"] if animated else 0.)
+            clip.animator().setBoundsOrigin_(point)
+
+        def done():
+            if self._jump is token:
+                self._jump = None
+
+        A.NSAnimationContext.runAnimationGroup_completionHandler_(update, done)
+
+    @objc.python_method
+    def reveal_keys(self, animated):
+        if not animated or self._jump is None:
+            self._move((0, 0), animated)
+
+    @objc.python_method
+    def finish_jump(self):
+        if self._jump is not None:
+            self.reveal_keys(animated=False)
+
+    def interruptJump_(self, notification):
+        if self._jump is not None:
+            self._move(self.contentView().bounds().origin, False)
+
+    def scrollWheel_(self, event):
+        self.interruptJump_(None)
+        objc.super(MDPKeyboardScroll, self).scrollWheel_(event)
+
+    def viewWillMoveToWindow_(self, window):
+        center = A.NSNotificationCenter.defaultCenter()
+        name = A.NSScrollViewWillStartLiveScrollNotification
+        center.removeObserver_name_object_(self, name, self)
+        if window is not None:
+            center.addObserver_selector_name_object_(self, "interruptJump:", name, self)
+        else:
+            self.interruptJump_(None)
+        objc.super(MDPKeyboardScroll, self).viewWillMoveToWindow_(window)
 
 
 class FunctionKeys(A.NSView):

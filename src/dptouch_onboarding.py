@@ -27,6 +27,7 @@ from Foundation import NSMakeRect
 import dptouch_art as ART
 import dptouch_edid as ED
 import dptouch_motion as M
+import dptouch_navigation as NAV
 import dptouch_window as UI
 import dptouch_preferences as PR
 import dptouch_settings_art as studio
@@ -48,11 +49,6 @@ CONTENT_MAX = 760.0        # 内容最大宽度（窗口更宽时居中留白）
 def _centered(label):
     label.setAlignment_(1)                # NSTextAlignmentCenter
     return label
-
-
-def _reduce_motion():
-    """系统「减弱动态效果」（统一走动效系统，别各处自己读）。"""
-    return M.reduce_motion()
 
 
 def _card_line():
@@ -241,32 +237,9 @@ class OnboardingOverlay(A.NSObject):
 
     @objc.python_method
     def _animate_in(self, body):
-        """换页动效：淡入 + 从侧向轻推（减少动态时直接出现）。"""
-        if _reduce_motion():
-            return
-        try:
-            from AppKit import NSAnimationContext
-            from Quartz import CAMediaTimingFunction
-            body.setWantsLayer_(True)
-            body.setAlphaValue_(0.0)
-            f = body.frame()
-            dx = 26.0 if self._dir >= 0 else -26.0
-            body.setFrameOrigin_((f.origin.x + dx, f.origin.y))
-            NSAnimationContext.beginGrouping()
-            ctx = NSAnimationContext.currentContext()
-            ctx.setDuration_(0.24)
-            try:
-                ctx.setTimingFunction_(CAMediaTimingFunction.functionWithName_("easeOut"))
-            except Exception:
-                pass
-            body.animator().setAlphaValue_(1.0)
-            body.animator().setFrameOrigin_((f.origin.x, f.origin.y))
-            NSAnimationContext.endGrouping()
-        except Exception:
-            try:
-                body.setAlphaValue_(1.0)
-            except Exception:
-                pass
+        """只移动显示层。连点下一步、返回时，按钮始终在最终位置。"""
+        if NAV.enabled(body):
+            NAV.enter(body, dx=19 if self._dir >= 0 else -19, opacity=.50)
 
     # ---------------- 坐标 ----------------
 

@@ -5,6 +5,7 @@ import AppKit as A
 import objc
 
 import dptouch_extensions as EXT
+import dptouch_navigation as NAV
 import dptouch_plugin as PLUG
 import dptouch_quick as Q
 from dptouch_quick_art import (MDPQuickIllustration,R,box,color,symbol,text)
@@ -46,6 +47,13 @@ def operation(owner,key):
     elif key=="pressure" and getattr(getattr(app,"_pressure_ui",None),"lesson",None):
         return Q.Action("","使用中","请先结束当前试写。",False)
     return Q.resolve(key,state(owner),plugin=source,paired=paired)
+
+
+class MDPQuickSelection(NAV.MDPSelection):
+    def drawRect_(self, dirty):
+        w, h = self.bounds().size
+        if self.tint_key in Q.GROUPS:
+            box(R(0, 1, w, h-2), 11, color(Q.GROUPS[self.tint_key].color, .15))
 
 
 class MDPQuickButton(A.NSButton):
@@ -96,8 +104,8 @@ class MDPQuickButton(A.NSButton):
         fade = .10 if self.isHighlighted() else .06 if self.hover and self.isEnabled() else 0.
         if kind=="group":
             group = Q.GROUPS[key]
-            if fade or on:
-                box(R(0,1,w,h-2),11,color(group.color,.15+fade) if on else label.colorWithAlphaComponent_(fade))
+            if fade:
+                box(R(0,1,w,h-2),11,color(group.color,fade/.85) if on else label.colorWithAlphaComponent_(fade))
             symbol(group.symbol,R(11,0,24,h),16,label if on else dim)
             text(group.name,R(45,0,w-50,h),13.5,bold=on)
             if badge:
@@ -173,6 +181,8 @@ def build(owner,v,x,w,y):
         b = button(owner,v,"quick_"+name,x,y+60+52*i+(15 if name=="saved" else 0),
                    edge-22,45,"onQuickGroup:")
         b.present("group",name,Q.GROUPS[name].name)
+    first = c["quick_"+Q.FIRST]
+    c["quick_selection"] = NAV.marker(v, first, first, "side", MDPQuickSelection)
     y1 = y+365
     v.addSubview_(W._hline_view(owner._r(x+8,y1,edge-39,1)))
     for i,line in enumerate(("点操作旁的图钉，可固定到","工作台和菜单栏，最多三个。")):
@@ -208,6 +218,12 @@ def refresh(owner):
     query = Q.normalize(c["quick_search"].stringValue())
     keys,page,pages,total = Q.rows(nav,saved,query,getattr(owner,"_quick_page",0))
     owner._quick_page = page
+    mark = c["quick_selection"]
+    mark.setHidden_(bool(query))
+    if mark.tint_key != nav:
+        mark.tint_key = nav
+        mark.setFrame_(c["quick_"+nav].frame())
+        mark.setNeedsDisplay_(True)
     for name,group in Q.GROUPS.items():
         c["quick_"+name].present("group",name,group.name,selected=name==nav and not query,
                                  badge=str(len(saved)) if name=="saved" else "")
@@ -259,18 +275,20 @@ def begin(owner,group=None):
         owner._quick_section = group
     owner._quick_text = ""
     owner._quick_page = 0
-    owner._relayout(animate=False)
+    owner._relayout(animate=True)
 
 
 def back(owner):
     owner._quick_active = False
     owner._quick_text = ""
-    owner._relayout(animate=False)
+    owner._relayout(animate=True)
 
 
 def search(owner,sender):
     if sender!=owner.c.get("quick_search"):
         return
+    for view in (owner.c["quick_selection"], owner.c["quick_art"], *_rows(owner)):
+        NAV.stop(view)
     owner._quick_text = str(sender.stringValue())[:80]
     owner._quick_page = 0
     refresh(owner)
@@ -288,16 +306,34 @@ def group(owner,sender):
     kind,name = sender.data[:2]
     if kind!="group" or name not in Q.GROUPS:
         return
-    owner._quick_section = name
+    previous = getattr(owner, "_quick_section", Q.FIRST)
     field = owner.c["quick_search"]
+    if previous == name and not field.stringValue() and not getattr(owner, "_quick_page", 0):
+        return
+    mark = owner.c["quick_selection"]
+    origin = None if mark.isHidden() else NAV.current(mark)
+    owner._quick_section = name
     field.setStringValue_("")
     search(owner,field)
+    if NAV.enabled(mark):
+        NAV.travel(mark, origin)
+    keys = list(Q.GROUPS)
+    dy = -8 if previous not in keys or keys.index(name) >= keys.index(previous) else 8
+    NAV.dissolve(owner.c["quick_art"])
+    NAV.settle([owner.c["quick_art"], *_rows(owner)], dy=dy)
+
+
+def _rows(owner):
+    return [owner.c[f"quick_{kind}{i}"] for i in range(3) for kind in ("open", "pin")] + [
+        owner.c["quick_empty"]]
 
 
 def turn(owner,sender):
     if sender in (owner.c.get("quick_earlier"),owner.c.get("quick_later")) and _valid_page(sender):
-        owner._quick_page += 1 if sender==owner.c["quick_later"] else -1
+        direction = 1 if sender==owner.c["quick_later"] else -1
+        owner._quick_page += direction
         refresh(owner)
+        NAV.settle(_rows(owner), dx=12*direction, dy=0)
 
 
 def _valid_page(sender):
@@ -346,9 +382,11 @@ def launch(owner,key,*,expected=None,menu=False):
     if op.verb in ("settings","extensions"):
         spec = Q.TOOLS[key]
         if spec.section is not None and not getattr(getattr(app,"mirror_preview",None),"busy",False):
+            previous = getattr(owner, "_display_section", 0)
             owner._display_section = spec.section
             if owner.page==spec.page:
                 import dptouch_panel_settings
+                NAV.section(owner.c.get("display_area"), previous, spec.section)
                 dptouch_panel_settings.select_section(owner,spec.section)
         owner.onNav_(SimpleNamespace(key="plugins" if op.verb=="extensions" else spec.page))
         if menu:
