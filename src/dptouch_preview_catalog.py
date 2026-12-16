@@ -183,11 +183,11 @@ PREVIEWS = [
     {
         "access": "仅在开始后覆盖独立平板副屏。不读取底图或截屏。测点暂存在本次运行中，手动复制才写入本机剪贴板。可保存含测点图和计算结果的 PDF。",
         "asset": "touchmeasure-plugin-0.3.0.zip",
-        "blurb": "在平板标点，Mac 看距离、角度和面积。支持线段和四角定标、正视图和测量单 PDF。",
+        "blurb": "在平板标点，Mac 看距离、夹角和面积。支持四角定标、正视图和 PDF 明细。",
         "brand": "TouchMeasure",
         "entry": "touchmeasure_plugin",
         "files": {
-            "plugin.json": "7c5a2bd2a91993e6ea654d30090d6dc95804538179ac7314ab2572a73c1537c6",
+            "plugin.json": "0dbb14170ade97a24da434c0a9fc23c3594ad729deaa8057dabcf465eb0b4570",
             "touchmeasure_plugin/__init__.py": "3fe78b1f7cd308db239a1618a0012131a280efb1a9a6d02d4acf3802c927d867",
             "touchmeasure_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchmeasure_plugin/geometry.py": "eff8b1b8ca757bfd2da5e89c19fc4304fab6ad348ef631fadf2aed04b43fdf79",
@@ -202,8 +202,8 @@ PREVIEWS = [
         "id": "touchmeasure",
         "min_host": "2.4.1",
         "name": "双屏量尺",
-        "sha256": "5438a990473171b0f177fa773d75d15af110ec2927c0918acffadf7e79d517d7",
-        "size": 91258,
+        "sha256": "8bc19ee885ec7bab8b9eb53c7d2840b434da0af31ef4824cea6ad7fef78068d8",
+        "size": 91247,
         "source": "preview",
         "symbol": "ruler",
         "version": "0.3.0"
