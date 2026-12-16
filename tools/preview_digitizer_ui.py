@@ -89,6 +89,7 @@ def exercise(out,style):
     t = screen(22,R(-1704,-28,1704,1136))
     engine = Mock()
     engine.digitizer_context.return_value = None
+    engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),False)
     engine.ax_trusted.return_value = True
     app = SimpleNamespace(engine=engine,enabled=True,cfg=dict(pro_pen=True),_quitting=False,
                           mirror_preview=SimpleNamespace(phase="idle"),_plug_ctls={})
@@ -98,6 +99,23 @@ def exercise(out,style):
         validate_buttons(b,v)
         render(v,out,"digitizerDemo"+style)
         assert not b["apply"].isEnabled() and not b["choose"].isEnabled()
+        assert v.example and not v.detail and "唯一显示器" not in v.tip
+        with patch.object(engine,"digitizer_preview",return_value=(None,True)):
+            c.refresh()
+            assert v.example and "唯一显示器" in v.tip and "扩展屏" in v.detail
+            assert not b["apply"].isEnabled() and not b["choose"].isEnabled()
+            assert b["practice"].isEnabled()
+            for key in ("apply","choose"):
+                assert v.tip in b[key].accessibilityHelp() and v.detail in b[key].toolTip()
+            render(v,out,"digitizerTabletOnly"+style)
+            app.enabled = False
+            c.refresh()
+            assert "暂停" in v.tip and not v.detail
+            app.enabled = True
+            c.refresh()
+            assert "唯一显示器" in v.tip
+        c.refresh()
+        assert "唯一显示器" not in v.tip and not v.detail
         original = c.plan
         click(b["practice"])
         demo = c.practice
@@ -129,6 +147,14 @@ def exercise(out,style):
         engine.digitizer_context.return_value = src
         c.refresh()
         assert b["apply"].isEnabled() and c.plan.region==src.full
+        assert not v.example and not v.detail and "唯一显示器" not in b["apply"].toolTip()
+        with patch.object(c,"win",Mock(isVisible=Mock(return_value=True))):
+            with patch.object(engine,"digitizer_preview",return_value=(None,True)):
+                UI.tick(app)
+                assert "唯一显示器" in v.tip and not b["apply"].isEnabled()
+            UI.tick(app)
+            assert not v.example and not v.detail and b["apply"].isEnabled()
+            assert all(b[key].accessibilityHelp()==label for key,label in UI.CONTROL_HELP.items())
         click(b["80"])
         mouse(v,v.mouseDown_,(x+w*.2,y+h*.3))
         assert not b["apply"].isEnabled()

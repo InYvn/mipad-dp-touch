@@ -13,6 +13,12 @@ from dptouch_preview_catalog import PREVIEWS
 
 EXAMPLE = DIG.Binding(ARR.Layout(1,2,(1920,1080),(1704,1136),(1920,-28),(0,0)),
                       0,0,0.,(),())
+ONLY_TABLET = "当前平板是唯一显示器，数位板模式需要两块屏幕。"
+CONNECT_MAIN = "请连接另一块显示器并设为主屏，将平板设为扩展屏。"
+CONTROL_HELP = {
+    "choose":"拖出主屏上的矩形区域，不读取屏幕内容",
+    "apply":"本次连接有效。用手指或鼠标点平板下方的按钮可退出",
+}
 
 
 def _blocker(app):
@@ -87,8 +93,6 @@ class MDPDigitizerPanel(A.NSObject):
         self.win.setContentView_(self.view)
         self.buttons = {key:action(self.view,self,R(*rect),key,"digitizerAction:")
                         for key,rect in V.CONTROLS.items()}
-        self.buttons["choose"].setToolTip_("拖出主屏上的矩形区域，不读取屏幕内容")
-        self.buttons["apply"].setToolTip_("本次连接有效。用手指或鼠标点平板下方的按钮可退出")
         self.buttons["cancel"].setKeyEquivalent_("\x1b")
         self.refresh()
         return self
@@ -131,14 +135,16 @@ class MDPDigitizerPanel(A.NSObject):
             settings.orderFront_(None)
 
     @objc.python_method
+    def can_probe(self):
+        return self.app.enabled and not self.app._quitting and self.app.cfg.get("pro_pen")
+
+    @objc.python_method
     def probe(self):
-        if not self.app.enabled or self.app._quitting or not self.app.cfg.get("pro_pen"):
-            return None
-        return self.app.engine.digitizer_context()
+        return self.app.engine.digitizer_context() if self.can_probe() else None
 
     @objc.python_method
     def refresh(self):
-        actual = self.probe()
+        actual,tablet_only = self.app.engine.digitizer_preview() if self.can_probe() else (None,False)
         if self.source!=actual:
             self.view.drag = None
             self.message = "连接或方向有变化，请重新确认。" if self.source else ""
@@ -159,13 +165,27 @@ class MDPDigitizerPanel(A.NSObject):
         buttons["cancel"].update_label("取消",True)
         buttons["apply"].update_label("开启数位板模式",ready and not self.view.drag)
         badge = "本次连接有效" if ready else "仅供预览"
-        tip = reason or self.message or ("在右图拖出区域。开启后，用手指或鼠标点平板下方「画布导航」。" if ready else
-                "需专业笔已接管，且只用一块小米副屏扩展主屏。右图可试拖。")
-        picture = (self.plan,badge,tip)
+        detail = ""
+        if reason:
+            tip = reason
+        elif tablet_only:
+            tip,detail = ONLY_TABLET,CONNECT_MAIN
+        elif self.message:
+            tip = self.message
+        elif ready:
+            tip = "在右图拖出区域。开启后，用手指或鼠标点平板下方「画布导航」。"
+        else:
+            tip = "需专业笔已接管，且只用一块小米副屏扩展主屏。右图可试拖。"
+        picture = (self.plan,badge,tip,detail,actual is None)
         if getattr(self.view,"picture",None)!=picture:
             self.view.picture = picture
-            self.view.plan,self.view.badge,self.view.tip = picture
-            self.view.setToolTip_(tip)
+            self.view.plan,self.view.badge,self.view.tip,self.view.detail,self.view.example = picture
+            help_text = tip+detail
+            self.view.setToolTip_(help_text)
+            for key,description in CONTROL_HELP.items():
+                label = description if ready else help_text
+                buttons[key].setToolTip_(label)
+                buttons[key].setAccessibilityHelp_(label)
             self.win.invalidateCursorRectsForView_(self.view)
             self.view.setNeedsDisplay_(True)
 

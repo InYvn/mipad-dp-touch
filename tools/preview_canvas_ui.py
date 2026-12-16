@@ -237,6 +237,7 @@ def main_test():
         host.setAppearance_(A.NSAppearance.appearanceNamed_(name))
         engine = Mock()
         engine.digitizer_context.return_value = None
+        engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),False)
         app = SimpleNamespace(engine=engine,enabled=True,cfg=dict(pro_pen=True),_quitting=False,
             mirror_preview=SimpleNamespace(phase="idle"),_plug_ctls={},_ask=Mock(),_warn=Mock())
         c = app._digitizer_ui = UI.MDPDigitizerPanel.alloc().init().configure(app)

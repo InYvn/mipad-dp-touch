@@ -39,11 +39,24 @@ class Binding:
         return (0,0,*self.layout.main)
 
 
+def _independent(info):
+    return not any(info.get(k) for k in
+                   ("sleeping","mirrored","mirror_unknown","mirror_of","passive"))
+
+
+def tablet_only(infos):
+    """Only describe a verified tablet driving the whole desktop as the sole display."""
+    if not infos or len(infos)!=1:
+        return False
+    screen = infos[0]
+    return (screen.get("main") is True and screen.get("builtin") is False
+            and _independent(screen) and DP.match_kind(screen)=="known")
+
+
 def bind(infos,cfg,device,started):
     """Resolve exactly one verified active secondary. Never guess a target."""
     if (not infos or len(infos)!=2 or type(device) is not int or device<=0 or
-            any(d.get(k) for d in infos for k in
-                ("sleeping","mirrored","mirror_unknown","mirror_of","passive"))):
+            not all(_independent(d) for d in infos)):
         return None
     primary = [d for d in infos if d.get("main") is True]
     secondary = [d for d in infos if d.get("main") is False]

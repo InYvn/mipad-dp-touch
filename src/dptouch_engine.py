@@ -621,10 +621,15 @@ class Engine(object):
             return None
         return DIG.bind(infos,self.cfg,device,self.started_at)
 
-    def digitizer_context(self):
+    def digitizer_preview(self):
+        """Report availability and the single-screen hint from the same display snapshot."""
         infos = DP.input_displays()
         with self._lk:
-            return self._digitizer_context_locked(infos)
+            binding = self._digitizer_context_locked(infos)
+        return binding, DIG.tablet_only(infos)
+
+    def digitizer_context(self):
+        return self.digitizer_preview()[0]
 
     def input_check_source(self,screen):
         """A read-only binding. Do not change the normal target or gesture state."""

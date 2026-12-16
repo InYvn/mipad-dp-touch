@@ -125,12 +125,13 @@ class MDPDigitizerDiagram(A.NSView):
         _text("平板书写区",R(25,387,215,24),12,bold=True,align="center")
         _text("主屏绘图区",R(282,387,215,24),12,bold=True,align="center")
         _text(f"居中 {plan.percent}%  ·  等比映射",R(24,210,217,34),12,fg=dim,align="center")
-        _text(f"{w} × {h} 点",R(281,210,217,34),12,fg=dim,align="center")
+        size_label = ("示例 · " if self.example else "")+f"{w} × {h} 点"
+        _text(size_label,R(281,210,217,34),12,fg=dim,align="center")
         _text("主屏绘图区",R(22,156,94,36))
         _text("书写范围",R(22,112,94,36))
         _box(R(21,101,W-42,1),0,_color(0x8693A7,.21))
-        _text(self.tip,R(17,77,W-34,23),12,fg=dim,align="center")
-        subtitle = ("默认只映射专业笔。需要看画布时，在平板底栏另开「画布返显」。"
+        _text(self.tip,R(17,77,W-34,23),12,fg=A.NSColor.labelColor() if self.detail else dim,align="center")
+        subtitle = self.detail or ("默认只映射专业笔。需要看画布时，在平板底栏另开「画布返显」。"
                     if Feed.available() else "只改变专业笔的落点，手指仍按原设置工作。")
         _text(subtitle,R(17,54,W-34,23),11.5,fg=dim,align="center")
 

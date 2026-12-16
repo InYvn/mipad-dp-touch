@@ -17,6 +17,16 @@ BOTH = [MAIN,TABLET]
 
 
 class Mapping(TestCase):
+    def test_only_identified_independent_tablet_is_the_only_display(self):
+        single = dict(TABLET,main=True,bounds=(0,0,1704,1136))
+        self.assertTrue(D.tablet_only([single]))
+        for infos in (None,[],[MAIN],[TABLET],BOTH,[single,dict(MAIN,main=False)]):
+            self.assertFalse(D.tablet_only(infos))
+        for change in (dict(builtin=True),dict(vendor=0),dict(model=9),dict(mirrored=True),
+                       dict(mirror_unknown=True),dict(mirror_of=11),dict(passive=True),
+                       dict(sleeping=True)):
+            self.assertFalse(D.tablet_only([dict(single,**change)]),change)
+
     def test_circle_remains_round_across_regions_orientations_and_scales(self):
         rng = random.Random(24125)
         cases = 0
@@ -166,6 +176,17 @@ class PenRouting(TestCase):
 
     def kinds(self):
         return [Q.CGEventGetType(e) for e in self.events]
+
+    def test_preview_follows_display_changes_without_moving_the_pen(self):
+        only = [dict(TABLET,main=True,bounds=(0,0,1704,1136))]
+        with patch.object(E.DP,"input_displays",side_effect=[only,BOTH,[MAIN],only]) as displays:
+            self.assertEqual(self.eng.digitizer_preview(),(None,True))
+            self.assertEqual(self.eng.digitizer_preview(),(self.source,False))
+            self.assertEqual(self.eng.digitizer_preview(),(None,False))
+            self.assertEqual(self.eng.digitizer_preview(),(None,True))
+            self.assertEqual(displays.call_count,4)
+        self.assertIsNone(self.eng.active_digitizer())
+        self.assertFalse(self.events)
 
     def test_only_pro_pen_moves_while_touch_and_alignment_remain_bound_to_tablet(self):
         e = self.eng
