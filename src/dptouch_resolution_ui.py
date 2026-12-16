@@ -8,7 +8,7 @@ import dptouch_resolution as RES
 import dptouch_scale_compare as D
 import dptouch_scale_ui as SCALE
 import dptouch_digitizer_ui as DIGITIZER
-from dptouch_preview_catalog import PREVIEWS
+from dptouch_display_plugins import DISPLAY_PLUGINS
 from dptouch_surface_ui import R,action,_text as text,_color as color,_box as box
 
 
@@ -37,7 +37,7 @@ def blocker(app):
     if getattr(getattr(app,"_picture_ui",None),"area",None):
         return "请先结束画面检查。"
     plugins = getattr(app,"_plug_ctls",{})
-    if any(getattr(plugins.get(p["id"]),"is_visible",False) for p in PREVIEWS):
+    if any(getattr(plugins.get(p["id"]),"is_visible",False) for p in DISPLAY_PLUGINS):
         return "请先收起正在使用的双屏插件。"
     return ""
 

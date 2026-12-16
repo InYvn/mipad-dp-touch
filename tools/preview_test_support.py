@@ -1,4 +1,4 @@
-"""Install only current, per-build preview ZIPs into a disposable test root."""
+"""Install verified plugin release fixtures into a disposable test root."""
 import os
 from pathlib import Path
 import sys
@@ -7,15 +7,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import dptouch_plugin as P
-import package_dp_plugins as PKG
+import fetch_dp_plugins as fixtures
 
 
 def plugin(pid, root):
-    meta, blob = PKG.package(pid)
-    if meta != P.preview(pid):
-        raise AssertionError("run tools/package_dp_plugins.py --refresh after changing a preview")
     with patch.dict(os.environ, DPTOUCH_PLUGINS_DIR=str(root)):
-        P.install_from_zip(blob, "preview", "2.5.0", base=root, pid=pid)
+        fixtures.install(pid, root)
         return P.load(pid, base=root)
 
 

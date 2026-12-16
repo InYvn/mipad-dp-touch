@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "src"))
 import dptouch_plugin as P
+import fetch_dp_plugins as fixtures
 
 
 def probe(bundle, artifacts):
@@ -22,12 +23,10 @@ def probe(bundle, artifacts):
     exe = bundle/"Contents"/"MacOS"/"MipadDPTouch"
     with tempfile.TemporaryDirectory(prefix="mdp-preview-probe-") as tmp:
         plugins = Path(tmp)/"plugins"
-        for item in P.PREVIEWS:
-            path = artifacts/item["asset"]
-            P.install_from_zip(path,"preview",info["CFBundleShortVersionString"],
-                               base=plugins,pid=item["id"])
+        for item in P.DISPLAY_PLUGINS:
+            fixtures.install(item["id"], plugins, artifacts, info["CFBundleShortVersionString"])
         clean = {k:v for k,v in os.environ.items() if not k.startswith("DPTOUCH_")}
-        for item in P.PREVIEWS:
+        for item in P.DISPLAY_PLUGINS:
             pid = item["id"]
             test_dir = Path(tmp)/pid
             test_dir.mkdir()
@@ -48,6 +47,6 @@ def probe(bundle, artifacts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app",type=Path)
-    parser.add_argument("--artifacts",type=Path,default=ROOT/"build"/"dp-plugins")
+    parser.add_argument("--artifacts",type=Path,default=fixtures.ARTIFACTS)
     args = parser.parse_args()
     probe(args.app.resolve(),args.artifacts.resolve())

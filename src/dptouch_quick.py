@@ -170,7 +170,7 @@ class Action:
     enabled: bool = True
 
 
-def resolve(key,state,*,plugin="",paired=False):
+def resolve(key,state,*,plugin=""):
     """A route is an invitation to open UI. No one-click setting changes."""
     if key not in TOOLS:
         return Action("","不可用","此操作不存在。",False)
@@ -180,10 +180,10 @@ def resolve(key,state,*,plugin="",paired=False):
         if state.busy:
             return Action("","请稍候","扩展操作尚未完成。",False)
         if plugin=="other":
-            return Action("extensions","查看扩展","版本不匹配，请在扩展页核对配套版本。")
+            return Action("extensions","查看扩展","请在扩展页更新此插件。")
         if plugin!="ready":
-            return Action("install","安装配套版…" if paired else "导入 ZIP…",
-                          "可选插件 · 打开前先校验并由你确认安装。")
+            return Action("install","安装插件…",
+                          "从插件的 GitHub 仓库查询版本，确认后下载并校验。")
         if state.pad and key!="touchtrace":
             return Action("","数位板使用中","请先结束数位板模式。",False)
         if state.screen!="extended" or not state.running:
@@ -192,7 +192,7 @@ def resolve(key,state,*,plugin="",paired=False):
             if key in PRACTICE:
                 return Action("open","在 Mac 试用","可先用内置练习。连接后再试平板上的操作。")
             return Action("open","打开插件","在独立的平板扩展屏上使用，打开后检查设备。")
-        return Action("open","打开插件","已安装配套版 · 打开后核对当前屏幕。")
+        return Action("open","打开插件","已安装 · 打开后核对当前屏幕。")
     if TOOLS[key].page:
         return Action("settings","去设置","打开相应设置页，不自动更改选项。")
     if key=="pad" and state.pad:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build an original three-page editable geometry lesson with real pen strokes.
 
-Run after package_dp_plugins.py --refresh. The demo contains no embedded
+Run after fetch_dp_plugins.py. The demo contains no embedded
 background images or glyph assets. Each numeral and shape can be erased.
 """
 import argparse

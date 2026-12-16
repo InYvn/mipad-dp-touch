@@ -38,7 +38,7 @@
 
 ## 准备
 
-**2.5.0 试用包**含 Mac App、同版平板模块和七个独立版本的可选插件。按包内「先读我」开始，详见[平板安装](tablet/README.md#安装与启用)与[改动记录](CHANGELOG.md#未发布)。下方下载链接仍指向已发布的 2.4.1。
+**2.5.0 试用包**含 Mac App、同版平板模块、练习和说明。七个 [DP-in 插件](#dp-in-插件)在 App 内按需下载，各自独立更新。详见[平板安装](tablet/README.md#安装与启用)与[改动记录](CHANGELOG.md#未发布)。下方下载链接仍指向已发布的 2.4.1。
 
 > 在 2.4.1 卸载 TouchCanvas 前请先备份 `~/Library/Application Support/MipadDPTouch/plugins/touchcanvas/data/`。源码版卸载插件会保留数据目录。
 
@@ -100,7 +100,7 @@
 | PDF 中途插页或删页 | [双屏校对 → 内容配页](docs/dp-in-plugins.md#内容配页) | 根据各页画面建议对应关系，复核增删页，手动改配。两屏按确认后的顺序同步翻页。 |
 | 画街景透视或轴测图 | [透写台 → 绘画辅助线](docs/dp-in-plugins.md#绘画辅助线) | 沿参考图的两条边定位消点，叠加透视线、轴测线或方格。支持只显示辅助线和数位板局部精绘。 |
 | 看图量距离、角度或面积 | [扩展 → 双屏量尺](docs/dp-in-plugins.md#双屏量尺) | 在平板上沿底图标点，Mac 列出各项数值。斜拍可用[矩形四角定标](docs/dp-in-plugins.md#四角定标)，同步查看正视图。 |
-| 投送窗口、批注、讲解或临摹 | [扩展 → 安装配套版…](docs/dp-in-plugins.md) | 七个 Mac 插件按需导入。双屏校对、量尺、单窗镜像、双屏演示和透写台有内置练习，单屏也能先试。 |
+| 投送窗口、批注、讲解或临摹 | [扩展 → 安装](docs/dp-in-plugins.md) | 七个 Mac 插件可单独下载和更新。双屏校对、量尺、单窗镜像、双屏演示和透写台有内置练习，单屏也能先试。 |
 
 ### 悬浮键盘
 
@@ -183,7 +183,7 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 点 Mac 菜单栏里的应用图标，选择「打开主界面…」（<kbd>⌘</kbd> + <kbd>,</kbd>）。窗口顶部有三个入口。试用版还可从「快速开始」按场景查找功能。
 
 - [**设备**](https://inyvn.github.io/mipad-dp-touch/settings.html#device) 根据 Mac 机型显示连接示意图。MacBook 和 iMac 自带屏幕，Mac mini、Mac Studio 和 Mac Pro 只显示机身，平板可以作为唯一显示器。点下方的显示器、手指触控或触控笔状态，直接打开对应设置。
-- [**扩展**](https://inyvn.github.io/mipad-dp-touch/settings.html#extensions) 通过「全部」「已安装」「第三方工具」筛选。点缩略图看预览，在插件卡片里安装、打开、更新或卸载。 开发预览插件可从试用包安装，详见[插件说明](#dp-in-预览插件)。
+- [**扩展**](https://inyvn.github.io/mipad-dp-touch/settings.html#extensions) 通过「全部」「已安装」「第三方工具」筛选。点缩略图看预览，在插件卡片里安装、打开、更新或卸载。详见[插件说明](#dp-in-插件)。
 - **设置** 按应用、设备和系统分成八项。点下表中的名称查看官网图解。
 
 | 设置 | 可以做什么 |
@@ -207,19 +207,21 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 
 卸载 Mac App 时，退出 App，再从「应用程序」删除。平板模块通过平板的模块管理器卸载，详见[平板侧说明](tablet/README.md#卸载)。
 
-## DP-in 预览插件
+## DP-in 插件
 
-用试用包里的 Mac App，进入「扩展」。点插件图标看预览，点「安装配套版…」核对来源、版本和访问范围，确认安装后再点「打开」。若只移动了 App，可点「导入 ZIP…」选择试用包文件夹。各插件独立安装，沿用现有的平板输入配置。公开发布的 2.4.1 没有这些入口。
+在支持在线安装的 2.5.0 试用版中打开「扩展 → 全部」，找到需要的插件，点「安装」。核对 GitHub 仓库、版本、大小和访问范围，确认「下载并安装」。安装完成后点「打开」。公开发布的 2.4.1 暂无这七个入口。
+
+这七个插件分别发布。点顶部「检查更新」可查询已安装插件，点卡片上的「更新」单独确认下载。已安装的同版本插件可以继续使用。插件已在运行时，请先保存工作，再重启 App 使更新生效。
 
 | 插件 | 用法 |
 | --- | --- |
-| 窗口投送 · TouchPort | 可先在[分屏设计](docs/dp-in-plugins.md#分屏设计)拖动分隔线、给最多四个分区选择应用。接线后投送、成组撤回，拔线前可收回到 Mac。 |
-| 单窗镜像 · TouchView | [单独查看 Mac 的一个窗口](docs/dp-in-plugins.md#单窗镜像)，框选放大到 4 倍。可在单区或双区中的 A 区[定格批注](docs/dp-in-plugins.md#定格批注)。定格时仍在共享，恢复后会显示原窗口的新内容。 |
-| 双屏校对 · TouchProof | [比较 PDF 或图片的两个版本](docs/dp-in-plugins.md#双屏校对)，滑动对照、配页和筛选。用[校对单](docs/dp-in-plugins.md#校对单)框选画面、填写意见、批量收集差异并导出 PDF。差异提示需人工复核。 |
-| 双屏量尺 · TouchMeasure | [在平板上描出距离、路径、夹角和面积](docs/dp-in-plugins.md#双屏量尺)，Mac 显示测点与记录。可试斜拍定标、复制分段或导出[测量单 PDF](docs/dp-in-plugins.md#测量单)。 |
-| 屏幕批注 · TouchInk | 在平板当前画面上书写、画箭头或打聚光灯。「换页」时直接操作下方应用，能用缩略图[找回 24 页批注](docs/dp-in-plugins.md#多页屏幕批注)。可框选复制，也可整本导出透明图片。 |
-| 双屏演示 · TouchStage | 在平板上对照 PDF [逐页写个人笔记](docs/dp-in-plugins.md#对照笔记)，观众只看原稿与公开批注。也可切换讲解白板、[放大局部精写](docs/dp-in-plugins.md#放大局部书写观众仍看整页)、定格、暂黑和计时。 |
-| 透写台 · TouchTrace | [叠一张半透明底图](docs/dp-in-plugins.md#透写台)，直接在平板下方的绘图软件里临摹。开启数位板模式后，底图跟随画布导航，笔画落在 Mac 画布。 |
+| 窗口投送 · [TouchPort](https://github.com/InYvn/TouchPort) | 可先在[分屏设计](docs/dp-in-plugins.md#分屏设计)拖动分隔线、给最多四个分区选择应用。接线后投送、成组撤回，拔线前可收回到 Mac。 |
+| 单窗镜像 · [TouchView](https://github.com/InYvn/TouchView) | [单独查看 Mac 的一个窗口](docs/dp-in-plugins.md#单窗镜像)，框选放大到 4 倍。可在单区或双区中的 A 区[定格批注](docs/dp-in-plugins.md#定格批注)。定格时仍在共享，恢复后会显示原窗口的新内容。 |
+| 双屏校对 · [TouchProof](https://github.com/InYvn/TouchProof) | [比较 PDF 或图片的两个版本](docs/dp-in-plugins.md#双屏校对)，滑动对照、配页和筛选。用[校对单](docs/dp-in-plugins.md#校对单)框选画面、填写意见、批量收集差异并导出 PDF。差异提示需人工复核。 |
+| 双屏量尺 · [TouchMeasure](https://github.com/InYvn/TouchMeasure) | [在平板上描出距离、路径、夹角和面积](docs/dp-in-plugins.md#双屏量尺)，Mac 显示测点与记录。可试斜拍定标、复制分段或导出[测量单 PDF](docs/dp-in-plugins.md#测量单)。 |
+| 屏幕批注 · [TouchInk](https://github.com/InYvn/TouchInk) | 在平板当前画面上书写、画箭头或打聚光灯。「换页」时直接操作下方应用，能用缩略图[找回 24 页批注](docs/dp-in-plugins.md#多页屏幕批注)。可框选复制，也可整本导出透明图片。 |
+| 双屏演示 · [TouchStage](https://github.com/InYvn/TouchStage) | 在平板上对照 PDF [逐页写个人笔记](docs/dp-in-plugins.md#对照笔记)，观众只看原稿与公开批注。也可切换讲解白板、[放大局部精写](docs/dp-in-plugins.md#放大局部书写观众仍看整页)、定格、暂黑和计时。 |
+| 透写台 · [TouchTrace](https://github.com/InYvn/TouchTrace) | [叠一张半透明底图](docs/dp-in-plugins.md#透写台)，直接在平板下方的绘图软件里临摹。开启数位板模式后，底图跟随画布导航，笔画落在 Mac 画布。 |
 
 没接平板也能在「双屏演示」里试内置练习稿，配套的[沿海笔记](assets/plugin-previews/沿海笔记.mdpnotes)和白板[勾股练习](assets/plugin-previews/勾股练习.mdpboard)都能改写。批注、个人笔记和白板分别保存，退出 App 前请保存要留的内容。透写台收起后会清除选入的参考图。见[安装、练习稿和真机检查清单](docs/dp-in-plugins.md)。
 
@@ -255,7 +257,12 @@ cd mipad-dp-touch
 ./make_dmg.sh       # 生成 DMG 安装包
 ```
 
-在包含预览插件的分支执行 `./build_app.sh` 时，独立 ZIP 输出到 `build/dp-plugins/`。只需构建插件可运行 `.venv/bin/python tools/package_dp_plugins.py`。
+构建 Mac App 无需下载插件源码。开发插件时请进入上表对应的独立仓库，按各自的 README 测试和构建。要在主项目运行含插件的集成测试，可先执行以下命令下载并校验固定版本的测试样本。样本只写入 `build/dp-plugin-fixtures/`。
+
+```bash
+.venv/bin/python tools/fetch_dp_plugins.py
+.venv/bin/python tools/probe_preview_packages.py "dist-pyi/Mipad DP Touch.app"
+```
 
 要构建包含平板模块的完整试用包，先按[平板构建说明](tablet/README.md#从源码构建当前模块)构建模块，再运行以下命令。
 
@@ -263,7 +270,7 @@ cd mipad-dp-touch
 .venv/bin/python tools/package_dp_preview.py --module tablet/dist/mipad-dp-touch-module-v2.5.0.zip
 ```
 
-省略 `--module` 可仅打包 Mac App、独立插件、练习和图文说明。脚本核对 App 签名、每个插件的版本和校验值，以及所选模块的版本、脚本和原生库。解压复核后将 `Mipad-DP-Touch-Preview-*.zip` 放入 `build/dp-plugins/`。不会覆盖同名文件、安装插件或发布 Release。
+省略 `--module` 可仅打包 Mac App、练习和图文说明。脚本核对 App 签名、插件仓库目录及所选平板模块，解压复核后将 `Mipad-DP-Touch-Preview-*.zip` 放入 `build/dp-preview/`。试用包内不附带插件。
 
 ## 文档
 

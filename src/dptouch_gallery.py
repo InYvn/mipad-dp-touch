@@ -142,7 +142,7 @@ def _plugin(owner, v, x, y, w, meta, rec):
     limit = left-x-42
     detail = _label(_fit(owner, status, limit, 11.5), owner._r(x+16, y+115, limit, 19),
                     size=11.5, color=tint)
-    detail.setToolTip_(meta.get("asset") or status)
+    detail.setToolTip_(meta.get("repo") or status)
     v.addSubview_(detail)
     for suffix in ("main", "upd", "del", "open"):
         action = owner.c.get("mk_%s_%s" % (pid, suffix))
@@ -177,7 +177,7 @@ def render(owner, v, x, w, y):
 
     def matches(meta):
         haystack = " ".join(str(meta.get(key) or "") for key in
-                            ("name", "brand", "id", "blurb", "tag", "asset")).casefold()
+                            ("name", "brand", "id", "blurb", "tag", "repo")).casefold()
         return all(word in haystack for word in query.split())
 
     records = [(meta, PLUG.installed(meta["id"])) for meta in PLUG.registry()]

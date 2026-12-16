@@ -1,5 +1,4 @@
 """Isolated real AppKit dispatch tests. Caller guards Quartz and config."""
-import os
 from unittest.mock import patch
 from AppKit import NSApplication, NSImageView, NSSegmentedControl, NSSlider, NSMakePoint
 import hid_bridge as HB
@@ -467,36 +466,78 @@ def _verify_mirror_guide(app, module, fire):
         UI.PANEL.refresh_mapping(win)
 
 
-def _verify_local_market(app, fire):
+def _verify_plugin_market(app, fire):
     import dptouch_plugin as P
     import dptouch_extensions as X
     from unittest.mock import Mock
     win = app.win
     win.page = "plugins"
-    original = P.installed
-    companion = X.companion_dir(app) if os.environ.get("DPTOUCH_SELFTEST_KIT") else None
-    if os.environ.get("DPTOUCH_SELFTEST_KIT"):
-        assert companion and (companion.parent / "Plugins.sha256").is_file()
+    import threading
     db = {}
     def read(pid=P.DEFAULT_ID, base=None):
-        return db.get(pid) if P.preview(pid) else original(pid, base=base)
-    with patch.object(P, "installed", side_effect=read), patch.object(X, "choose", return_value=None) as choose, \
-            patch.object(P, "load") as load, patch.object(P, "install_from_zip") as put, \
-            patch.object(win, "_market_later_"), patch.object(app, "_sync_kb_item"), \
-            patch.object(X, "companion_dir", return_value=None) as folder:
-        for step in ("new", "upgrade", "installed"):
-            for item in P.PREVIEWS:
-                if step != "new":
-                    db[item["id"]] = dict(item, version="0.0.1" if step == "upgrade" else item["version"])
+        return db.get(pid)
+
+    def cancel_check(control, item):
+        # Exercise the native buttons and real confirmation. Replace the worker
+        # boundary only, so this never needs the network or writes a package.
+        pid = item["id"]
+        release = dict(ok=True, id=pid, page=P.releases_page(pid), version="v9.0.1", size=1024)
+        with patch.object(threading, "Thread") as worker, patch.object(app, "_ask", return_value=1) as cancel:
+            fire(control)
+            assert worker.call_args.kwargs["args"] == (pid,)
+            worker.return_value.start.assert_called_once()
+            assert app._plug_busy == "check"
+            assert app._plug_pending.get("pid") == pid
+            app._plug_in = ("check", release, pid)
+            app._plug_tick()
+            cancel.assert_called_once()
+            body = cancel.call_args.args[1]
+            assert release["page"] in body and item["access"] in body and "v9.0.1" in body
+            assert not app._plug_busy and app._plug_pending is None
+            worker.return_value.start.assert_called_once()
+
+    with (patch.object(P, "installed", side_effect=read),
+          patch.object(P, "load") as load, patch.object(P, "install_from_zip") as put,
+          patch.object(win, "_market_later_"), patch.object(app, "_sync_kb_item"),
+          patch.object(app, "_plug_versions", {}),
+          patch.object(P, "download") as download):
+        for step in ("new", "upgrade", "legacy", "installed"):
+            for item in P.DISPLAY_PLUGINS:
+                pid = item["id"]
+                version, digest, _ = P.LEGACY_INSTALLS[pid]
+                if step == "upgrade":
+                    db[pid] = dict(id=pid, version="0.0.1", source="preview")
+                elif step == "legacy":
+                    db[pid] = dict(id=pid, version=version, sha256=digest, source="preview")
+                elif step == "installed":
+                    db[pid] = dict(id=pid, version="1.2.3", sha256="a"*64, tree_sha256="b"*64,
+                                   source=P.releases_page(pid))
             win._relayout(animate=False)
             win.market_changed(full=False)
             X.sync_menu(app)
             doc = win.c["market_scroll"].documentView()
             assert not UI.check_layout(doc), UI.check_layout(doc)
-            for item in P.PREVIEWS:
+            if step in ("new", "installed"):
+                with patch.object(threading, "Thread") as worker, patch.object(app, "_warn") as message:
+                    fire(win.c["head_btn"])
+                    if step == "new":
+                        worker.assert_not_called()
+                        message.assert_called_once()
+                    else:
+                        assert worker.call_args.kwargs["args"] == (tuple(db),)
+                        assert not win.c["head_btn"].isEnabled()
+                        results = dict.fromkeys(db, "v1.2.3")
+                        results.update(touchport="v2.1.0", touchtrace=None)
+                        app._plug_in = ("updates", results, None)
+                        app._plug_tick()
+                        assert win.c["head_btn"].isEnabled()
+                        title, body = message.call_args.args
+                        assert title == "1 个插件可更新" and "窗口投送" in body and "透写台" in body
+                        assert "v2.1.0" in win._plugin_status(P.get("touchport"), db["touchport"])[0]
+            for item in P.DISPLAY_PLUGINS:
                 pid = item["id"]
                 button = win.c["mk_%s_main" % pid]
-                menu = app._preview_menu[pid]
+                menu = app._display_plugin_menu[pid]
                 if step == "new":
                     import dptouch_gallery as gallery
                     tile = win.c["mk_%s_preview" % pid]
@@ -514,34 +555,24 @@ def _verify_local_market(app, fire):
                         build.assert_called_once_with(win, pid)
                         build.return_value.makeKeyAndOrderFront_.assert_called_once_with(None)
                         win._preview_win = None
-                if step == "installed":
+                    assert button.title() == "安装" and menu.isHidden()
+                    assert str(win.c["mk_%s_open" % pid].action()) == "onMarketOpenPid:"
+                    cancel_check(button, item)
+                elif step == "upgrade":
+                    assert button.title() == "更新" and menu.isHidden()
+                    cancel_check(button, item)
+                else:
                     assert button.title() == "打开" and not menu.isHidden()
+                    update = win.c["mk_%s_upd" % pid]
+                    assert update.title() == "更新"
+                    cancel_check(update, item)
                     ctl = Mock(is_visible=True)
                     with patch.dict(app._plug_ctls, {pid: ctl}):
                         fire(button)
                         assert button.title() == "收起" and "收起" in menu.title()
                         fire(menu)
                         assert ctl.toggle.call_count == 2
-                else:
-                    assert button.title() == "导入 ZIP…" and menu.isHidden()
-                    fire(button)
-                    choose.assert_called_with(item)
-        if companion:
-            folder.return_value = companion
-            db.clear()
-            choose.reset_mock()
-            win._relayout(animate=False)
-            assert not UI.check_layout(win.c["market_scroll"].documentView())
-            with patch.object(app, "_ask", return_value=1) as cancel:
-                for item in P.PREVIEWS:
-                    button = win.c["mk_%s_main" % item["id"]]
-                    assert button.title() == "安装配套版…"
-                    fire(button)
-                    assert str(companion / item["asset"]) in cancel.call_args.args[1]
-                    assert not app._plug_busy
-                assert cancel.call_count == len(P.PREVIEWS)
-            choose.assert_not_called()
-            folder.return_value = None
+        download.assert_not_called()
         # Verify two installed cards on one row and straddling a row break.
         # Installed extension data and menu actions are all synthetic.
         for other in ((), ("touchkeys",)):
@@ -577,10 +608,8 @@ def verify_native_controls(app, report):
     try:
         import sys
         module = sys.modules[app.__class__.__module__]
-        _verify_local_market(app, fire)
-        report('本地预览插件 AppKit 图片、导入、取消、版本提示、菜单栏及打开与收起派发通过')
-        if os.environ.get("DPTOUCH_SELFTEST_KIT"):
-            report('试用包全部配套 ZIP 通过本机校验，取消安装后零写入、零加载')
+        _verify_plugin_market(app, fire)
+        report('独立插件 AppKit 预览、在线安装与更新确认、取消零下载、旧版兼容、菜单栏及打开与收起派发通过')
         defaults = module.DEFAULTS
         assert defaults['edid_correct'] is True, 'verified geometry must default to automatic'
         import tempfile, json

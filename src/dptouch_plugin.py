@@ -4,7 +4,7 @@
 
 设计约束（用户定过的）
 ----------------------
-* **不随 App 打包**：正式插件按需从仓库下载，开发预览只接受本版清单指定的外置 ZIP。
+* **不随 App 打包**：每个插件按需从各自的 GitHub 仓库下载。
 * 安装前必须让用户看到来源、版本、大小；不偷偷装。
 * 完整性：发版正文里必须写该资产的 SHA256，缺了就拒绝安装。
 * 进程内加载：插件跑在 dptouch 进程里，共用它的「设备控制和数据访问」授权，
@@ -38,13 +38,14 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from dptouch_preview_catalog import PREVIEWS
+from dptouch_display_plugins import DISPLAY_PLUGINS, LEGACY_INSTALLS
 
 UA = "MipadDPTouch"
 API_TIMEOUT = 15
 MAX_ZIP_BYTES = 20 << 20          # 插件包不该超过 20MB
 
 PLUGINS = (
+    *DISPLAY_PLUGINS,
     {
         "id": "touchkeys",
         "name": "屏幕键盘",
@@ -221,7 +222,7 @@ def _local_meta(pid):
 def local_plugins():
     """已安装但没有写进 PLUGINS 的插件 id 列表。"""
     base = plugins_dir()
-    known = {p["id"] for p in (*PLUGINS, *PREVIEWS)}
+    known = {p["id"] for p in PLUGINS}
     out = []
     try:
         names = sorted(os.listdir(base))
@@ -236,7 +237,7 @@ def local_plugins():
 
 
 def registry():
-    out = [dict(p) for p in (*PREVIEWS, *PLUGINS)]
+    out = [dict(p) for p in PLUGINS]
     for pid in local_plugins():
         m = _local_meta(pid)
         if m:
@@ -245,7 +246,7 @@ def registry():
 
 
 def get(pid):
-    for p in (*PLUGINS, *PREVIEWS):
+    for p in PLUGINS:
         if p["id"] == pid:
             return dict(p)
     m = _local_meta(pid)
@@ -265,6 +266,26 @@ def releases_page(pid=DEFAULT_ID):
     return "https://github.com/%s/releases" % repo
 
 
+def installed_projects():
+    """Skip uninstalled projects and local SDK plugins with no trusted update source."""
+    return tuple(m["id"] for m in PLUGINS if m.get("repo") and installed(m["id"]))
+
+
+def check_projects(pids):
+    """A manual, read-only check. One unavailable repository must not mask other results."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def query(pid):
+        try:
+            result = check(pid)
+            return result["version"] if result.get("ok") else None
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(zip(pids, pool.map(query, pids)))
+
+
 # ---------------------------------------------------------------- 纯函数
 
 def parse_version(s):
@@ -281,16 +302,13 @@ def is_newer(remote, local):
 
 def parse_asset_sha256(body, asset_name):
     """从发版正文里抓该资产的 SHA256；找不到返回 None（调用方必须拒绝安装）。"""
-    if not body:
+    if not body or not asset_name:
         return None
-    hexre = re.compile(r"\b([0-9a-fA-F]{64})\b")
-    for line in str(body).splitlines():
-        if asset_name and asset_name.lower() not in line.lower():
-            continue
-        m = hexre.search(line)
-        if m:
-            return m.group(1).lower()
-    return None
+    # Match a whole filename, never a prefixed backup or a digest for another file.
+    filename = re.compile(r"(?<![\w.-])" + re.escape(asset_name) + r"(?![\w.-])", re.I)
+    digests = {value.lower() for line in str(body).splitlines() if filename.search(line)
+               for value in re.findall(r"\b[0-9a-fA-F]{64}\b", line)}
+    return next(iter(digests)) if len(digests) == 1 else None
 
 
 def pick_asset(release, pid=DEFAULT_ID):
@@ -313,43 +331,57 @@ def _open(url, timeout=API_TIMEOUT, opener=None):
 
 
 def check(pid=DEFAULT_ID, opener=None):
-    """读该插件仓库的 latest release。返回 ok/why/version/url/size/sha256/notes/asset/page。"""
+    """查询一个官方仓库的正式发行版。打开扩展页时不联网。"""
     meta = get(pid)
-    if not meta.get("repo"):
-        return {"ok": False, "why": "本地插件请使用配套的 ZIP 文件", "id": pid}
-    api = "https://api.github.com/repos/%s/releases/latest" % meta["repo"]
-    page = releases_page(pid)
     out = {"ok": False, "why": "", "version": "", "url": "", "size": 0,
-           "sha256": None, "notes": "", "asset": "", "page": page, "id": pid}
+           "sha256": None, "notes": "", "asset": "", "page": "", "id": pid}
+    if not meta.get("repo"):
+        out["why"] = "本地插件没有在线更新来源。"
+        return out
+    api = "https://api.github.com/repos/%s/releases/latest" % meta["repo"]
+    page = out["page"] = releases_page(pid)
     try:
         raw = _open(api, opener=opener)
-        rel = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
-    except Exception as e:
-        if pid == "touchcanvas" and isinstance(e, urllib.error.HTTPError) and e.code == 404:
-            out["why"] = "TouchCanvas 暂无正式发布的插件版本；已安装版本不受影响。"
+        rel = json.loads(raw)
+        if not isinstance(rel, dict) or not isinstance(rel.get("assets"), list):
+            raise ValueError("发版信息格式无效")
+        picked = pick_asset(rel, pid)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            out["why"] = meta["brand"] + " 暂无正式发布的插件版本。已安装版本不受影响。"
+        elif e.code in (403, 429):
+            out["why"] = "GitHub 暂时限制了访问，请稍后再试。已安装版本不受影响。"
         else:
-            out["why"] = "取插件发版信息失败：%r" % (e,)
+            out["why"] = "无法查询插件版本（HTTP %d），请稍后重试。" % e.code
         return out
-    picked = pick_asset(rel, pid)
+    except Exception as e:
+        out["why"] = "无法查询插件版本，请检查网络后重试。%s" % e
+        return out
     if picked is None:
-        out["why"] = "这个发版里没有匹配 %s 的资产" % meta["asset_re"]
+        out["why"] = "这个版本缺少 %s 的安装包。" % meta["brand"]
         return out
     name, url, size = picked
-    if pid == "touchcanvas":
-        tag = rel.get("tag_name") or ""
-        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)", tag)
+    tag = rel.get("tag_name") or ""
+    body = str(rel.get("body") or "")
+    digest = parse_asset_sha256(body, name)
+    if pid == "touchcanvas" or display_plugin(pid):
+        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)", str(tag))
         if (not match or rel.get("draft") or rel.get("prerelease")
-                or name != "touchcanvas-plugin-%s.zip" % match[1]
-                or url != "%s/download/%s/%s" % (page, tag, name)):
-            out["why"] = "TouchCanvas 安装包名称、版本或下载来源不符合发版约定。"
+                or name != "%s-plugin-%s.zip" % (pid, match[1])
+                or url != "%s/download/%s/%s" % (page, tag, name)
+                or not 0 < size <= MAX_ZIP_BYTES):
+            out["why"] = meta["brand"] + " 安装包名称、大小、版本或下载来源不符合发版约定。"
             return out
-        if not parse_asset_sha256(rel.get("body") or "", name):
-            out["why"] = "发版正文没有该资产的 SHA256，拒绝安装。"
+        assets = [a for a in rel["assets"] if isinstance(a, dict) and a.get("name") == name]
+        if len(assets) != 1 or (assets[0].get("digest") and
+                               assets[0]["digest"] != "sha256:" + str(digest)):
+            out["why"] = "安装包信息或 SHA256 存在冲突，拒绝安装。"
             return out
-    out.update({"ok": True, "version": rel.get("tag_name") or rel.get("name") or "",
-                "url": url, "size": size, "asset": name,
-                "notes": (rel.get("body") or "")[:800],
-                "sha256": parse_asset_sha256(rel.get("body") or "", name)})
+    if not digest:
+        out["why"] = "发版正文没有该资产的 SHA256，拒绝安装。"
+        return out
+    out.update(ok=True, version=tag or rel.get("name") or "", url=url, size=size, asset=name,
+               notes=body[:800], sha256=digest)
     return out
 
 
@@ -376,7 +408,8 @@ def download(url, dest, sha256=None, opener=None, timeout=600):
             chunks = [data]
         else:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            chunks = urllib.request.urlopen(req, timeout=timeout)
+            response = urllib.request.urlopen(req, timeout=timeout)
+            chunks = iter(lambda: response.read(65536), b"")
         try:
             for b in chunks:
                 n += len(b)
@@ -386,12 +419,29 @@ def download(url, dest, sha256=None, opener=None, timeout=600):
                 f.write(b)
         finally:
             if opener is None:
-                chunks.close()
+                response.close()
     got = h.hexdigest()
     if got.lower() != sha256.lower():
         os.unlink(dest)
         raise PluginError("SHA256 不符：期望 %s…，实际 %s…" % (sha256[:12], got[:12]))
     return dest, got
+
+
+def install_release(release, host_version, pid, before, opener=None):
+    """Apply a previously confirmed result in a worker. Never retain a user-facing archive."""
+    if (not release.get("ok") or release.get("id") != pid
+            or release.get("page") != releases_page(pid)):
+        raise PluginError("插件来源不符。")
+    with tempfile.TemporaryDirectory(prefix="dptouch-download-") as folder:
+        dest = os.path.join(folder, "plugin.zip")
+        download(release["url"], dest, sha256=release["sha256"], opener=opener, timeout=60)
+        if release.get("size") and os.path.getsize(dest) != release["size"]:
+            raise PluginError("下载大小与发布信息不符。")
+        if installed(pid) != before:
+            raise PluginError("下载期间安装状态已改变，请重新检查插件版本。")
+        strict = pid == "touchcanvas" or display_plugin(pid) is not None
+        return install_from_zip(dest, release["page"], host_version, sha256=release["sha256"],
+                                pid=pid, expected_version=release["version"] if strict else None)
 
 
 def read_manifest(path):
@@ -413,13 +463,28 @@ def validate_manifest(meta, host_version, pid=DEFAULT_ID):
     return meta
 
 
-def safe_extract(zip_path, dest):
-    """解压并挡住 ../ 与绝对路径。"""
+def safe_extract(zip_path, dest, *, display=None):
+    """Validate bounds, paths and the DP-in payload shape before writing any file."""
     with zipfile.ZipFile(zip_path) as z:
-        for info in z.infolist():
-            name = info.filename.replace("\\", "/")
-            if name.startswith("/") or ".." in name.split("/"):
-                raise PluginError("插件包里有非法路径：%r" % info.filename)
+        members = z.infolist()
+        if len(members) > 1024 or sum(f.file_size for f in members) > MAX_ZIP_BYTES:
+            raise PluginError("解压后的插件超过大小限制。")
+        seen = set()
+        for info in members:
+            name = info.filename
+            key = name.rstrip("/").casefold()
+            if (not key or name.startswith("/") or "\\" in name or key in seen
+                    or any(s in ("", ".", "..") for s in name.rstrip("/").split("/"))
+                    or stat.S_ISLNK(info.external_attr >> 16)):
+                raise PluginError("插件包里有非法或重复路径：%r" % name)
+            seen.add(key)
+            if display and name != "plugin.json":
+                prefix = display["entry"] + "/"
+                leaf = name.removeprefix(prefix)
+                if (not name.startswith(prefix) or
+                        not (re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*\.py", leaf)
+                             or (display["id"] == "touchstage" and leaf == "practice.pdf"))):
+                    raise PluginError("插件包里有未声明的文件：%r" % name)
         z.extractall(dest)
 
 
@@ -455,55 +520,105 @@ def _version_name(value):
     return re.fullmatch(r"v?[0-9][A-Za-z0-9._+-]*", str(value or ""))
 
 
-def preview(pid):
-    return next((p for p in PREVIEWS if p["id"] == pid), None)
+def display_plugin(pid):
+    """The seven plugins with explicit Open and DP-in lifecycle callbacks."""
+    return next((p for p in DISPLAY_PLUGINS if p["id"] == pid), None)
 
 
-def preview_bytes(pid, path):
-    """Read once. Never hand the extractor a path that can change after confirmation."""
-    item = preview(pid)
-    if not item:
-        raise PluginError("请选择本版配套的插件 ZIP。")
-    # A companion ZIP is a file next to the bundle, outside its signature.
-    # Don't follow a link or wait for a writer if it changes while opening.
-    def regular(p, flags):
-        return os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
-    if os.path.islink(path) or not os.path.isfile(path):
-        raise PluginError("请选择本版配套的插件 ZIP 原文件。")
-    with open(path, "rb", opener=regular) as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise PluginError("请选择本版配套的插件 ZIP 原文件。")
-        blob = f.read(min(item["size"], MAX_ZIP_BYTES) + 1)
-    _check_preview(item, blob)
-    return blob
+def _trusted_tree(pid, record):
+    """Recognize previously installed previews without rewriting the user's files."""
+    if not record or record.get("id") != pid:
+        return None
+    if record.get("source") == "preview":
+        legacy = LEGACY_INSTALLS.get(pid)
+        if legacy and (record.get("version"), record.get("sha256")) == legacy[:2]:
+            return legacy[2]
+    elif (record.get("source") == releases_page(pid)
+          and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(record.get("version")))
+          and re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256")))
+          and re.fullmatch(r"[0-9a-f]{64}", str(record.get("tree_sha256")))):
+        return record["tree_sha256"]
+    return None
 
 
-def _check_preview(item, blob):
-    if (len(blob) != item["size"] or len(blob) > MAX_ZIP_BYTES or
-            hashlib.sha256(blob).hexdigest() != item["sha256"]):
-        raise PluginError("文件与本版 %s 不匹配。请使用配套的 %s。" % (item["brand"], item["asset"]))
+def display_ready(pid, record):
+    """Cheap marker check for the menu. Only read the program when opening it."""
+    return bool(display_plugin(pid) and _trusted_tree(pid, record))
 
 
-def _verify_preview_directory(item, folder):
-    if os.path.islink(folder):
-        raise PluginError("预览插件目录无效")
-    sources = {}
-    remaining = item["size"]
-    for name, expected in item["files"].items():
+def _tree_digest(files):
+    fingerprints = {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+    data = json.dumps(fingerprints, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def _display_sources(pid, folder):
+    """Read the flat entry package exactly once, ignoring caches and unrelated paths."""
+    entry = get(pid)["entry"]
+    directory = os.path.join(folder, entry)
+    if os.path.islink(folder) or os.path.islink(directory) or not os.path.isdir(directory):
+        raise PluginError("插件入口目录无效，请在扩展页重新安装。")
+    names = ["plugin.json"]
+    for name in os.listdir(directory):
+        if name.endswith(".py") or (pid == "touchstage" and name == "practice.pdf"):
+            names.append(entry + "/" + name)
+    if len(names) > 256 or entry + "/__init__.py" not in names:
+        raise PluginError("插件目录不完整，请在扩展页重新安装。")
+
+    def regular(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    files = {}
+    remaining = MAX_ZIP_BYTES
+    for name in names:
         path = os.path.join(folder, name)
-        if (os.path.islink(os.path.dirname(path)) or os.path.islink(path) or
-                not os.path.isfile(path) or os.path.getsize(path) > remaining):
-            raise PluginError("预览插件文件有变动，请重新导入配套的 ZIP。")
-        with open(path,"rb") as f:
-            data = f.read(remaining+1)
-        if len(data) > remaining or hashlib.sha256(data).hexdigest() != expected:
-            raise PluginError("预览插件文件有变动，请重新导入配套的 ZIP。")
-        sources[name] = data
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise PluginError("插件文件无效，请在扩展页重新安装。")
+        with open(path, "rb", opener=regular) as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise PluginError("插件文件类型无效。")
+            data = f.read(remaining + 1)
         remaining -= len(data)
-    return sources
+        if remaining < 0:
+            raise PluginError("插件超过大小限制。")
+        files[name] = data
+    return files
 
 
-class _PreviewLoader:
+def _verify_display_directory(pid, record, folder):
+    expected = _trusted_tree(pid, record)
+    if not expected:
+        raise PluginError("请先在扩展页更新此插件。")
+    files = _display_sources(pid, folder)
+    if _tree_digest(files) != expected:
+        raise PluginError("插件文件有变动，请在扩展页重新安装。")
+    meta = json.loads(files["plugin.json"])
+    if (meta.get("id") != pid or meta.get("version") != record["version"]
+            or meta.get("entry") != get(pid)["entry"] or meta.get("api") != 1):
+        raise PluginError("插件清单与安装记录不符，请重新安装。")
+    return files
+
+
+def restart_required(pid, record):
+    meta = display_plugin(pid)
+    loaded = sys.modules.get(meta["entry"]) if meta else None
+    return bool(record and loaded and getattr(loaded, "_release_digest", None) != record.get("sha256"))
+
+
+def needs_repair(pid, record):
+    """An outdated or damaged local copy can be replaced by the same version online."""
+    if not record or not display_plugin(pid):
+        return False
+    if not display_ready(pid, record):
+        return True
+    try:
+        _verify_display_directory(pid, record, os.path.join(plugin_root(pid), record["version"]))
+    except (OSError, ValueError, PluginError):
+        return True
+    return False
+
+
+class _DisplayLoader:
     """Execute exactly the inspected source, including its relative imports.
 
     The package is flat. Imports are resolved while its entry point loads.
@@ -545,7 +660,7 @@ class _PreviewLoader:
 
     def load(self):
         if any(name.startswith(self.entry+".") for name in tuple(sys.modules)):
-            raise PluginError("预览插件尚有旧组件，请重新启动 App。")
+            raise PluginError("插件尚有旧组件，请重新启动 App。")
         sys.meta_path.insert(0,self)
         try:
             return importlib.import_module(self.entry)
@@ -560,7 +675,8 @@ def installed(pid=DEFAULT_ID, base=None):
     try:
         with open(p, encoding="utf-8") as f:
             d = json.load(f)
-        if d.get("version") and os.path.isdir(os.path.join(root, d["version"])):
+        if (isinstance(d, dict) and isinstance(d.get("version"), str)
+                and _version_name(d["version"]) and os.path.isdir(os.path.join(root, d["version"]))):
             return d
     except Exception:
         pass
@@ -573,16 +689,17 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
     root = plugin_root(pid, base)
     if os.path.islink(root):
         raise PluginError("无法使用符号链接作为插件目录")
-    item = preview(pid)
-    if item:
-        blob = zip_path if isinstance(zip_path, bytes) else preview_bytes(pid, zip_path)
-        _check_preview(item, blob)
-        source, expected_version = "preview", item["version"]
+    item = display_plugin(pid)
+    if item and (source != releases_page(pid) or not sha256 or not expected_version
+                 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", expected_version)):
+        raise PluginError("请通过「扩展」从官方仓库安装。")
+    if isinstance(zip_path, bytes):
+        blob = zip_path
     else:
         with open(zip_path, "rb") as z:
             blob = z.read(MAX_ZIP_BYTES + 1)
-        if len(blob) > MAX_ZIP_BYTES:
-            raise PluginError("插件包超过大小限制")
+    if len(blob) > MAX_ZIP_BYTES:
+        raise PluginError("插件包超过大小限制")
     digest = hashlib.sha256(blob).hexdigest()
     if sha256 and digest != sha256.lower():
         raise PluginError("插件包 SHA256 不匹配")
@@ -591,10 +708,21 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
     try:
         payload = os.path.join(tmp, "package")
         os.mkdir(payload)
-        safe_extract(io.BytesIO(blob), payload)
+        safe_extract(io.BytesIO(blob), payload, display=item)
         if item:
-            _verify_preview_directory(item, payload)
-        meta = read_manifest(os.path.join(payload, "plugin.json"))
+            files = _display_sources(pid, payload)
+            meta = json.loads(files["plugin.json"])
+            if (not isinstance(meta, dict) or meta.get("entry") != item["entry"]
+                    or meta.get("api") != 1 or not meta.get("min_host")
+                    or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(meta["min_host"]))):
+                raise PluginError("插件入口、API 或最低版本不符合要求。")
+            if parse_version(host_version) < parse_version(item["min_host"]):
+                raise PluginError("需要 App ≥ " + item["min_host"])
+            for name, content in files.items():
+                if name.endswith(".py"):
+                    compile(content, name, "exec", dont_inherit=True)
+        else:
+            meta = read_manifest(os.path.join(payload, "plugin.json"))
         validate_manifest(meta, host_version, pid)
         ver = str(meta["version"])
         if expected_version is not None and ver != expected_version.removeprefix("v"):
@@ -605,6 +733,8 @@ def install_from_zip(zip_path, source, host_version, base=None, sha256=None, pid
         rec = {"id": pid, "version": ver, "dir": ver, "source": source,
                "sha256": digest,
                "installed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if item:
+            rec["tree_sha256"] = _tree_digest(files)
         marker = os.path.join(tmp, "installed.json")
         with open(marker, "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False, indent=2)
@@ -648,12 +778,14 @@ def uninstall(pid=DEFAULT_ID, base=None):
         return True
     try:
         rec = installed(pid, base)
+        marker = os.path.join(root, "installed.json")
+        if not rec and os.path.lexists(marker):
+            return False  # A malformed marker must not authorize deleting anything.
         if rec:
             version = rec["version"]
             if not _version_name(version):
                 return False
             shutil.rmtree(os.path.join(root, version))
-        marker = os.path.join(root, "installed.json")
         if os.path.lexists(marker):
             os.unlink(marker)
         if not os.listdir(root):
@@ -676,21 +808,18 @@ def load(pid=DEFAULT_ID, base=None, force=False):
     if not _version_name(rec.get("version")):
         raise PluginError("插件版本目录无效")
     entry = get(pid)["entry"]
-    item = preview(pid)
-    if item:
-        if (rec.get("version") != item["version"] or rec.get("sha256") != item["sha256"] or
-                rec.get("source") != "preview" or rec.get("id") != pid):
-            raise PluginError("请先导入与当前 App 配套的预览插件。")
-        sources = _verify_preview_directory(item, os.path.join(plugin_root(pid, base), rec["version"]))
-    cached = sys.modules.get(entry)
-    if cached is not None:
-        if item and getattr(cached, "_preview_digest", None) != item["sha256"]:
-            raise PluginError("请重新启动 App 使用已更新的插件。")
-        return cached
+    item = display_plugin(pid)
     pkg_dir = os.path.join(plugin_root(pid, base), rec["version"])
     if item:
-        mod = _PreviewLoader(entry, pkg_dir, sources).load()
-        mod._preview_digest = item["sha256"]
+        sources = _verify_display_directory(pid, rec, pkg_dir)
+    cached = sys.modules.get(entry)
+    if cached is not None:
+        if item and getattr(cached, "_release_digest", None) != rec["sha256"]:
+            raise PluginError("请重新启动 App 使用已更新的插件。")
+        return cached
+    if item:
+        mod = _DisplayLoader(entry, pkg_dir, sources).load()
+        mod._release_digest = rec["sha256"]
         return mod
     if pkg_dir not in sys.path:
         sys.path.insert(0, pkg_dir)
@@ -721,8 +850,8 @@ def page_meta(pid):
 
     宿主只认 id/title/icon/order，不懂插件内部实现。
     """
-    if preview(pid):
-        return None  # local preview packages have no auto-loaded sidebar pages
+    if display_plugin(pid):
+        return None  # Only an explicit Open may load these plugins.
     rec = installed(pid)
     if not rec:
         return None
@@ -766,7 +895,7 @@ def selftest_offline():
         else:
             bad.append("%s %s" % (name, extra))
 
-    ck("内置目录顺序（手写画布在 AI 许愿工坊之前）", [p["id"] for p in PLUGINS] ==
+    ck("内置目录顺序（手写画布在 AI 许愿工坊之前）", [p["id"] for p in PLUGINS if not display_plugin(p["id"])] ==
        ["touchkeys", "touchbar", "touchcanvas", "aiworkshop"])
     ck("按 id 取元数据", get("touchbar")["repo"] == "InYvn/TouchBar")
     try:

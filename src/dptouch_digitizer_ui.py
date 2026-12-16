@@ -8,7 +8,7 @@ import dptouch_digitizer as DIG
 import dptouch_digitizer_nav as NAV
 import dptouch_digitizer_views as V
 from dptouch_surface_ui import R,action
-from dptouch_preview_catalog import PREVIEWS
+from dptouch_display_plugins import DISPLAY_PLUGINS
 
 
 EXAMPLE = DIG.Binding(ARR.Layout(1,2,(1920,1080),(1704,1136),(1920,-28),(0,0)),
@@ -48,7 +48,7 @@ def _blocker(app):
         return "请先确认或结束临时显示布局。"
     plugins = getattr(app,"_plug_ctls",{})
     if any(getattr(plugins.get(meta["id"]),"is_visible",False)
-           for meta in PREVIEWS if meta["id"]!="touchtrace"):
+           for meta in DISPLAY_PLUGINS if meta["id"]!="touchtrace"):
         return "请先收起正在使用的双屏插件。"
     return ""
 

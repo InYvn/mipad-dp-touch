@@ -13,15 +13,15 @@ import sys
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
-import package_dp_plugins as packages
 
 APP = "Mipad DP Touch.app"
 EXE = "Contents/MacOS/MipadDPTouch"
-ROOT = packages.ROOT
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = ROOT / "src" / "dptouch_display_plugins.py"
 sys.path.insert(0, str(ROOT / "tablet"))
 import package_pen_split as tablet
 
-ARTIFACTS = ROOT / "build/dp-plugins"
+ARTIFACTS = ROOT / "build/dp-preview"
 GUIDES = ("docs/dp-in-preview.md", "docs/dp-in-plugins.md", "tablet/README.md", "docs/dp-in-exercises.txt")
 SAMPLES = ("assets/plugin-previews/沿海笔记.mdpnotes", "assets/plugin-previews/勾股练习.mdpboard",
            "assets/plugin-previews/山间校对.mdpproof",
@@ -32,15 +32,15 @@ def digest(blob):
     return hashlib.sha256(blob).hexdigest()
 
 
-def verify_host(bundle, catalog):
+def verify_host(bundle, registry):
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle], check=True)
     info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
     if (info.get("CFBundleIdentifier") != "io.github.inyvn.xiaomi-dptouch"
             or info.get("CFBundleExecutable") != "MipadDPTouch"
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", info.get("CFBundleShortVersionString", ""))
             or info.get("CFBundleVersion") != info.get("CFBundleShortVersionString")
-            or info.get("DPPreviewCatalogSHA256") != digest(catalog)):
-        raise ValueError("Host metadata or plugin catalog mismatch. Rebuild with ./build_app.sh")
+            or info.get("DPPluginRegistrySHA256") != digest(registry)):
+        raise ValueError("Host metadata or plugin registry mismatch. Rebuild with ./build_app.sh")
     return info["CFBundleShortVersionString"]
 
 
@@ -87,7 +87,7 @@ def documents(revision):
     return data
 
 
-def contents(items, version, arch, revision, binary_hash, module=None):
+def contents(version, arch, revision, binary_hash, module=None):
     data = documents(revision)
     if module is not None:
         data["tablet/" + module.name] = module_bytes(module, version)
@@ -96,19 +96,11 @@ def contents(items, version, arch, revision, binary_hash, module=None):
                        "   已接线时会等拔线后再切换。仅当显示「待更新」时，拔线后按原方式热重启。")
     else:
         tablet_step = "此包只包含 Mac 端。平板可沿用现有模块，安装方法见 tablet/README.md。"
-    labels = []
-    for meta, blob in items:
-        name = meta["asset"]
-        path = ARTIFACTS / name
-        if path.is_symlink() or path.read_bytes() != blob:
-            raise ValueError("Stale plugin package: " + name)
-        data["Plugins/" + name] = blob
-        labels.append("  %s    %s" % (meta["name"], name))
     guide = (ROOT / "docs/dp-in-quickstart.txt").read_text(encoding="utf-8")
     identity = ("源码版本  " + revision + "\n" if revision else "") + "App 可执行文件 SHA-256  " + binary_hash
     data["先读我.txt"] = guide.format(architecture=arch, version=version, tablet_step=tablet_step,
-                                     plugins="\n".join(labels), identity=identity).encode()
-    data["Plugins.sha256"] = "".join(
+                                     identity=identity).encode()
+    data["SHA256SUMS"] = "".join(
         "%s  %s\n" % (digest(blob), name) for name, blob in sorted(data.items())
     ).encode()
     return data
@@ -117,15 +109,12 @@ def contents(items, version, arch, revision, binary_hash, module=None):
 def publish(output, revision=None, module=None):
     if revision and not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Supply the full 40-digit source commit ID.")
-    items = packages.builds()
-    catalog = packages.catalog(items).encode()
-    if packages.CATALOG.read_bytes() != catalog:
-        raise ValueError("Refresh the preview catalog and rebuild the host.")
+    registry = REGISTRY.read_bytes()
     bundle = ROOT / "dist-pyi" / APP
-    version = verify_host(bundle, catalog)
+    version = verify_host(bundle, registry)
     binary_hash = digest((bundle / EXE).read_bytes())
     arch = subprocess.check_output(["/usr/bin/lipo", "-archs", bundle / EXE], text=True).strip()
-    data = contents(items, version, "Mac · " + arch, revision, binary_hash, module)
+    data = contents(version, "Mac · " + arch, revision, binary_hash, module)
     name = "Mipad-DP-Touch-Preview-" + (version + "-" if module is not None else "")
     name += revision[:7] if revision else binary_hash[:12]
     output.mkdir(exist_ok=True, parents=True)
@@ -149,7 +138,7 @@ def publish(output, revision=None, module=None):
                 raise ValueError("Invalid ZIP entry: " + bad)
         subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, check], check=True)
         restored = check / name
-        verify_host(restored / APP, catalog)
+        verify_host(restored / APP, registry)
         if digest((restored / APP / EXE).read_bytes()) != binary_hash:
             raise ValueError("Host binary changed during packaging.")
         for relative, blob in data.items():

@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import AppKit as A
 import objc
 
-import dptouch_extensions as EXT
 import dptouch_navigation as NAV
 import dptouch_plugin as PLUG
 import dptouch_quick as Q
@@ -31,7 +30,6 @@ def state(owner):
 def operation(owner,key):
     app = owner.app
     source = ""
-    paired = False
     if key in Q.PLUGINS:
         active = getattr(app,"_plug_ctls",{}).get(key)
         if active and getattr(active,"is_visible",False):
@@ -39,14 +37,12 @@ def operation(owner,key):
         else:
             record = PLUG.installed(key)
             if record:
-                source = "ready" if EXT.matches(PLUG.preview(key),record) else "other"
-            else:
-                paired = bool(EXT.companion_dir(app))
+                source = "ready" if PLUG.display_ready(key, record) else "other"
     elif key=="test" and getattr(getattr(app,"_input_check_ui",None),"area",None):
         return Q.Action("","检查中","请先结束平板上正在进行的检查。",False)
     elif key=="pressure" and getattr(getattr(app,"_pressure_ui",None),"lesson",None):
         return Q.Action("","使用中","请先结束当前试写。",False)
-    return Q.resolve(key,state(owner),plugin=source,paired=paired)
+    return Q.resolve(key,state(owner),plugin=source)
 
 
 class MDPQuickSelection(NAV.MDPSelection):

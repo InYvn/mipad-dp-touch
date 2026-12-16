@@ -577,17 +577,18 @@ class DPApp(NSObject):
         self._upd_progress = None        # (已下载, 总字节) —— 菜单项标题显示进度
         self._upd_pending = None         # 查到的新版本, 等用户点「下载并安装」
         self._upd_started = time.time()
-        # 插件（屏幕键盘）: 同样用后台线程 + 主线程取结果
-        self._plug_in = None             # ("check"|"install", data)
+        # 插件下载和版本查询在后台执行，主线程显示结果并征求安装确认。
+        self._plug_in = None             # (kind, data, pid)
         self._tool_in = None             # (tid, {ok, why, path}) 外部工具下载结果
         self._tool_busy = ""             # 正在下载的工具 id
         self._tool_progress = (0, 0)     # (done, total) 字节
-        self._plug_busy = ""             # "" / "check" / "install"
+        self._plug_busy = ""             # "" / "check" / "updates" / "install"
         self._plug_progress = None
         self._plug_mod = None            # 已加载的插件模块
         self._plug_ctl = None            # 插件控制器（键盘面板，兼容旧路径）
         self._plug_ctls = {}             # pid -> 控制器
-        self._plug_pending = None        # 后台查到的发行信息
+        self._plug_pending = None        # 当前查询或安装的插件
+        self._plug_versions = {}         # 最近手动查询的版本，仅供展示
         self.kb_item = None              # 状态栏键盘图标（装了插件才有）
         if not self._hold_instance_lock():
             log("已有另一个实例在跑, 本次退出 (两个实例会把每次点击发两遍)")
@@ -617,7 +618,7 @@ class DPApp(NSObject):
                 _mod = PLUG.load(_sp)
                 _ctl = _mod.create(log=log)
                 _ctl.build()
-                if PLUG.preview(_sp):
+                if PLUG.display_plugin(_sp):
                     from dptouch_ui_selftest import verify_preview_files
                     _details = verify_preview_files(_sp,_mod,_ctl)
                     print("PLUGIN CHECK %s %s" % (_sp,_details),flush=True)
@@ -3034,9 +3035,10 @@ class DPApp(NSObject):
         if it is None:
             return
         rec = PLUG.installed()
-        if self._plug_busy == "check":
+        keyboard = (self._plug_pending or {}).get("pid") == PLUG.DEFAULT_ID
+        if keyboard and self._plug_busy == "check":
             title = "屏幕键盘：正在查询版本…"
-        elif self._plug_busy == "install":
+        elif keyboard and self._plug_busy == "install":
             title = "屏幕键盘：正在安装…"
         elif rec:
             title = ("屏幕键盘：收起" if (self._plug_ctl is not None
@@ -3052,6 +3054,7 @@ class DPApp(NSObject):
         else:
             self.mi_plug_auto.setState_(0)
         self.mi_plug_uninstall.setEnabled_(bool(rec) and not self._plug_busy)
+        self.mi_plug_check.setEnabled_(not self._plug_busy)
         EXT.sync_menu(self)
         self._sync_kb_item()
 
@@ -3112,9 +3115,9 @@ class DPApp(NSObject):
         self._plug_sync()
         self.win.market_changed(full=False)
 
-    def actPreviewPlugin_(self, sender):
+    def actDisplayPlugin_(self, sender):
         pid = str(sender.representedObject())
-        if PLUG.preview(pid) and PLUG.installed(pid):
+        if PLUG.display_ready(pid, PLUG.installed(pid)):
             self.actPluginToggle_(pid)
 
     @objc.python_method
@@ -3148,9 +3151,7 @@ class DPApp(NSObject):
             self._plug_sync()
             return
         # 没装：先去后台查发版信息，再让用户确认（不静默下载）
-        self._plug_busy = "check"
-        self._plug_sync()
-        threading.Thread(target=self._plug_worker_check, daemon=True).start()
+        self.actPluginInstall_(PLUG.DEFAULT_ID)
 
     @objc.python_method
     def plugin_controller(self, pid):
@@ -3204,11 +3205,9 @@ class DPApp(NSObject):
     def actPluginInstall_(self, pid):
         if not pid or self._plug_busy:
             return
-        if PLUG.preview(pid):
-            EXT.install(self, pid, APP_VERSION)
-            return
         self._plug_busy = "check"
         self._plug_pending = {"pid": pid}
+        self._plug_sync()
         try:
             self.win.market_changed()
         except Exception:
@@ -3227,7 +3226,7 @@ class DPApp(NSObject):
             return
         meta = PLUG.get(pid)
         kept = "笔记和附件" if pid == "touchcanvas" else "插件数据"
-        if PLUG.preview(pid):
+        if PLUG.display_plugin(pid):
             if not EXT.may_uninstall(self, meta):
                 return
         elif self._ask("卸载%s插件？" % meta["name"],
@@ -3241,6 +3240,8 @@ class DPApp(NSObject):
         except Exception:
             pass
         ok = PLUG.uninstall(pid)
+        if ok:
+            self._plug_versions.pop(pid, None)
         if pid == "touchkeys":
             self._plug_mod = self._plug_ctl = None
         # 卸载后它的侧栏页没了：别把用户留在空页上
@@ -3374,12 +3375,52 @@ class DPApp(NSObject):
             self.log("放大预览失败: %r" % (e,))
 
     def actPluginCheck_(self, sender):
-        """手动检查插件更新（市场页 / 菜单都走这里）。"""
+        """手动查询所有已安装官方插件。每一项仍由用户在扩展页单独确认。"""
         if self._plug_busy:
             return
-        self._plug_busy = "check"
+        pids = PLUG.installed_projects()
+        if not pids:
+            self._warn("没有可检查的插件", "请先在「扩展」中安装需要的插件。")
+            return
+        self._plug_busy = "updates"
         self._plug_sync()
-        threading.Thread(target=self._plug_worker_check, daemon=True).start()
+        self.win.market_changed()
+        threading.Thread(target=self._plug_worker_updates, args=(pids,), daemon=True).start()
+
+    @objc.python_method
+    def _plug_worker_updates(self, pids):
+        try:
+            versions = PLUG.check_projects(pids)
+        except Exception as exc:
+            log("插件版本查询失败: %s" % type(exc).__name__)
+            versions = dict.fromkeys(pids)
+        self._plug_in = ("updates", versions, None)
+
+    @objc.python_method
+    def _plug_after_updates(self, versions):
+        self._plug_versions = versions
+        updates, failed = [], []
+        for pid, remote in versions.items():
+            record = PLUG.installed(pid)
+            if not record:
+                continue
+            name = PLUG.get(pid)["name"]
+            if not remote:
+                failed.append(name)
+            elif PLUG.is_newer(remote, record["version"]):
+                updates.append("%s  %s → %s" % (name, record["version"], remote))
+        if updates:
+            title = "%d 个插件可更新" % len(updates)
+            body = "\n".join(updates) + "\n\n在「扩展 → 已安装」中点对应插件的「更新」。"
+        elif failed:
+            title = "未能完成全部检查"
+            body = "已成功查询的插件没有新版本。" if len(failed) < len(versions) else ""
+        else:
+            title = "插件已是最新"
+            body = "已检查 %d 个插件。" % len(versions)
+        if failed:
+            body += "\n\n暂时无法查询%s，请稍后重试。现有版本可以继续使用。" % "、".join(failed)
+        self._warn(title, body.strip())
 
     def actKeyboardAuto_(self, sender):
         try:
@@ -3406,15 +3447,7 @@ class DPApp(NSObject):
     @objc.python_method
     def _plug_worker_install(self, res, pid="touchkeys"):
         try:
-            cache = os.path.expanduser("~/Library/Caches/MipadDPTouch")
-            os.makedirs(cache, exist_ok=True)
-            dest = os.path.join(cache, res["asset"])
-            PLUG.download(res["url"], dest, sha256=res.get("sha256"))
-            rec = PLUG.install_from_zip(dest,
-                                        source=res.get("page") or PLUG.releases_page(pid),
-                                        host_version=APP_VERSION,
-                                        sha256=res.get("sha256"), pid=pid,
-                                        expected_version=res.get("version") if pid == "touchcanvas" else None)
+            rec = PLUG.install_release(res, APP_VERSION, pid, res["before"])
             out = {"ok": True, "rec": rec}
         except Exception as e:
             out = {"ok": False, "why": str(e)}
@@ -3423,35 +3456,47 @@ class DPApp(NSObject):
     @objc.python_method
     def _plug_after_check(self, res, pid="touchkeys"):
         meta = PLUG.get(pid)
-        if not res.get("ok"):
-            self._warn("插件信息查询失败", res.get("why") or "原因不明。")
+        if not res.get("ok") or res.get("id") != pid:
+            self._warn("插件信息查询失败", res.get("why") or "插件来源不符。")
             return
         rec = PLUG.installed(pid)
-        if rec is not None:
-            if PLUG.is_newer(res.get("version", ""), rec.get("version", "")):
-                body = ("已安装 %s，仓库里有 %s。\n\n来源：%s\n大小：%s"
-                        % (rec.get("version"), res.get("version"),
-                           res.get("page"), UPD.human_size(res.get("size") or 0)))
-                if self._ask("更新%s插件？" % meta["name"], body, ["下载并更新", "取消"]) != 0:
-                    return
-                self._plug_busy = "install"
-                self._plug_sync()
-                threading.Thread(target=self._plug_worker_install, args=(res, pid),
-                                 daemon=True).start()
+        remote = res["version"]
+        self._plug_versions[pid] = remote
+        action = "安装"
+        if rec:
+            local = rec["version"]
+            if PLUG.is_newer(remote, local):
+                action = "更新"
+            elif PLUG.is_newer(local, remote):
+                self._warn("已安装较新版本", "%s 当前为 %s，保留现有版本。" % (meta["name"], local))
                 return
-            self._warn("已是最新", "已安装的%s插件就是最新版（%s）。" % (meta["name"], rec.get("version")))
+            elif PLUG.needs_repair(pid, rec):
+                action = "重新安装"
+            else:
+                self._warn("已是最新", "%s 已是最新版（%s）。" % (meta["name"], local))
+                return
+        version = "%s → %s" % (rec["version"], remote) if rec else remote
+        body = ("来源：%s\n版本：%s\n大小：%s\n\n" %
+                (res["page"], version, UPD.human_size(res["size"])))
+        if PLUG.display_plugin(pid):
+            body += meta["access"] + "\n\n插件与 App 共用权限。"
+            if meta["entry"] in sys.modules:
+                body += "本次运行继续使用已加载的代码，重启 App 后使用新版本。"
+            else:
+                body += "确认后下载并校验，点「打开」才运行。"
+        else:
+            body += ("安装位置：%s\n\n插件在 App 进程内运行，共用它的「设备控制和数据访问」权限。"
+                     % PLUG.plugin_root(pid))
+        if self._ask("%s%s插件？" % (action, meta["name"]), body, ["下载并" + action, "取消"]) != 0:
             return
-        body = ("这会把%s装到本机（不会随 App 分发）：\n\n" % meta["name"] +
-                "来源：%s\n版本：%s\n大小：%s\n安装位置：%s\n\n"
-                "安装后会在 dptouch 进程内运行，共用它的「设备控制和数据访问」权限。"
-                % (res.get("page"), res.get("version"),
-                   UPD.human_size(res.get("size") or 0), PLUG.plugin_root(pid)))
-        if self._ask("安装%s插件？" % meta["name"], body, ["下载并安装", "取消"]) != 0:
+        if rec != PLUG.installed(pid):
+            self._warn("安装状态已改变", "请重新检查插件版本。")
             return
-        self._plug_pending = res
         self._plug_busy = "install"
         self._plug_sync()
-        threading.Thread(target=self._plug_worker_install, args=(res, pid), daemon=True).start()
+        self.win.market_changed()
+        threading.Thread(target=self._plug_worker_install,
+                         args=(dict(res, before=rec), pid), daemon=True).start()
 
     @objc.python_method
     def _plug_after_install(self, out, pid="touchkeys"):
@@ -3459,7 +3504,16 @@ class DPApp(NSObject):
             self._warn("插件安装失败", out.get("why") or "原因不明。")
             return
         rec = out.get("rec") or {}
-        log("插件安装完成: %s %s" % (rec.get("version"), rec.get("dir")))
+        log("插件安装完成: %s %s" % (pid, rec.get("version")))
+        display = PLUG.display_plugin(pid)
+        if display:
+            # Never close the previous session or show a capture/annotation surface on install.
+            if PLUG.restart_required(pid, rec):
+                self._warn(display["name"] + "已更新",
+                           "已安装 %s。请先保存工作，重启 App 后使用新版本。" % rec["version"])
+            else:
+                self.win.toast(display["name"] + "已安装，点「打开」即可使用。")
+            return
         if pid == "touchcanvas" and PLUG.get(pid)["entry"] in sys.modules:
             self._plug_sync()
             self.win.market_changed()
@@ -3505,11 +3559,19 @@ class DPApp(NSObject):
         if p:
             self._plug_in = None
             kind, data, pid = p
-            self._plug_busy = ""
-            if kind == "check":
-                self._plug_after_check(data, pid)
-            else:
-                self._plug_after_install(data, pid)
+            try:
+                if kind == "check":
+                    self._plug_after_check(data, pid)
+                elif kind == "updates":
+                    self._plug_after_updates(data)
+                else:
+                    self._plug_after_install(data, pid)
+            finally:
+                # Keep the lock through the confirmation panel, including its nested event loop.
+                if kind == "install" or self._plug_busy != "install":
+                    self._plug_busy = ""
+                    self._plug_pending = None
+                    self.win.market_changed()
         if self._plug_ctl is not None:
             try:
                 self._plug_ctl.tick()

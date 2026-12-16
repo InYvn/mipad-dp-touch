@@ -1,4 +1,4 @@
-"""Official local-only previews. Install to a disposable directory, never run live apps."""
+"""Offline host tests for independent release downloads and compatibility."""
 import base64
 import hashlib
 import io
@@ -9,195 +9,184 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import dptouch_plugin as P
 import dptouch_extensions as X
-import package_dp_plugins as B
 
 PID = "dpfixture"
 HOST = "2.5.0"
 
 
-class PreviewTests(unittest.TestCase):
+class ReleaseTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.rec = self.root / PID / "installed.json"
-        self.file = self.root / "demo.zip"
-        self.item = dict(name="测试", brand="Test", id=PID, version="1.0.0", source="preview", api=1,
-                         min_host=HOST, entry=PID+"_plugin", asset=self.file.name, access="test only")
+        self.item = dict(name="测试", brand="Test", id=PID, min_host=HOST, entry=PID+"_plugin",
+                         repo="InYvn/Test", access="test only",
+                         asset_re=r"^dpfixture-plugin-[0-9]+\.[0-9]+\.[0-9]+\.zip$")
         self.entry = self.root / PID / "1.0.0" / (PID+"_plugin") / "__init__.py"
-        members = {"plugin.json": json.dumps(self.item).encode(),
-                   PID+"_plugin/__init__.py": b"VERSION = '1.0.0'\n"}
-        target = io.BytesIO()
-        with zipfile.ZipFile(target, "w") as archive:
-            for path, data in members.items():
-                archive.writestr(path, data)
-        self.blob = target.getvalue()
-        self.file.write_bytes(self.blob)
-        self.item.update(files={p:hashlib.sha256(v).hexdigest() for p,v in members.items()},
-                         size=len(self.blob), sha256=hashlib.sha256(self.blob).hexdigest())
+        self.blob = self.package()
         for change in [patch.dict(os.environ, DPTOUCH_PLUGINS_DIR=tmp.name),
-                       patch.object(P, "PREVIEWS", [self.item])]:
+                       patch.object(P, "PLUGINS", [self.item]),
+                       patch.object(P, "DISPLAY_PLUGINS", [self.item])]:
             change.start()
             self.addCleanup(change.stop)
         self.addCleanup(sys.modules.pop, PID+"_plugin", None)
         self.app = Mock(_plug_busy="", _plug_ctls={})
 
-    def put(self):
-        return P.install_from_zip(self.blob, "preview", HOST, pid=PID)
+    def package(self, version="1.0.0", extra=None, **changes):
+        manifest = dict(self.item, version=version, api=1)
+        manifest.update(changes)
+        members = {"plugin.json": json.dumps(manifest).encode(),
+                   PID+"_plugin/__init__.py": f"VERSION = '{version}'\n".encode()}
+        target = io.BytesIO()
+        with zipfile.ZipFile(target, "w") as archive:
+            for path, data in {**members, **(extra or {})}.items():
+                archive.writestr(path, data)
+        return target.getvalue()
 
-    def test_user_import_does_not_open_or_fetch_code(self):
-        with patch.object(X, "choose", return_value=self.file), patch.object(P, "_open") as get:
-            self.app._ask.return_value = 1
-            X.install(self.app, PID, HOST)
-            self.assertFalse(self.rec.exists())
-            self.assertFalse(self.app._plug_busy)
-            self.app._ask.side_effect = lambda *a: self.file.write_bytes(b"") # change after check
-            X.install(self.app, PID, HOST)
-            record = P.installed(PID)
-            self.assertTrue(X.matches(self.item, record))
+    def check(self, blob=None, version="1.0.0", change=None):
+        data = blob or self.blob
+        name = f"{PID}-plugin-{version}.zip"
+        digest = hashlib.sha256(data).hexdigest()
+        asset = dict(name=name, size=len(data), digest="sha256:" + digest,
+                     browser_download_url=P.releases_page(PID)+f"/download/v{version}/{name}")
+        release = dict(tag_name="v"+version, body=f"{name}  sha256: {digest}", assets=[asset])
+        if change:
+            change(release, asset)
+        def respond(url, timeout):
+            self.assertEqual(url, "https://api.github.com/repos/InYvn/Test/releases/latest")
+            return json.dumps(release)
+        return P.check(PID, opener=respond)
+
+    def put(self, data=None, version="1.0.0", host=HOST, before=None):
+        data = self.blob if data is None else data
+        result = self.check(data, version)
+        self.assertTrue(result["ok"], result)
+        return P.install_release(result, host, PID, before or P.installed(PID),
+                                 opener=lambda url, timeout: data)
+
+    def test_reject_wrong_source_tag_digest_size_or_prerelease(self):
+        for bad in (lambda r,a: r.update(draft=True),
+                    lambda r,a: r.update(prerelease=True),
+                    lambda r,a: r.update(body=""),
+                    lambda r,a: r.update(body="old-"+r["body"]),
+                    lambda r,a: r.update(body=r["body"]+"\n"+a["name"]+" "+"f"*64),
+                    lambda r,a: r.update(tag_name="v2.0.0"),
+                    lambda r,a: r.update(assets=[a,a]),
+                    lambda r,a: a.update(name="dpfixture-plugin-1.0.1.zip"),
+                    lambda r,a: a.update(size=0),
+                    lambda r,a: a.update(size=P.MAX_ZIP_BYTES+1),
+                    lambda r,a: a.update(digest="sha256:"+"0"*64),
+                    lambda r,a: a.update(browser_download_url="https://example.invalid/"+a["name"])):
+            self.assertFalse(self.check(change=bad)["ok"])
+        self.assertFalse(self.rec.exists())
+
+    def test_network_errors_do_not_block_installed_version(self):
+        before = self.put()
+        for code in (403, 404, 429, 502):
+            def error(url, timeout):
+                raise HTTPError(url, code, "error", {}, None)
+            self.assertFalse(P.check(PID, opener=error)["ok"])
+            self.assertEqual(P.installed(PID), before)
+        self.assertEqual(P.load(PID).VERSION, "1.0.0")
+
+    def test_install_is_explicit_and_does_not_load_anything(self):
+        result = self.check()
+        with patch.object(P, "_open") as query:
+            record = P.install_release(result, HOST, PID, None, opener=lambda u,t:self.blob)
+            self.assertTrue(P.display_ready(PID, record))
             self.assertNotIn(PID+"_plugin", sys.modules)
-            self.app._plug_ensure.assert_not_called()
             self.assertIsNone(P.page_meta(PID))
-            self.assertFalse(P.check(PID)["ok"])
-            self.assertEqual(P.load(PID).VERSION, "1.0.0")
+            self.assertFalse(P.needs_repair(PID, record))
             self.assertNotIn(str(self.entry.parents[1]), sys.path)
-            get.assert_not_called()
-            self.assertTrue(P.uninstall(PID))
+            query.assert_not_called()
+        with self.assertRaises(P.PluginError):
+            P.install_from_zip(self.blob, "preview", HOST, pid=PID)
 
-    def test_frozen_kit_only_suggests_a_sibling_without_reading_it(self):
-        suffix = "Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"
-        with patch.object(sys, "frozen", True, create=True), patch.object(Path, "is_file") as read:
-            for name in ("Mipad-DP-Touch-Preview-abcdef1", "Mipad-DP-Touch-Preview-abcdef1 2",
-                         "Mipad-DP-Touch-Preview-2.5.0-abcdef1", "Mipad-DP-Touch-Preview-2.5.0-abcdef1 (2)",
-                         "Mipad-DP-Touch-Preview-abcdef1 (2)", "Mipad-DP-Touch-Preview-" + "7"*40):
-                with patch.object(sys, "executable", str(self.root / name / suffix)):
-                    self.assertEqual(X.companion_dir(self.app), self.root / name / "Plugins")
-            for folder in ("Applications", "Downloads", "Mipad-DP-Touch-Preview-abcdef",
-                           "Mipad-DP-Touch-Preview-2.5.0", "Mipad-DP-Touch-Preview-2-5-0-abcdef1",
-                           "Mipad-DP-Touch-Preview-abcdefg", "Mipad-DP-Touch-Preview-abcdef1.old"):
-                with patch.object(sys, "executable", str(self.root / folder / suffix)):
-                    self.assertIsNone(X.companion_dir(self.app))
-            read.assert_not_called()
-        with patch.object(sys, "executable", str(self.root / "Mipad-DP-Touch-Preview-abcdef1" / suffix)):
-            self.assertIsNone(X.companion_dir(self.app))
-
-    def test_confirmation_is_required_for_each_paired_install(self):
-        self.app._preview_folder = self.root
-        with patch.object(X, "choose") as choose, patch.object(P, "_open") as get:
-            for choice in (None, 1):
-                self.app._ask.return_value = choice
-                X.install(self.app, PID, HOST)
-                self.assertFalse(self.rec.exists())
-                self.assertFalse(self.app._plug_busy)
-                details = self.app._ask.call_args.args[1]
-                for field in (str(self.file), "1.0.0", "KB", "test only", "SHA-256"):
-                    self.assertIn(field, details)
-            self.app._ask.side_effect = lambda *a: self.file.write_bytes(b"")
-            X.install(self.app, PID, HOST)
-            self.assertTrue(X.matches(self.item, P.installed(PID)))
-            choose.assert_not_called()
-            get.assert_not_called()
-            self.assertNotIn(PID+"_plugin", sys.modules)
-            self.assertNotIn(str(self.root), self.rec.read_text())
-
-    def test_user_selected_kit_or_plugins_folder_is_session_only(self):
-        folder = self.root / "试用包" / "Plugins"
-        folder.mkdir(parents=True)
-        (folder / self.file.name).write_bytes(self.blob)
-        for selected in (folder.parent, folder, folder / self.file.name):
-            app = Mock(_plug_busy="")
-            with patch.object(X, "choose", return_value=selected) as choose:
-                app._ask.return_value = 1
-                X.install(app, PID, HOST)
-                self.assertIsNone(X.companion_dir(app))
-                app._ask.return_value = 0
-                X.install(app, PID, HOST)
-                self.assertEqual(X.companion_dir(app), folder)
-                self.assertIsNone(X.companion_dir(self.app))
-                self.assertTrue(X.matches(self.item, P.installed(PID)))
-                self.assertTrue(P.uninstall(PID))
-                X.install(app, PID, HOST)
-                self.assertEqual(choose.call_count, 2)
-                self.assertTrue(P.uninstall(PID))
-
-    def test_invalid_companion_offers_explicit_selection_without_installing(self):
-        self.app._preview_folder = self.root / "Plugins"
-        self.app._preview_folder.mkdir()
-        candidate = self.app._preview_folder / self.file.name
-        with patch.object(X, "choose", return_value=None) as choose:
-            X.install(self.app, PID, HOST)
-            candidate.write_bytes(b"X" + self.blob[1:])
-            X.install(self.app, PID, HOST)
-            candidate.unlink()
-            candidate.symlink_to(self.file)
-            X.install(self.app, PID, HOST)
-            with self.assertRaises(P.PluginError):
-                P.preview_bytes(PID, candidate)
-            candidate.unlink()
-            os.mkfifo(candidate)
-            X.install(self.app, PID, HOST)
-            candidate.unlink()
-            self.app._preview_folder.rmdir()
-            self.app._preview_folder.symlink_to(self.root, target_is_directory=True)
-            X.install(self.app, PID, HOST)
-            self.assertEqual(choose.call_count, 5)
-            self.assertIn("校验", choose.call_args.args[1])
-            self.app._ask.assert_not_called()
-            self.assertFalse(self.rec.exists())
-            self.assertFalse(self.app._plug_busy)
-            choose.return_value = self.file
-            self.app._ask.return_value = 0
-            X.install(self.app, PID, HOST)
-            self.assertTrue(X.matches(self.item, P.installed(PID)))
-            self.assertIn("本地预览包", self.app._ask.call_args.args[1])
-            self.assertEqual(X.companion_dir(self.app), self.root)
-
-    def test_paired_install_rechecks_version_and_does_not_nest(self):
-        self.app._preview_folder = self.root
-        def another_install(*args):
-            X.install(self.app, PID, HOST)
+    def test_download_rechecks_record_and_cleans_up(self):
+        release = self.check()
+        def intervening_install(url, timeout):
             self.put()
-            return 0
-        self.app._ask.side_effect = another_install
-        with patch.object(P, "install_from_zip", wraps=P.install_from_zip) as install:
-            X.install(self.app, PID, HOST)
-            install.assert_called_once()
-            self.app._ask.assert_called_once()
-            self.app._warn.assert_called_once()
-            self.assertFalse(self.app._plug_busy)
-
-
-    def test_wrong_zip_modified_files_and_wrong_host(self):
+            return self.blob
+        with self.assertRaisesRegex(P.PluginError, "改变"):
+            P.install_release(release, HOST, PID, None, opener=intervening_install)
+        before = P.installed(PID)
         for sample in (b"", b"X"+self.blob[1:], self.blob+b"z"):
-            self.file.write_bytes(sample)
-            with patch.object(X, "choose", return_value=self.file):
-                X.install(self.app, PID, HOST)
-            self.app._ask.assert_not_called()
-            self.assertFalse(self.rec.exists())
+            with self.assertRaises(P.PluginError):
+                P.install_release(release, HOST, PID, before, opener=lambda *args:sample)
+        self.assertEqual(P.installed(PID), before)
         with self.assertRaises(P.PluginError):
-            P.install_from_zip(self.blob, "preview", "2.0.0", pid=PID)
-        with self.assertRaises(P.PluginError):
-            P.install_from_zip(self.blob, "preview", HOST, pid=PID, sha256="0"*64)
-        self.put()
+            self.put(host="2.0.0")
+        self.assertFalse(list(self.rec.parent.glob(".install-*")))
+
+    def test_version_entry_and_payload_validation_before_replacing(self):
+        before = self.put()
+        for bad in (self.package("1.0.1"), self.package(id="wrong"), self.package(api=2),
+                    self.package(min_host="9.0.0"), self.package(min_host="later"),
+                    self.package(entry="other_plugin"), self.package(extra={"../other": b""}),
+                    self.package(extra={"other.py": b""}),
+                    self.package(extra={PID+"_plugin/bad.py": b"def foo("}),
+                    self.package(extra={PID+"_plugin/__INIT__.py": b""})):
+            with self.assertRaises((P.PluginError, SyntaxError)):
+                self.put(bad)
+            self.assertEqual(P.installed(PID), before)
+            self.assertFalse(P.needs_repair(PID, before))
+
+    def test_same_version_damage_repair_and_untrusted_marker(self):
+        record = self.put()
         self.entry.write_text("VERSION = '0'")
+        self.assertTrue(P.needs_repair(PID, record))
         with self.assertRaises(P.PluginError):
             P.load(PID)
         self.assertNotIn(PID+"_plugin", sys.modules)
+        self.assertFalse(P.needs_repair(PID, self.put()))
+        self.assertFalse(P.display_ready(PID, dict(record, source="local")))
+        self.assertFalse(P.display_ready(PID, dict(record, id="wrong")))
+        self.assertFalse(P.display_ready(PID, dict(record, sha256=None)))
+        self.assertFalse(P.display_ready(PID, dict(record, version="data")))
+
+    def test_legacy_offline_open_then_unpinned_upgrade_keeps_data_and_session(self):
+        first = self.put()
+        data = self.rec.parent / "data"
+        data.mkdir()
+        (data / "keep").write_bytes(b"saved")
+        legacy = dict(first, source="preview")
+        tree = legacy.pop("tree_sha256")
+        self.rec.write_text(json.dumps(legacy))
+        with patch.dict(P.LEGACY_INSTALLS, {PID:("1.0.0", first["sha256"], tree)}):
+            old = self.rec.read_bytes()
+            self.assertTrue(P.display_ready(PID, legacy))
+            self.assertFalse(P.display_ready(PID, dict(legacy, sha256="f"*64)))
+            self.assertFalse(P.needs_repair(PID, legacy))
+            self.assertEqual(P.load(PID).VERSION, "1.0.0")
+            self.assertEqual(old, self.rec.read_bytes())
+            record = self.put(self.package("3.2.1"), "3.2.1")
+        self.assertTrue(P.display_ready(PID, record))
+        self.assertTrue(P.restart_required(PID, record))
+        self.assertEqual((data/"keep").read_bytes(), b"saved")
+        with self.assertRaisesRegex(P.PluginError, "重新启动"):
+            P.load(PID)
+        sys.modules.pop(PID+"_plugin")
+        self.assertEqual(P.load(PID).VERSION, "3.2.1")
+        self.assertTrue(P.uninstall(PID))
+        self.assertEqual((data/"keep").read_bytes(), b"saved")
+
 
     def test_import_reuses_verified_source_without_searching_other_files(self):
         self.put()
         meta_path = tuple(sys.meta_path)
-        original = P._verify_preview_directory
-        def checked(meta, root):
-            files = original(meta,root)
+        original = P._verify_display_directory
+        def checked(pid, record, root):
+            files = original(pid,record,root)
             self.entry.write_text("VERSION = 'stale'")
             return files
-        with patch.object(P,"_verify_preview_directory",side_effect=checked):
+        with patch.object(P,"_verify_display_directory",side_effect=checked):
             package = P.load(PID)
             self.assertEqual(package.VERSION,"1.0.0")
         self.assertEqual(tuple(sys.meta_path),meta_path)
@@ -206,9 +195,9 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(P.PluginError):
             P.load(PID)
 
-    def test_preview_import_error_removes_loader_and_partial_entry(self):
+    def test_display_import_error_removes_loader_and_partial_entry(self):
         name = PID+"_plugin"
-        loader = P._PreviewLoader(name,self.root,
+        loader = P._DisplayLoader(name,self.root,
                                   {name+"/__init__.py":b"from . import missing\n"})
         meta_path = tuple(sys.meta_path)
         with self.assertRaises(ImportError):
@@ -240,7 +229,7 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(P.uninstall(PID))
         self.assertTrue((data / "draft").exists())
 
-    def test_tick_and_screen_change_only_for_known_previews(self):
+    def test_tick_and_screen_change_only_for_known_displays(self):
         ctl = Mock(is_visible=True)
         third = Mock(is_visible=True)
         self.app._plug_ctls = {PID:ctl, "third":third}
@@ -285,7 +274,7 @@ class PreviewTests(unittest.TestCase):
         ctl.toggle.assert_called_once()
 
     def test_switch_preserves_sessions_and_never_stops_live_output(self):
-        with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchstage","touchink","touchport")]):
+        with patch.object(P,"DISPLAY_PLUGINS",[{"id":p} for p in ("touchstage","touchink","touchport")]):
             stage = Mock(is_visible=True,live=True,job=None)
             ink = Mock(is_visible=False,exporting=False)
             other = Mock(is_visible=True)
@@ -308,7 +297,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_parked_reviews_and_pending_report(self):
         meta = {"id":"touchproof","name":"双屏校对"}
-        with patch.object(P,"PREVIEWS",[meta,{"id":"touchink","name":"屏幕批注"}]):
+        with patch.object(P,"DISPLAY_PLUGINS",[meta,{"id":"touchink","name":"屏幕批注"}]):
             proof = Mock(is_visible=False,unsaved=True,choosing=False,review_job=None)
             ink = Mock(is_visible=False,unsaved=False)
             self.app._plug_ctls = dict(touchproof=proof,touchink=ink)
@@ -326,7 +315,7 @@ class PreviewTests(unittest.TestCase):
             ink.toggle.assert_called_once()
 
     def test_digitizer_allows_only_the_passive_light_table(self):
-        with patch.object(P,"PREVIEWS",[{"id":p} for p in ("touchtrace","touchink")]):
+        with patch.object(P,"DISPLAY_PLUGINS",[{"id":p} for p in ("touchtrace","touchink")]):
             trace = Mock(is_visible=False,choosing=False)
             ink = Mock(is_visible=False)
             self.app._digitizer_ui = Mock(routing=True)
@@ -348,44 +337,53 @@ class PreviewTests(unittest.TestCase):
 
 
 class CatalogTests(unittest.TestCase):
-    def test_plugin_version_is_independent_of_host_and_matches_entry(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(B, "SOURCE", Path(tmp)):
-            root = Path(tmp) / PID
-            entry = root / (PID + "_plugin")
-            entry.mkdir(parents=True)
-            manifest = dict.fromkeys(B.FIELDS, "fixture")
-            manifest.update(id=PID, api=1, entry=entry.name, version="0.3.7", min_host="2.4.1")
-            (root / "plugin.json").write_text(json.dumps(manifest))
-            source = entry / "__init__.py"
-            source.write_text("VERSION = '0.3.7'\n")
-            item, _ = B.package(PID)
-            self.assertEqual(item["asset"], PID + "-plugin-0.3.7.zip")
-            self.assertEqual(item["min_host"], "2.4.1")
-            source.write_text("VERSION = '2.5.0'\n")
-            with self.assertRaisesRegex(ValueError, "VERSION and plugin.json"):
-                B.package(PID)
+    def test_manual_check_is_read_only_and_independent_per_project(self):
+        installed = {"touchstage": "0.9.0", "touchkeys": "0.1.2", "touchink": "0.4.0",
+                     "custom": "0.1.0"}
+        def query(pid):
+            if pid == "touchink":
+                raise TimeoutError()
+            return dict(ok=True, version="v" + installed[pid])
+        with (patch.object(P, "installed", side_effect=installed.get),
+              patch.object(P, "check", side_effect=query) as request,
+              patch.object(P, "download") as download):
+            ids = P.installed_projects()
+            self.assertEqual(set(ids), {"touchstage", "touchkeys", "touchink"})
+            self.assertEqual(P.check_projects(ids),
+                             {"touchstage":"v0.9.0", "touchkeys":"v0.1.2", "touchink":None})
+            self.assertEqual(request.call_count, 3)
+            download.assert_not_called()
+
+    def test_independent_repositories(self):
+        names = ["TouchPort", "TouchInk", "TouchStage", "TouchTrace", "TouchView",
+                 "TouchProof", "TouchMeasure"]
+        self.assertEqual([m["brand"] for m in P.DISPLAY_PLUGINS], names)
+        with patch.object(P, "local_plugins", return_value=[]):
+            ids = P.plugin_ids()
+        self.assertEqual(len(ids), len(set(ids)))
+        for name in names:
+            pid = name.lower()
+            self.assertIn(pid, ids)
+            meta = P.get(pid)
+            self.assertEqual(meta["repo"], "InYvn/" + name)
+            self.assertEqual(meta["entry"], pid + "_plugin")
+            self.assertFalse(set(meta) & {"version","sha256","files","asset"})
+            response = dict(tag_name="v1.4.9", body=f"{pid}-plugin-1.4.9.zip sha256: " + "1"*64,
+                            assets=[dict(name=f"{pid}-plugin-1.4.9.zip", size=999,
+                                         browser_download_url=f"https://github.com/InYvn/{name}/releases/download/v1.4.9/{pid}-plugin-1.4.9.zip")])
+            opener = Mock(return_value=json.dumps(response))
+            self.assertTrue(P.check(pid, opener=opener)["ok"])
+            opener.assert_called_once_with(f"https://api.github.com/repos/InYvn/{name}/releases/latest", P.API_TIMEOUT)
 
     def test_gallery_entries_fit_offscreen_preview(self):
         import plugin_icons
-        for meta in P.PREVIEWS:
+        for meta in P.DISPLAY_PLUGINS:
             key = meta["id"]
             for index,lo,hi in ((plugin_icons.ICONS,192,192),(plugin_icons.LARGE,360,800)):
                 raw = base64.b64decode(index[key],validate=True)
                 self.assertEqual(raw[:8],b"\x89PNG\r\n\x1a\n",key)
                 width = int.from_bytes(raw[16:20],"big")
                 self.assertTrue(lo<=width<=hi,(key,width))
-
-    def test_deterministic_zip_and_bundled_pins(self):
-        items = B.builds()
-        self.assertEqual([m for m, _ in items], P.PREVIEWS)
-        self.assertEqual(B.catalog(items), B.CATALOG.read_text(encoding="utf-8"))
-        self.assertEqual(B.builds(), items)
-        for item, blob in items:
-            self.assertLess(len(blob), P.MAX_ZIP_BYTES)
-            with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                self.assertIsNone(z.testzip())
-                self.assertEqual(set(z.namelist()), set(item["files"]))
-                self.assertNotIn("__pycache__", str(z.namelist()))
 
 
 if __name__ == "__main__":

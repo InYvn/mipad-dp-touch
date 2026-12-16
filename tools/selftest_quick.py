@@ -61,18 +61,18 @@ class Routes(unittest.TestCase):
 
     def test_no_automatic_toggle(self):
         self.assertFalse(Q.resolve("unknown",Q.State()).enabled)
-        for pad,busy,running,paired,source,screen in product((False,True),(False,True),(False,True),
-                (False,True),("visible","other","ready",""),("main","extended","absent","many")):
+        for pad,busy,running,source,screen in product((False,True),(False,True),(False,True),
+                ("visible","other","ready",""),("main","extended","absent","many")):
             state = Q.State(screen,running,pad=pad,busy=busy)
             for pid in Q.PLUGINS:
-                cmd = Q.resolve(pid,state,plugin=source,paired=paired)
+                cmd = Q.resolve(pid,state,plugin=source)
                 if busy or source=="visible":
                     self.assertFalse(cmd.enabled)
                 elif source=="other":
                     self.assertEqual(cmd.verb,"extensions")
                 elif not source:
                     self.assertEqual(cmd.verb,"install")
-                    self.assertEqual("安装配套版" in cmd.caption,paired)
+                    self.assertEqual(cmd.caption, "安装插件…")
                 elif pad and pid!="touchtrace":
                     self.assertFalse(cmd.enabled)
                 else:

@@ -1,4 +1,4 @@
-"""Kit assembly checks using disposable plugin archives. No installation or GUI."""
+"""Kit assembly checks with no bundled plugin archives. No installation or GUI."""
 from pathlib import Path
 import plistlib
 import tempfile
@@ -14,15 +14,12 @@ class PreviewKit(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.items = kit.packages.builds()
-        for meta, blob in self.items:
-            (self.root / meta["asset"]).write_bytes(blob)
         artifacts = patch.object(kit, "ARTIFACTS", self.root)
         artifacts.start()
         self.addCleanup(artifacts.stop)
 
     def data(self):
-        return kit.contents(self.items, "0.1.2", "Mac · arm64", "a"*40, "b"*64)
+        return kit.contents("0.1.2", "Mac · arm64", "a"*40, "b"*64)
 
     def test_only_distributed_files_and_digests(self):
         (self.root / "private.mdpnotes").write_bytes(b"personal")
@@ -44,12 +41,10 @@ class PreviewKit(unittest.TestCase):
         for sample in kit.SAMPLES:
             if sample.endswith(".pdf"):
                 self.assertTrue(data[sample].startswith(b"%PDF-"))
-        self.assertEqual({s for s in data if s.endswith(".zip")},
-                         {"Plugins/" + m["asset"] for m, _ in self.items})
-        for meta, blob in self.items:
-            self.assertIn(meta["asset"], guide)
-            self.assertEqual(kit.digest(data["Plugins/" + meta["asset"]]), meta["sha256"])
-        manifest = data.pop("Plugins.sha256").decode().splitlines()
+        self.assertFalse(any(s.endswith(".zip") or s.startswith("Plugins/") for s in data))
+        self.assertIn("下载并安装", guide)
+        self.assertNotIn("导入 ZIP", guide)
+        manifest = data.pop("SHA256SUMS").decode().splitlines()
         self.assertEqual(len(manifest), len(data))
         for line in manifest:
             digest, filename = line.split("  ", 1)
@@ -70,15 +65,13 @@ class PreviewKit(unittest.TestCase):
 
         write(files)
         with patch.object(kit.tablet, "module_files", return_value=("2.5.0", files)) as expected:
-            data = kit.contents(self.items, "2.5.0", "Mac · arm64", None, "0"*64, module)
+            data = kit.contents("2.5.0", "Mac · arm64", None, "0"*64, module)
             path = "tablet/" + module.name
             self.assertEqual(data[path], module.read_bytes())
-            self.assertIn(kit.digest(data[path]) + "  " + path, data["Plugins.sha256"].decode())
+            self.assertIn(kit.digest(data[path]) + "  " + path, data["SHA256SUMS"].decode())
             self.assertIn(path, data["先读我.txt"].decode())
             self.assertIn("无需打开模块页", data["先读我.txt"].decode())
-            for meta, blob in self.items:
-                self.assertEqual(data["Plugins/" + meta["asset"]], blob)
-                self.assertIn(meta["version"], meta["asset"])
+            self.assertEqual([s for s in data if s.endswith(".zip")], [path])
             with self.assertRaises(ValueError):
                 kit.module_bytes(module, "2.4.1")
             expected.return_value = ("2.4.1", files)
@@ -90,42 +83,37 @@ class PreviewKit(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     kit.module_bytes(module, "2.5.0")
 
-    def test_stale_zip_and_symlink(self):
-        meta, blob = self.items[-1]
-        path = self.root / meta["asset"]
-        path.write_bytes(blob[:-1] + b"x")
-        with self.assertRaises(ValueError):
-            self.data()
-        path.unlink()
-        original = self.root / "other.zip"
-        original.write_bytes(blob)
-        path.symlink_to(original)
-        with self.assertRaises(ValueError):
-            self.data()
+    def test_ignores_stale_plugin_files_and_links(self):
+        before = self.data()
+        path = self.root / "touchink-plugin-0.4.0.zip"
+        path.write_bytes(b"unrelated")
+        self.assertEqual(before, self.data())
+        (self.root / "touchport-plugin-0.3.2.zip").symlink_to(path)
+        self.assertEqual(before, self.data())
 
-    def test_host_must_match_actual_catalog(self):
-        catalog = kit.packages.CATALOG.read_bytes()
+    def test_host_must_match_actual_registry(self):
+        registry = kit.REGISTRY.read_bytes()
         info = self.root / "Contents/Info.plist"
         info.parent.mkdir()
         fields = dict(CFBundleIdentifier="io.github.inyvn.xiaomi-dptouch",
                       CFBundleExecutable="MipadDPTouch", CFBundleShortVersionString="2.5.0",
                       CFBundleVersion="2.5.0")
         with patch.object(kit.subprocess, "run") as verify:
-            for expected in (None, "0"*64, kit.digest(catalog)):
+            for expected in (None, "0"*64, kit.digest(registry)):
                 if expected:
-                    fields["DPPreviewCatalogSHA256"] = expected
+                    fields["DPPluginRegistrySHA256"] = expected
                 info.write_bytes(plistlib.dumps(fields))
-                if expected == kit.digest(catalog):
-                    self.assertEqual(kit.verify_host(self.root, catalog), "2.5.0")
+                if expected == kit.digest(registry):
+                    self.assertEqual(kit.verify_host(self.root, registry), "2.5.0")
                 else:
                     with self.assertRaises(ValueError):
-                        kit.verify_host(self.root, catalog)
+                        kit.verify_host(self.root, registry)
             self.assertEqual(verify.call_count, 3)
             self.assertTrue(verify.call_args.kwargs["check"])
             fields["CFBundleVersion"] = "2.4.1"
             info.write_bytes(plistlib.dumps(fields))
             with self.assertRaises(ValueError):
-                kit.verify_host(self.root, catalog)
+                kit.verify_host(self.root, registry)
 
     def test_no_implicit_document_export(self):
         (self.root / "docs").mkdir()

@@ -2517,8 +2517,18 @@ class SettingsWindow(_Pane):
         v.addSubview_(self.c["extension_total"])
         self.c["head_btn"] = _button("检查更新", self._r(x+w-113, y+9, 113, 31),
                                      self, "onMarketCheck:")
+        self.c["head_btn"].setToolTip_("检查已安装插件的独立仓库，不自动下载")
+        self._market_check_status()
         v.addSubview_(self.c["head_btn"])
         return y+66
+
+    @objc.python_method
+    def _market_check_status(self):
+        button = self.c.get("head_btn")
+        if button is not None:
+            busy = getattr(self.app, "_plug_busy", "")
+            button.setTitle_("正在检查…" if busy == "updates" else "检查更新")
+            button.setEnabled_(not busy)
 
     @objc.python_method
     def _page_plugins(self, v, x, w, y, bottom):
@@ -2611,8 +2621,6 @@ class SettingsWindow(_Pane):
     def _extension_row_actions(self, v, x, w, y, pid, rec, shown, local):
         """右对齐的一排操作: 打开 / 更新 / ⋯ 或 安装 / ↗。"""
         import dptouch_plugin as PLUG
-        import dptouch_extensions as EXT
-        preview = PLUG.preview(pid)
         right = x + w
         menu = _IconButton.alloc().initWithFrame_(self._r(right - 30, y + 33, 30, 30))
         menu.setTitle_("")
@@ -2629,9 +2637,15 @@ class SettingsWindow(_Pane):
             menu.setRepresentedObject_(pid)
             self.c["mk_%s_del" % pid] = menu
             v.addSubview_(menu)
-            if preview and not EXT.matches(preview, rec):
-                right -= 38
-            elif not local and not preview:
+            if PLUG.display_plugin(pid) and not PLUG.display_ready(pid, rec):
+                update_x = right - 38 - 74
+                update = _button("更新", self._r(update_x, y + 33, 74, 30), self,
+                                 "onMarketUpdatePid:", small=True, dark=True)
+                update.setRepresentedObject_(pid)
+                self.c["mk_%s_main" % pid] = update
+                v.addSubview_(update)
+                return update_x
+            if not local:
                 upd = _button("更新", self._r(right - 30 - 8 - 62, y + 33, 62, 30),
                               self, "onMarketUpdatePid:", small=True, dark=True)
                 upd.setRepresentedObject_(pid)
@@ -2640,17 +2654,6 @@ class SettingsWindow(_Pane):
                 open_x = right - 30 - 8 - 62 - 8 - 64
             else:
                 open_x = right - 30 - 8 - 64
-        if preview and not EXT.matches(preview, rec):
-            install_x = right - 110
-            title = "安装配套版…" if EXT.companion_dir(self.app) else "导入 ZIP…"
-            install = _button(title, self._r(install_x, y + 33, 110, 30), self,
-                              "onMarketInstallPid:", small=True, dark=True)
-            install.setRepresentedObject_(pid)
-            install.setToolTip_("核对 " + preview["asset"] + "，确认后安装")
-            self.c["mk_%s_main" % pid] = install
-            v.addSubview_(install)
-            return install_x
-        if rec:
             main = _button("收起" if shown else "打开", self._r(open_x, y + 33, 64, 30),
                            self, "onMarketTogglePid:", small=True)
             main.setRepresentedObject_(pid)
@@ -2682,19 +2685,25 @@ class SettingsWindow(_Pane):
 
     @objc.python_method
     def _plugin_status(self, meta, rec):
-        import dptouch_extensions as EXT
-        busy = getattr(self.app, "_plug_busy", "")
-        if meta.get("source") == "preview":
-            if EXT.matches(meta, rec):
-                return "预览版已安装  ·  "+meta["version"], ART.tint("permissions")
-            return ("需要配套版本" if rec else "本地预览")+"  ·  "+meta["version"], ART.tint("display")
-        if busy == "install" and not rec:
-            return "正在安装…", ART.tint("brand")
+        import dptouch_plugin as PLUG
+        pending = getattr(self.app, "_plug_pending", None) or {}
+        busy = getattr(self.app, "_plug_busy", "") if pending.get("pid") == meta["id"] else ""
+        if busy == "check":
+            return "正在检查…", ART.tint("brand")
+        if busy == "install":
+            return ("正在更新…" if rec else "正在安装…"), ART.tint("brand")
+        if rec and PLUG.display_plugin(meta["id"]) and not PLUG.display_ready(meta["id"], rec):
+            return "请更新插件", ART.tint("display")
         if rec:
+            if PLUG.restart_required(meta["id"], rec):
+                return "重启后生效", ART.tint("display")
             if meta.get("source") == "local":
                 return "本地插件", ART.tint("permissions")
+            remote = getattr(self.app, "_plug_versions", {}).get(meta["id"])
+            if remote and PLUG.is_newer(remote, rec.get("version")):
+                return "可更新至 " + remote, ART.tint("brand")
             return "已安装  ·  %s" % rec.get("version", "?"), ART.tint("permissions")
-        return "正在检查…" if busy == "check" else "未安装", _color("secondaryLabelColor")
+        return "未安装", _color("secondaryLabelColor")
 
     @objc.python_method
     def _market_tool(self, v, x, w, y, meta):
@@ -3016,10 +3025,8 @@ class SettingsWindow(_Pane):
         import dptouch_plugin as PLUG
         pid = sender.representedObject()
         menu = NSMenu.alloc().initWithTitle_("")
-        if PLUG.get(pid).get("repo") or PLUG.preview(pid):
-            title, action = (("重新导入 ZIP…", "onMarketInstallPid:") if PLUG.preview(pid)
-                             else ("项目主页", "onMarketOpenPid:"))
-            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, "")
+        if PLUG.get(pid).get("repo"):
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("项目主页", "onMarketOpenPid:", "")
             item.setTarget_(self)
             item.setRepresentedObject_(pid)
             menu.addItem_(item)
@@ -3035,7 +3042,7 @@ class SettingsWindow(_Pane):
         import dptouch_plugin as PLUG
         from Foundation import NSURL
         NSWorkspace.sharedWorkspace().openURL_(
-            NSURL.URLWithString_(PLUG.releases_page(sender.representedObject())))
+            NSURL.URLWithString_("https://github.com/" + PLUG.get(sender.representedObject())["repo"]))
 
     def onMarketInstall_(self, sender):
         self.app.actKeyboardPlugin_(None)
@@ -3089,6 +3096,7 @@ class SettingsWindow(_Pane):
         """
         if self.page != "plugins":
             return
+        self._market_check_status()
         if full:
             self._market_later_(0.6)
             return

@@ -249,8 +249,12 @@ def port_workspaces(mod,ctl,base,windows,out,suffix):
 
 def ink_example(ctl,mod,out,suffix,selected=False):
     """Render our practice page and the two real plugin layers without grabbing a desktop."""
-    pdf = Path(__file__).resolve().parents[1]/"plugins/touchstage/touchstage_plugin/practice.pdf"
-    doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(pdf.read_bytes()))
+    from io import BytesIO
+    from zipfile import ZipFile
+    from fetch_dp_plugins import verified
+    with ZipFile(BytesIO(verified("touchstage"))) as z:
+        pdf = z.read("touchstage_plugin/practice.pdf")
+    doc = Q.CGPDFDocumentCreateWithProvider(Q.CGDataProviderCreateWithCFData(pdf))
     w,h = 960,540
     assert ctl.size==(w,h)
     board = mod.I.Board()

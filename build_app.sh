@@ -67,16 +67,15 @@ if grep -riq --include='*.py' 'oink' src/ 2>/dev/null; then
 fi
 
 echo "==> 语法检查"
-"$VENV/bin/python" tools/package_dp_plugins.py
-# 记录实际打包的宿主清单，在组装本地试用包时排除同版本号的旧 App。
-PREVIEW_CATALOG_SHA=$(shasum -a 256 src/dptouch_preview_catalog.py | awk '{print $1}')
+# 只校验宿主中的仓库目录，不下载、打包或锁定任何插件的发行版本。
+PLUGIN_REGISTRY_SHA=$(shasum -a 256 src/dptouch_display_plugins.py | awk '{print $1}')
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_pen_alignment.py src/dptouch_pen_guide.py src/dptouch_pen_settings.py \
   src/dptouch_mapping.py src/dptouch_mirror.py src/dptouch_viewport.py src/dptouch_panel_settings.py \
   src/dptouch_audio.py src/dptouch_brightness.py \
   src/dptouch_event_source.py src/dptouch_gesture_bridge.py src/dptouch_function_keys.py src/dptouch_focus.py \
   src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py \
-  src/dptouch_workbench.py src/dptouch_workbench_art.py src/dptouch_preferences.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/tool_icons.py src/dptouch_markdown.py
+  src/dptouch_workbench.py src/dptouch_workbench_art.py src/dptouch_preferences.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/dptouch_display_plugins.py src/tool_icons.py src/dptouch_markdown.py
 
 # 原生 EDID 助手: 必须编译成功且自检通过, 否则直接失败 —— 不能静默吞掉。
 # 助手派生自 github.com/arlint/vedid (MIT, tools/native/LICENSE), 职责:
@@ -193,6 +192,7 @@ echo "==> PyInstaller 打包"
   --hidden-import uuid --hidden-import tempfile --hidden-import dataclasses \
   --hidden-import typing --hidden-import pathlib --hidden-import collections \
   --hidden-import struct --hidden-import threading \
+  --hidden-import concurrent.futures.thread \
   --hidden-import dptouch_sdk \
   --hidden-import dptouch_window_feed \
   --hidden-import dptouch_onboarding \
@@ -253,7 +253,7 @@ plist_str CFBundleName "$APP_NAME"
 plist_str CFBundleDisplayName "$APP_NAME"
 plist_str CFBundleShortVersionString "$VER"
 plist_str CFBundleVersion "$VER"
-plist_str DPPreviewCatalogSHA256 "$PREVIEW_CATALOG_SHA"
+plist_str DPPluginRegistrySHA256 "$PLUGIN_REGISTRY_SHA"
 # 菜单栏应用: 不进 Dock、不抢前台
 plist_raw LSUIElement bool true
 plist_str LSMinimumSystemVersion "11.0"

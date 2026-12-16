@@ -50,13 +50,15 @@ def check(out):
     app = Host()
     app._quick_screen = "extended"
     app._plug_busy = app._quitting = False
-    app._preview_folder = Path(D.CFG_DIR)/"fixture"
     app.remember_quick = lambda values:D.DPApp.remember_quick(app,values)
     panels = dict(link="ConnectionCheck",test="InputCheck",desk="DisplayPlacement",
                   pressure="PressureGuide",pad="Digitizer",picture="PictureCheck")
     for method in (*panels.values(),"PluginToggle","PluginInstall"):
         setattr(app,"act"+method+"_",Mock())
     installed = {}
+    def previous(pid):
+        version, digest, _ = UI.PLUG.LEGACY_INSTALLS[pid]
+        return dict(id=pid, version=version, sha256=digest, source="preview")
     with patch.object(DP,"displays",lambda:app.screens), \
             patch.object(DP,"current",lambda did:app._disp_modes[1]), \
             patch.object(UI.PLUG,"installed",lambda pid="touchkeys",**kw:installed.get(pid)), \
@@ -134,10 +136,10 @@ def check(out):
             app.actDigitizer_.assert_called_once_with(None)
             app._digitizer_ui = None
             tap("quick_teach")
-            assert win.c["quick_open0"].data[5].caption=="安装配套版…"
+            assert win.c["quick_open0"].data[5].caption=="安装插件…"
             tap("quick_open0")
             app.actPluginInstall_.assert_called_once_with("touchstage")
-            installed["touchstage"] = dict(UI.PLUG.preview("touchstage"),source="preview")
+            installed["touchstage"] = previous("touchstage")
             tap("quick_open0")
             toast.assert_called()
             app.actPluginToggle_.assert_not_called()
@@ -191,7 +193,7 @@ def check(out):
             assert "wb_quick" in win.c
             UI.begin(win,"compare")
             for pid in Q.PLUGINS:
-                installed[pid] = dict(UI.PLUG.preview(pid),source="preview")
+                installed[pid] = previous(pid)
             app._quick_screen = "absent"
             app.enabled = False
             UI.refresh(win)
