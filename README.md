@@ -3,9 +3,9 @@
   <h1>Mipad DP Touch</h1>
   <p><strong>用一根 USB-C 线，把小米平板 9 Pro Max 变成 Mac 触控副屏。</strong></p>
   <p>用笔点按、拖拽或写画。搭配平板模块，macOS 27.3 起支持原生多点触控。</p>
-  <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.4.1"><strong>下载 2.4.1</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
+  <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.5.0"><strong>下载 2.5.0</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
   <a href="https://inyvn.github.io/mipad-dp-touch/settings.html#device"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-overview-dark.webp"><img src="docs/assets/settings-overview.webp" width="790" alt="设备工作台 · MacBook 与小米平板连接，分列显示器、手指触控和触控笔状态"></picture></a>
-  <p><sub>2.5.0 试用版界面 · 设备和授权状态为示例，公开下载版仍为 2.4.1。</sub></p>
+  <p><sub>2.5.0 设备工作台 · 设备和授权状态为示例</sub></p>
 </div>
 
 <details>
@@ -38,15 +38,20 @@
 
 ## 准备
 
-**2.5.0 试用包**含 Mac App、同版平板模块、练习和说明。七个 [DP-in 插件](#dp-in-插件)在 App 内按需下载，各自独立更新。详见[平板安装](tablet/README.md#安装与启用)与[改动记录](CHANGELOG.md#未发布)。下方下载链接仍指向已发布的 2.4.1。
+**2.5.0** 支持调整双屏摆放与主屏、把平板当作数位板使用，以及单按悬浮键盘 F1–F6。七个 [DP-in 插件](#dp-in-插件)可以在 App 内按需安装、独立更新。[查看更新日志](CHANGELOG.md)
 
-> 在 2.4.1 卸载 TouchCanvas 前请先备份 `~/Library/Application Support/MipadDPTouch/plugins/touchcanvas/data/`。源码版卸载插件会保留数据目录。
+| 下载 | 适用场景 |
+| --- | --- |
+| [Mac App 2.5.0 · DMG](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/Mipad-DP-Touch-2.5.0.dmg) | Apple 芯片 Mac。只用触控笔、调整显示器或使用插件时，装这一项即可。 |
+| [平板模块 2.5.0 · ZIP](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/mipad-dp-touch-module-v2.5.0.zip) | 要用手指触控或悬浮键盘时，另在平板上通过 KernelSU 安装。先核对[机型与固件要求](tablet/README.md#安装与启用)。 |
+
+> 从 2.4.1 升级时，无需先卸载插件。旧版卸载 TouchCanvas 会删除笔记和附件，请先备份 `~/Library/Application Support/MipadDPTouch/plugins/touchcanvas/data/`。2.5.0 卸载插件会保留数据目录。
 
 - 小米平板 9 Pro Max 和支持视频传输的 USB-C 全功能线。使用笔功能时另备小米焦点触控笔 Pro。
 - Mac 运行 macOS 27。系统原生触控需要 macOS 27.3 或以上。
 - 平板进入 DP-in，通过 USB-C 连接 Mac。
-- 手指触控使用平板侧模块 `mipad-dp-touch-module-v2.4.1.zip`，拆分笔与触控接口，保留双指缩放修正；安装需要平板 root 权限和匹配的硬件及固件。
-- 悬浮键盘默认用 Fn + F1–F12 发送标准功能键。源码版增加了 F1–F6 的[图标功能和 Fn 备用开关](#悬浮键盘)。
+- 平板模块将笔与触控分成两个接口，保留双指缩放修正。安装需要平板 root 权限和匹配的硬件及固件。
+- 悬浮键盘默认用 Fn + F1–F12 发送标准功能键。单按 F1–F6 的用途见[图标功能和 Fn 备用开关](#悬浮键盘)。
 
 ## 按你的配置看功能
 
@@ -62,13 +67,13 @@
 - DP-in 显示画面由平板硬件和系统提供。使用 App 调整 HiDPI、刷新率和映射原厂笔手势都无需平板模块。
 - **自动触控位置修正**仅在设备通过验证后应用。正常退出会尝试恢复原始尺寸。若 App 重启后沿用了已有校正，请在出现「待确认恢复」时重新连接平板，并核对「显示器」页的状态。
 
-### DP-in 新功能预览（开发分支）
+### 2.5.0 功能速查
 
 在「设备」页点「快速开始」，可按场景查找功能。点图钉把常用操作固定到工作台。
 
 <p align="center"><a href="docs/dp-in-preview.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-quick-dark.webp"><img src="docs/assets/settings-quick.webp" width="690" alt="快速开始 · 按场景找功能、搜索操作和固定常用入口"></picture></a></p>
 
-以下功能可在 2.5.0 试用包中体验。目前已做离线验证，真机效果待确认。详见[试用步骤与恢复方法](docs/dp-in-preview.md)。
+各功能的使用条件、操作步骤和恢复方法见 [DP-in 使用指南](docs/dp-in-preview.md)。
 
 | 想做什么 | 在哪里操作 | 使用范围 |
 | --- | --- | --- |
@@ -104,7 +109,7 @@
 
 ### 悬浮键盘
 
-官方悬浮键盘通过模块接入 Mac。**试用单按 F1–F6**，请使用 2.5.0 试用包中的 Mac App 和平板模块。普通双接口和笔优先均支持单按。按[模块安装说明](tablet/README.md#安装与启用)安装后自动启用，首次默认普通双接口，升级保留上次选择。
+官方悬浮键盘通过模块接入 Mac。要**单按 F1–F6** 使用图标功能，请将 Mac App 和平板模块都更新到 2.5.0。普通双接口和笔优先均支持单按。按[模块安装说明](tablet/README.md#安装与启用)安装后自动启用，首次默认普通双接口，升级保留上次选择。
 
 | 操作 | 行为 |
 | --- | --- |
@@ -117,33 +122,31 @@
 | 普通 F7–F12 | 上一首、播放暂停、下一首、静音、音量 − / + |
 | Fn + F1–F12 | 默认发送标准 F1–F12 |
 
-- 在「设置 → 悬浮键盘」开启「平滑滚动」。源码版只处理能识别为已连接平板的滚轮和保留功能键，无法确认来源时保留系统原有行为。
+- 在「设置 → 悬浮键盘」开启「平滑滚动」。App 只处理能识别为已连接平板的滚轮和保留功能键，无法确认来源时保留系统原有行为。
 - 在「设置 → 悬浮键盘 → 查看功能键」点「开始检测」，松开 Fn，依次单按 F1–F6。勾号表示 App 收到了对应图标键。检测期间 App 暂停这六个动作，Fn 备用组合不计入结果。离开该页或切换窗口会清空结果。
-- 双指捏合时如果整个桌面也跟着放大，可在「系统设置 → 无障碍 → 缩放」关闭「配合修饰键使用滚动手势缩放」。源码版检测到该选项开启时，会在「双指捏合」旁显示「打开系统缩放设置…」按钮。关闭后提示自动消失，App 不会代你修改设置。
+- 双指捏合时如果整个桌面也跟着放大，可在「系统设置 → 无障碍 → 缩放」关闭「配合修饰键使用滚动手势缩放」。App 检测到该选项开启时，会在「双指捏合」旁显示「打开系统缩放设置…」按钮。关闭后提示自动消失，App 不会代你修改设置。
 - **单按图标键没反应**时，先确认模块页显示「当前版本的双接口模块已加载」，并检查 App 是否在运行且已获辅助功能与输入监控权限。使用旧模块或其他键盘固件时，可在「设置 → 悬浮键盘 → 查看功能键」开启「用 Fn + F1–F6 触发图标功能」。此开关只影响备用组合，关闭即可恢复标准 Fn + F1–F6。带其他修饰键的标准功能键和 Fn + F7–F12 保持原样。
 - **Mac 内建屏不可调时**，App 只对唯一识别且未镜像的小米平板进行软件调光。画面亮度范围为 25%–100%，每次调节 5 个百分点。按 F2 调回 100%、暂停桥接、断开平板或退出 App 即可恢复。此功能不修改平板背光和自动亮度设置，无需 ADB。
 - F3 需要默认输入设备支持系统静音。F5 需要启用 Siri。F6 通过控制中心识别并切换「勿扰模式」，会短暂打开专注模式面板。如果其他专注模式已开启，App 会保留当前设置。「设置 → 悬浮键盘 → 查看功能键 → 检查勿扰」可检查 App 能否读到开关，不会切换模式。
-- 需要模块 2.4.1 及以上。2.5.0 试用版支持自动启用，仅在管理器显示「待更新」时需要拔线热重启。
+- F7–F12 和标准 Fn 功能键可沿用 2.4.1 模块。2.5.0 模块支持自动启用，仅在管理器显示「待更新」时需要拔线热重启。
 
 ## 快速开始
 
 ### 1. 安装 Mac App
 
-使用 2.5.0 试用包时，按解压目录的「先读我」操作。以下为正式版步骤。
+下载 [Mac App 2.5.0](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/Mipad-DP-Touch-2.5.0.dmg)，核对[发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.5.0)的 SHA-256。打开 DMG，将 **Mipad DP Touch.app** 拖入「应用程序」，然后打开 App。已装旧版时也可以在菜单栏点「检查更新…」。如果之前安装过同版本号的测试包，请用 DMG 手动覆盖。
 
-从 [Releases](https://github.com/InYvn/mipad-dp-touch/releases) 选择 **2.4.1** 的 DMG，打开后将 **Mipad DP Touch.app** 拖入「应用程序」，然后打开 App。
-
-首次打开被系统拦下时（ad-hoc 签名），在「系统设置 → 隐私与安全性 → 安全性」中点「仍要打开」并确认。
+App 使用本地临时签名，未经 Apple 公证。如果仅提示无法验证开发者，核对来源与校验值后，可在「系统设置 → 隐私与安全性 → 安全性」选择「仍要打开」。若提示已损坏或摘要不符，请停止安装并查看[安装指南](INSTALL.md#安装)。
 
 按 App 的分步引导完成**辅助功能**与**输入监控**授权，两项完成后点「重新启动应用」。
 
 ### 2. 准备平板触控模块
 
-下载 [`mipad-dp-touch-module-v2.4.1.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip)，保存到平板，在 平板的模块管理器 → 模块 → 从存储安装中选择 ZIP → 确认启用 → 使用热重启模块完成热重启 → 重新连接 USB-C 或进入 DP-in。模块拆分笔与触控接口，保留双指缩放修正。
+只用笔或调整显示器时可跳过。安装前请核对 [KernelSU、root 和固件要求](tablet/README.md#安装与启用)。仍使用 v1.0 的用户请先在管理器卸载旧模块并热重启。若提示旧模块冲突或运行时异常，请暂停安装并保留提示。
 
-安装前提：KernelSU 管理器、root、Enforcing、arm64、Android 15（API 35）或以上，以及匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic）硬件与 HAL/init 固件契约。
-
-已安装 v1.0，请先在管理器卸载旧模块并热重启，再安装 2.4.1。若安装器仍提示旧模块或不同运行时状态，请停止安装；该状态不能直接覆盖。同 ID 且运行时字节一致的 2.4.1 可覆盖重装。
+1. 下载 [`mipad-dp-touch-module-v2.5.0.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/mipad-dp-touch-module-v2.5.0.zip)，原样保存到平板，在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。
+2. **模块生效后自动启用，无需进入模块页操作。** 已经接线时会等到拔线后再切换。只有管理器显示「待更新」时才需拔线并按设备原有方式热重启。
+3. 用全功能 USB-C 线接回 Mac，在平板进入 DP-in。检查方法及可选的「笔优先」见[平板侧说明](tablet/README.md)。
 
 ### 3. 完成 macOS 原生触控设置
 
@@ -180,7 +183,7 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 
 ## 设备工作台与设置
 
-点 Mac 菜单栏里的应用图标，选择「打开主界面…」（<kbd>⌘</kbd> + <kbd>,</kbd>）。窗口顶部有三个入口。试用版还可从「快速开始」按场景查找功能。
+点 Mac 菜单栏里的应用图标，选择「打开主界面…」（<kbd>⌘</kbd> + <kbd>,</kbd>）。窗口顶部有三个入口，也可从「快速开始」按场景查找功能。
 
 - [**设备**](https://inyvn.github.io/mipad-dp-touch/settings.html#device) 根据 Mac 机型显示连接示意图。MacBook 和 iMac 自带屏幕，Mac mini、Mac Studio 和 Mac Pro 只显示机身，平板可以作为唯一显示器。点下方的显示器、手指触控或触控笔状态，直接打开对应设置。
 - [**扩展**](https://inyvn.github.io/mipad-dp-touch/settings.html#extensions) 通过「全部」「已安装」「第三方工具」筛选。点缩略图看预览，在插件卡片里安装、打开、更新或卸载。详见[插件说明](#dp-in-插件)。
@@ -205,11 +208,11 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 
 在菜单栏选择「检查更新…」，或进入「设置 → 通用」点「检查更新」。有更新时点「下载并安装」，App 会下载、校验 SHA-256、替换并重新打开。通用设置中还可以关闭「自动检查更新」。
 
-卸载 Mac App 时，退出 App，再从「应用程序」删除。平板模块通过平板的模块管理器卸载，详见[平板侧说明](tablet/README.md#卸载)。
+卸载 Mac App 时，退出 App，再从「应用程序」删除。平板模块通过平板的模块管理器卸载，详见[平板侧说明](tablet/README.md#回退与卸载)。
 
 ## DP-in 插件
 
-在支持在线安装的 2.5.0 试用版中打开「扩展 → 全部」，找到需要的插件，点「安装」。核对 GitHub 仓库、版本、大小和访问范围，确认「下载并安装」。安装完成后点「打开」。公开发布的 2.4.1 暂无这七个入口。
+打开「扩展 → 全部」，找到需要的插件，点「安装」。核对 GitHub 仓库、版本、大小和访问范围，确认「下载并安装」。安装完成后点「打开」。
 
 这七个插件分别发布。点顶部「检查更新」可查询已安装插件，点卡片上的「更新」单独确认下载。已安装的同版本插件可以继续使用。插件已在运行时，请先保存工作，再重启 App 使更新生效。
 

@@ -108,11 +108,11 @@
       </li>
       <li id="mac-app">
         <h3>安装 Mac App</h3>
-        <p>打开下载的 DMG，把 Mipad DP Touch 拖进「应用程序」，再从那里打开。根据引导，依次授予「辅助功能」和「输入监控」权限，两项就绪后点「立即重启」。</p>
-        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/Mipad-DP-Touch-2.4.1.dmg"><svg class="i i-download" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版 <span>2.4.1</span></a>
+        <p>在 Apple 芯片 Mac 上打开下载的 DMG，把 Mipad DP Touch 拖进「应用程序」，再从那里打开。根据引导，依次授予「辅助功能」和「输入监控」权限，两项就绪后点「立即重启」。</p>
+        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/Mipad-DP-Touch-2.5.0.dmg"><svg class="i i-download" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>下载 Mac 版 <span>2.5.0</span></a>
         <p>用笔点一下图标，确认能正常点击。如需压感和倾斜，请在「设置 → 触控笔」中切换到专业笔模式，并使用支持数位笔的应用和笔刷。</p>
         <details class="fold"><summary>首次打开时被 macOS 拦下</summary>
-          <p>这个版本使用 ad-hoc 签名。确认安装包来自项目的 <a href="https://github.com/InYvn/mipad-dp-touch/releases">GitHub Releases</a> 后，在「系统设置 → 隐私与安全性 → 安全性」找到本次拦截并选择「仍要打开」。<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">查看图文安装指南</a></p>
+          <p>这个版本使用本地临时签名，未经 Apple 公证。请先核对<a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.5.0">发布页</a>的 SHA-256。如果提示已损坏或校验不符，请停止安装。若仅提示无法验证开发者，可在「系统设置 → 隐私与安全性 → 安全性」找到本次拦截并选择「仍要打开」。<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">查看图文安装指南</a></p>
         </details>
       </li>
       <li id="module">
@@ -121,10 +121,10 @@
         <div class="notice">
           <strong>先检查平板环境</strong>
           <p>需要 KernelSU 管理器、Root、SELinux Enforcing、arm64、Android 15（API 35）及以上。仅适用于匹配的小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic），并要求固件的 HAL 和 init 配置匹配。</p>
-          <p>使用 v1.0 的用户请先卸载旧模块并热重启。若仍提示旧模块或运行时状态不同，请停止安装。仅同 ID 且运行时字节一致的 2.4.1 可覆盖重装。</p>
+          <p>使用 v1.0 的用户请先卸载旧模块并热重启。若提示旧模块冲突或运行时异常，请暂停安装并保留提示。</p>
         </div>
-        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.4.1/mipad-dp-touch-module-v2.4.1.zip"><svg class="i i-box" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7v10l10 5 10-5V7L12 2Zm0 10l10-5m-10 5L2 7m10 5v10M7 4.5 17 9.6"/></svg>下载平板模块 <span>2.4.1 · ZIP</span></a>
-        <p>把 ZIP 存到平板。在模块管理器里选择「模块 → 从存储安装」，选中 ZIP，确认启用。使用热重启模块完成热重启，再重连 USB-C 或重新进入 DP-in。</p>
+        <a class="pill dark" href="https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/mipad-dp-touch-module-v2.5.0.zip"><svg class="i i-box" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7v10l10 5 10-5V7L12 2Zm0 10l10-5m-10 5L2 7m10 5v10M7 4.5 17 9.6"/></svg>下载平板模块 <span>2.5.0 · ZIP</span></a>
+        <p>把 ZIP 原样存到平板。在 KernelSU 的「模块 → 从存储安装」中选中 ZIP。<strong>模块生效后会自动启用，无需打开模块页。</strong>首次默认普通双接口，升级会保留原模式。若已接线，请先拔线让模块切换。仅在管理器显示「待更新」时，按设备原有方式热重启。最后接回 USB-C 并进入 DP-in。</p>
         <a class="text-link" href="https://github.com/InYvn/mipad-dp-touch/blob/main/tablet/README.md">模块说明与兼容条件 <svg class="i i-out" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </li>
       <li id="native">

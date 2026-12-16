@@ -62,7 +62,7 @@ def module_bytes(path, version):
 
 def documents(revision):
     """Include only linked product images and the original practice documents."""
-    repo = "https://github.com/InYvn/mipad-dp-touch/blob/" + (revision or "codex/fix-bridge-stability")
+    repo = "https://github.com/InYvn/mipad-dp-touch/blob/" + (revision or "main")
     data = {"LICENSE": (ROOT / "LICENSE").read_bytes()}
     for name in GUIDES:
         doc = (ROOT / name).read_text(encoding="utf-8")

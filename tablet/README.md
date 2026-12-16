@@ -6,7 +6,7 @@
 
 适用于小米平板 9 Pro Max（yingtian / M367FC / O3 / xring_o3_asic），需要 KernelSU、root、Enforcing、arm64 和 Android 15（API 35）或以上。模块在启用时核对硬件和 DP-in HAL/init 兼容性，不匹配时会拒绝启用。
 
-1. 将完整试用包中 `tablet/mipad-dp-touch-module-v2.5.0.zip` 原样保存到平板。若使用正式版，请从 [GitHub Releases](https://github.com/InYvn/mipad-dp-touch/releases/latest) 选择对应版本。仍在用 v1.0 的用户请先按[主项目安装说明](../README.md#快速开始)卸载旧模块。
+1. 将 [`mipad-dp-touch-module-v2.5.0.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/mipad-dp-touch-module-v2.5.0.zip) 原样保存到平板。可在[发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.5.0)核对模块的 SHA-256。仍在用 v1.0 的用户请先按[主项目安装说明](../README.md#快速开始)卸载旧模块。
 2. 在 KernelSU 的「模块 → 从存储安装」选择该 ZIP。**安装生效后模块自动启用，无需打开模块页或点启用。** 首次默认普通双接口，升级保留上次选的模式。若已接线，模块等到拔线后才切换，不会打断当前连接。
 3. 仅当管理器仍显示「待更新」时，拔线后按设备原有方式热重启。不要整机重启。准备好后用全功能 USB-C 线接回 Mac，进入 DP-in 即可。
 
@@ -22,9 +22,9 @@
 
 固件未提供可靠的触点面积，手掌先于笔落下仍可能被识别为触控。当前只做过离线回放，实机悬停范围、长时间停笔和恢复时机仍需[真机验证](../docs/dp-in-preview.md)。
 
-## 悬浮键盘功能键（未发布）
+## 悬浮键盘功能键
 
-**单按 F1–F6** 请使用 2.5.0 试用包里的 Mac App 和平板模块。普通双接口与笔优先均支持单按。如果之前主动选过兼容模式，升级会沿用该模式。需要单按功能时，先拔线，在「切换触控模式（可选）」中选「普通双接口」。
+要**单按 F1–F6** 使用图标功能，请把 Mac App 和平板模块都更新到 2.5.0。普通双接口与笔优先均支持单按。如果之前主动选过兼容模式，升级会沿用该模式。需要单按功能时，先拔线，在「切换触控模式（可选）」中选「普通双接口」。
 
 如果仍提示旧版，请检查是否还有待更新项。若提示「准备或挂载归属检查失败」，请保留提示，先核对版本与挂载状态。
 

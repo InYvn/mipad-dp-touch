@@ -75,6 +75,25 @@ def check_screens(guide):
     print(f'PASS: {len(seen)} guide and README screenshots, hashes and section links')
 
 
+def check_downloads(pages):
+    """Keep public downloads on the last stable pair even during preview development."""
+    repo = 'https://github.com/InYvn/mipad-dp-touch/releases/'
+    changelog = (DOCS.parent / 'CHANGELOG.md').read_text(encoding='utf-8')
+    version = re.search(r'^## (\d+\.\d+\.\d+) — ', changelog, re.M).group(1)
+    tag = f'v{version}'
+    downloads = {f'{repo}download/{tag}/Mipad-DP-Touch-{version}.dmg',
+                 f'{repo}download/{tag}/mipad-dp-touch-module-{tag}.zip'}
+    for name in ('index.html', 'tutorial.html'):
+        links = pages[DOCS / name].links
+        assets = {link for link in links if link.startswith(repo + 'download/')}
+        assert assets == downloads, (name, assets, downloads)
+    readme = (DOCS.parent / 'README.md').read_text(encoding='utf-8')
+    for link in downloads | {repo + 'tag/' + tag}:
+        assert link in readme, ('README.md', link)
+    assert repo + 'tag/' + tag in pages[DOCS / 'index.html'].links, tag
+    print(f'PASS: {tag} release, Mac DMG and tablet ZIP links')
+
+
 def check():
     pages = {f: Page(f) for f in DOCS.glob('*.html')}
     movies = [url for url in pages[DOCS/'index.html'].links if url.startswith('assets/film/one-cable-')]
@@ -98,6 +117,7 @@ def check():
             if not name.startswith('data:'):
                 assert (DOCS/name).is_file(), name
     check_screens(pages[DOCS / 'settings.html'])
+    check_downloads(pages)
     print(f'PASS: {len(pages)} pages, {total} local links, labels, assets and anchors')
 
 
