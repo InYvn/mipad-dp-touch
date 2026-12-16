@@ -3,6 +3,7 @@ import AppKit as A
 import objc
 
 import dptouch_scale_compare as D
+import dptouch_same_size_ui as Match
 import dptouch_settings_art as Art
 from dptouch_surface_ui import R,action,_text as text,_box as box,_color as color
 
@@ -139,6 +140,7 @@ class MDPScaleComparison(A.NSObject):
     @objc.python_method
     def configure(self,owner):
         self.owner = owner
+        self.guide = self.matched = None
         self.plan,self.selected = D.DEMO,D.DEMO.initial()
         self.scene = 0
         self.note = ""
@@ -149,6 +151,7 @@ class MDPScaleComparison(A.NSObject):
         self.win.setReleasedWhenClosed_(False)
         self.win.setTitle_("分辨率与显示大小")
         self.win.setHidesOnDeactivate_(False)
+        self.win.setTabbingMode_(A.NSWindowTabbingModeDisallowed)
         self.root = v = MDPScaleRoot.alloc().initWithFrame_(R(0,0,W,H))
         v.controller = self
         self.win.setContentView_(v)
@@ -168,7 +171,7 @@ class MDPScaleComparison(A.NSObject):
         self.menu.setAccessibilityLabel_("选择用于对照的分辨率和刷新率")
         v.addSubview_(self.menu)
         self.buttons = {}
-        for key,x,y,w in (("s0",492,511,80),("s1",576,511,80),("s2",660,511,80),
+        for key,x,y,w in (("match",330,511,143),("s0",492,511,80),("s1",576,511,80),("s2",660,511,80),
                           ("larger",20,100,105),("smaller",131,100,105),("native",242,100,132),
                           ("reset",464,100,119),("move",590,100,150),
                           ("done",485,15,90),("apply",585,15,155)):
@@ -237,6 +240,9 @@ class MDPScaleComparison(A.NSObject):
 
     @objc.python_method
     def prepare(self,plan,preferred=None,note=""):
+        if self.guide:
+            self.guide.leave()
+        self.matched = None
         self.plan = plan or D.DEMO
         self.selected = self.plan.initial(preferred)
         self.menu.removeAllItems()
@@ -249,6 +255,8 @@ class MDPScaleComparison(A.NSObject):
         if reset:
             self.trials = (D.Trial(),D.Trial())
         b,p,m = self.buttons,self.plan,self.selected
+        b["match"].update_label("两屏等大…",True)
+        b["match"].setToolTip_("用同一把直尺比对主屏和平板上的字与按钮，找到物理大小最接近的档位")
         for i,name in enumerate(SCENES):
             b["s"+str(i)].update_label(name,True,self.scene==i)
         b["larger"].update_label("字更大",p.step(m,True) is not None)
@@ -270,12 +278,18 @@ class MDPScaleComparison(A.NSObject):
             self.refresh(True)
 
     def windowWillClose_(self,notification):
+        if self.guide:
+            self.guide.leave()
         self.trials = (D.Trial(),D.Trial())
 
     def choose_(self,sender):
+        if self.guide and self.guide.session:
+            return
         i = self.menu.indexOfSelectedItem()
         if sender is self.menu and 0<=i<len(self.plan.choices):
             self.selected = self.plan.choices[i]
+            self.matched = None
+            self.note = ""
             self.refresh(True)
 
     @objc.python_method
@@ -286,6 +300,9 @@ class MDPScaleComparison(A.NSObject):
         if self.example or not now or self.plan!=now:
             self.prepare(now,note="档位或连接已改变。请核对新列表。" if now else
                          "平板档位不可用，已切回示例。")
+            return None
+        if self.matched and Match.binding(self)!=self.matched:
+            self.prepare(now,note="主屏或布局已变化，请重新对照两屏大小。")
             return None
         return now
 
@@ -318,11 +335,18 @@ class MDPScaleComparison(A.NSObject):
         owner.onModeSelection_(table)
 
     def perform_(self,sender):
+        if self.guide and self.guide.session:
+            return
         key = str(sender.identifier())
         if sender is not self.buttons.get(key) or not sender.isEnabled() or sender.isHidden():
             return
         if key=="done":
             self.hide()
+            return
+        if key=="match":
+            if self.guide is None:
+                self.guide = Match.MDPMatchGuide.alloc().init().configure(self)
+            self.guide.enter()
             return
         if key=="apply":
             if not self.example:
@@ -347,6 +371,8 @@ class MDPScaleComparison(A.NSObject):
             self.scene = int(key[1])
         if next_mode:
             self.selected = next_mode
+            self.matched = None
+            self.note = ""
         self.refresh(True)
 
     @objc.python_method
@@ -359,6 +385,9 @@ class MDPScaleComparison(A.NSObject):
 
     @objc.python_method
     def hide(self):
+        if self.guide:
+            self.guide.leave()
+        self.matched = None
         self.win.orderOut_(None)
         self.trials = (D.Trial(),D.Trial())
 
@@ -378,6 +407,10 @@ def check(owner):
         panel.hide()
     elif not panel.example and D.read(owner.app)!=panel.plan:
         panel.prepare(None,note="连接或档位已变化。当前显示示例，重新打开可检查实际档位。")
+    elif panel.guide and panel.guide.session:
+        panel.guide.check()
+    elif panel.matched and Match.binding(panel)!=panel.matched:
+        panel.prepare(panel.plan,note="主屏或布局已变化，请重新对照两屏大小。")
 
 
 def close(owner):

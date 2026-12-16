@@ -1144,8 +1144,20 @@ def verify_native_controls(app, report):
                 board.root.cacheDisplayInRect_toBitmapImageRep_(board.root.bounds(),rep)
                 assert rep and rep.pixelsWide()>=UI.SCALE.W
             assert not board.win.isVisible() and not UI.check_layout(board.root)
+            fire(board.buttons["match"])
+            guide = board.guide
+            assert guide.session and not guide.session.source and guide.pad is None
+            for key in ("lock0","lock1"):
+                fire(guide.buttons[key])
+            assert guide.session.ready and not UI.check_layout(guide.root)
+            layer = guide.root
+            rep = layer.bitmapImageRepForCachingDisplayInRect_(layer.bounds())
+            layer.cacheDisplayInRect_toBitmapImageRep_(layer.bounds(),rep)
+            assert rep and rep.pixelsWide()>=UI.SCALE.W
+            fire(guide.buttons["apply"])
+            assert not guide.session and board.example and not board.buttons["apply"].isEnabled()
             board.hide()
-            report("分辨率档位对照 AppKit 阅读、表格与点按示例通过 · 未切换档位")
+            report("分辨率档位对照 AppKit 阅读、表格、点按与两屏等大示例通过 · 未切换档位")
             fire(win.c['mode_change'])
             assert win.mode_panel.isVisible()
             assert '1704 × 1136' in win.c['disp_summary'].stringValue()
