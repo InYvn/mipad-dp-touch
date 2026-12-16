@@ -14,6 +14,11 @@ MAIN = dict(id=11,main=True,builtin=True,vendor=1552,model=14,serial=1,rotation=
 TABLET = dict(id=22,main=False,builtin=False,vendor=25001,model=4,serial=2,rotation=0,
               name="MI DISPLAY",bounds=(-1704,-28,1704,1136))
 BOTH = [MAIN,TABLET]
+# Mac mini with the DP-in tablet as primary and an external drawing monitor.
+PAD_MAIN = dict(TABLET,main=True,bounds=(0,0,1704,1136))
+DRAWING = dict(MAIN,main=False,builtin=False,name="G27q-30",vendor=12462,model=26344,
+               bounds=(1704,0,1920,1080))
+REVERSED = [PAD_MAIN,DRAWING]
 
 
 class Mapping(TestCase):
@@ -111,7 +116,7 @@ class Mapping(TestCase):
                 self.assertEqual(plan.region==start.full,max(w/h,h/w)<10)
 
 
-    def test_explicit_target_on_primary_only_and_inward_selection(self):
+    def test_explicit_target_and_inward_selection(self):
         binding = D.bind(BOTH,{},44,1.)
         self.assertEqual(D.selected((1920.,1080.),(900,420),(320,820)),(320,260,580,400))
         self.assertEqual(D.selected((1920,1080),(-100,-10),(2500,1400)),binding.full)
@@ -128,6 +133,36 @@ class Mapping(TestCase):
         plan = D.Plan(binding,(100,300,1200,550))
         self.assertEqual(plan.position(PP.decode(3,frame(x=0,y=0)),32767),(100,300))
         self.assertEqual(plan.position(PP.decode(3,frame(x=32767,y=32767)),32767),(1299,849))
+
+    def test_tablet_as_primary_on_each_edge_keeps_canvas_local_and_pen_global(self):
+        lo,hi = (PP.decode(3,frame(x=i,y=i)) for i in (0,32767))
+        for ox,oy in ((1704,0),(-1920,-55),(-99,-1080),(71,1136)):
+            drawing = dict(DRAWING,bounds=(float(ox),float(oy),1920.,1080.))
+            for infos in ([PAD_MAIN,drawing],[drawing,PAD_MAIN]):
+                for target in ("auto","tablet","11","22"):
+                    src = D.bind(infos,dict(target_display=target),44,1.)
+                    self.assertTrue(src.tablet_primary)
+                    self.assertEqual(src.drawing_bounds,(ox,oy,1920,1080))
+                    self.assertEqual(src.drawing_frame(),(ox,56-oy,1920,1080))
+                    self.assertEqual(src.tablet_frame,(0,0,1704,1136))
+                    self.assertEqual(src.drawing_role,"扩展屏")
+                    self.assertEqual(src.full,(0,0,1920,1080))
+                    p = D.Plan(src,(30,60,901,701))
+                    self.assertEqual(p.position(lo,32767),(ox+30,oy+60))
+                    self.assertEqual(p.position(hi,32767),(ox+930,oy+760))
+                    self.assertEqual(src.drawing_frame(p.region),(ox+30,375-oy,901,701))
+                    detail = p.aim(4,(1.,1.))
+                    self.assertEqual(detail.position(lo,32767),(ox+705,oy+585))
+                    self.assertEqual(detail.position(hi,32767),(ox+930,oy+760))
+                    self.assertEqual(detail.spans,(705,585,225,175))
+        for delta in (dict(bounds=(0,0,1704,1136),main=False),dict(mirrored=True),
+                      dict(builtin=True),dict(mirror_unknown=True),dict(passive=True),
+                      dict(sleeping=True),dict(bounds=(8,0,1704,1136))):
+            self.assertIsNone(D.bind([dict(PAD_MAIN,**delta),DRAWING],{},44,1.))
+        for delta in (dict(name="MI DISPLAY"),dict(rotation=42),dict(sleeping=True),
+                      dict(bounds=(1705,0,1920,1080)),dict(bounds=(0,0,1920,1080)),
+                      dict(mirrored=True),dict(mirror_of=22),dict(main=True)):
+            self.assertIsNone(D.bind([PAD_MAIN,dict(DRAWING,**delta)],{},44,1.))
 
     def test_reject_unknown_mirror_duplicates_asleep_and_partial_layouts(self):
         for info in ([],[TABLET],BOTH+[MAIN],[MAIN,MAIN],[TABLET,dict(TABLET,main=True)],
@@ -180,13 +215,79 @@ class PenRouting(TestCase):
     def test_preview_follows_display_changes_without_moving_the_pen(self):
         only = [dict(TABLET,main=True,bounds=(0,0,1704,1136))]
         with patch.object(E.DP,"input_displays",side_effect=[only,BOTH,[MAIN],only]) as displays:
-            self.assertEqual(self.eng.digitizer_preview(),(None,True))
-            self.assertEqual(self.eng.digitizer_preview(),(self.source,False))
-            self.assertEqual(self.eng.digitizer_preview(),(None,False))
-            self.assertEqual(self.eng.digitizer_preview(),(None,True))
+            self.assertEqual(self.eng.digitizer_preview(),(None,"tablet_only"))
+            self.assertEqual(self.eng.digitizer_preview(),(self.source,None))
+            self.assertEqual(self.eng.digitizer_preview(),(None,"missing"))
+            self.assertEqual(self.eng.digitizer_preview(),(None,"tablet_only"))
             self.assertEqual(displays.call_count,4)
         self.assertIsNone(self.eng.active_digitizer())
         self.assertFalse(self.events)
+
+    def test_unavailable_preview_reports_the_failed_check_without_relaxing_it(self):
+        self.eng._pro_devices.clear()
+        for infos,reason in ((REVERSED,"pen"),([PAD_MAIN],"tablet_only"),([],"missing"),
+                             ([dict(PAD_MAIN,mirrored=True)],"mirror"),
+                             ([PAD_MAIN,dict(DRAWING,sleeping=True)],"layout"),
+                             ([PAD_MAIN,dict(DRAWING,name="MI DISPLAY")],"identity"),
+                             (REVERSED+[MAIN],"extra")):
+            self.infos = infos
+            self.assertEqual(self.eng.digitizer_preview(),(None,reason))
+            self.assertIsNone(self.eng.digitizer_context())
+            self.assertFalse(self.eng.start_digitizer(self.pad))
+        self.infos = REVERSED
+        self.eng._pro_devices.add(44)
+        self.eng.cfg["target_display"] = "8822"
+        self.assertEqual(self.eng.digitizer_preview(),(None,"target"))
+        self.assertFalse(self.events)
+
+    def test_tablet_primary_real_report_path_and_primary_swap_mid_stroke(self):
+        e = self.eng
+        self.infos = REVERSED
+        e.refresh_displays()
+        src = e.digitizer_context()
+        self.assertEqual(src.drawing_name,"G27q-30")
+        self.assertEqual(src.drawing_frame(),(1704,56,1920,1080))
+        self.assertEqual((e.b.ox,e.b.oy,e.b.w,e.b.h),(0,0,1704,1136))
+        self.assertTrue(e.start_digitizer(D.initial(src)))
+        self.feed()
+        point = Q.CGEventGetLocation(self.events[-1])
+        self.assertAlmostEqual(point.x,2663.5,delta=.05)
+        self.assertAlmostEqual(point.y,539.5,delta=.05)
+        self.feed(x=.62)
+        self.assertEqual(self.kinds()[-1],6)
+        # Same physical screens, same relative positions. Only the desktop
+        # coordinate origin changes, which must invalidate the old session.
+        self.infos = [dict(DRAWING,main=True,bounds=(0,0,1920,1080)),
+                      dict(PAD_MAIN,main=False,bounds=(-1704,0,1704,1136))]
+        e.refresh_displays()
+        current = e.digitizer_context()
+        self.assertEqual(src.layout,current.layout)
+        self.assertNotEqual(src,current)
+        self.assertIsNone(e.active_digitizer())
+        self.assertEqual(self.kinds()[-2:],[2,24])
+        count = len(self.events)
+        self.feed()
+        self.assertEqual(len(self.events),count)
+        self.feed(8)
+        self.assertFalse(e.start_digitizer(D.initial(src)))
+        self.assertTrue(e.start_digitizer(D.initial(current)))
+        self.feed()
+        self.assertAlmostEqual(Q.CGEventGetLocation(self.events[-1]).x,959.5,delta=.05)
+
+    def test_tablet_primary_monitor_to_left_after_changing_resolution(self):
+        self.infos = [PAD_MAIN,dict(DRAWING,bounds=(-2560.,95.,2560.,1440.))]
+        self.eng.refresh_displays()
+        src = self.eng.digitizer_context()
+        self.assertEqual(src.drawing_frame(),(-2560,-399,2560,1440))
+        self.assertTrue(self.eng.start_digitizer(D.initial(src)))
+        self.feed()
+        point = Q.CGEventGetLocation(self.events[-1])
+        self.assertAlmostEqual(point.x,-1280.5,delta=.05)
+        self.assertAlmostEqual(point.y,814.5,delta=.05)
+        self.infos = REVERSED
+        self.eng.refresh_displays()
+        self.assertIsNone(self.eng.active_digitizer())
+        self.assertEqual(self.kinds()[-2:],[2,24])
 
     def test_only_pro_pen_moves_while_touch_and_alignment_remain_bound_to_tablet(self):
         e = self.eng

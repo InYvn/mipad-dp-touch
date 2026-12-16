@@ -1,6 +1,6 @@
 """Optional local view of the active pen canvas. No changes to pen routing.
 
-The user explicitly selects their primary display with the OS chooser. A
+The user explicitly selects the drawing display with the OS chooser. A
 single native feed gets the original region, never an expanded crop. No
 pixel buffers, file names, or system input events cross into this module.
 """
@@ -15,8 +15,8 @@ from dptouch_surface_ui import R,_text,_color
 FAIL = {
     "busy":"系统选择器正在使用中，请稍后再试。",
     "failed":"未能显示画布，请检查系统的共享提示和屏幕位置。",
-    "rejected":"请选择当前 Mac 主屏。无法核对选屏或画布时，返显不会继续。",
-    "timeout":"等待选屏或画面超时，请重新选择主屏。",
+    "rejected":"请选择专业笔映射的绘图屏。无法核对选屏或画布时，返显不会继续。",
+    "timeout":"等待选屏或画面超时，请重新选择绘图屏。",
 }
 DARK = 0x131C2A
 
@@ -24,11 +24,13 @@ DARK = 0x131C2A
 def consent(plan):
     x,y,w,h = plan.region
     mw,mh = plan.source.layout.main
-    area = (f"整个主屏（{w} × {h} 点）" if plan.region==plan.source.full else
-            f"主屏左上角向右 {x}、向下 {y} 起的 {w} × {h} 点区域")
-    return (f"请在系统选择器中选主屏（{mw} × {mh} 点）。系统按整块显示器授权。\n\n"
+    role,name = plan.source.drawing_role,plan.source.drawing_name
+    target = role+(f"「{name}」" if name else "")
+    area = (f"整个{role}（{w} × {h} 点）" if plan.region==plan.source.full else
+            f"{role}左上角向右 {x}、向下 {y} 起的 {w} × {h} 点区域")
+    return (f"请在系统选择器中选{target}（{mw} × {mh} 点）。系统按整块显示器授权。\n\n"
             f"这次请求的范围为{area}。画布导航仍取自该范围。其他窗口或通知进入这里也会显示，请先移走私密内容。\n\n"
-            "只在平板显示，不保存画面或采集声音。笔尖仍操作主屏，手指不能操作返显内容。"
+            f"只在平板显示，不保存画面或采集声音。笔尖仍操作{role}，手指不能操作返显内容。"
             "画面可能有延迟，点平板底部「停止返显」结束共享。")
 
 
@@ -58,7 +60,7 @@ class MDPCanvasPreviewView(A.NSView):
         _color(DARK).setFill()
         A.NSRectFill(self.bounds())
         w,h = self.bounds().size
-        _text("正在等待主屏画布…",R(20,h/2-20,w-40,40),17,bold=True,
+        _text("正在等待画布…",R(20,h/2-20,w-40,40),17,bold=True,
               fg=_color(0xD6E1EC),align="center")
 
 
@@ -75,7 +77,7 @@ def output(frame):
     panel.setLevel_(A.NSFloatingWindowLevel-1)
     panel.setAlphaValue_(0.)
     view = MDPCanvasPreviewView.alloc().initWithFrame_(R(0,0,*frame.size))
-    view.setAccessibilityLabel_("主屏画布返显。仅专业笔操作主屏，手指可用底部控制栏。")
+    view.setAccessibilityLabel_("画布返显。仅专业笔操作绘图屏，手指可用底部控制栏。")
     view.setWantsLayer_(True)
     view.layer().setMasksToBounds_(True)
     panel.setContentView_(view)
@@ -114,7 +116,7 @@ class MDPCanvasPreview(A.NSObject):
             return False
         screen = panel.screen()
         d = self.plan.source.layout
-        expected = R(d.origin[0],d.main[1]-d.origin[1]-d.panel[1],*d.panel)
+        expected = R(*self.plan.source.tablet_frame)
         return bool(screen and int(screen.deviceDescription()["NSScreenNumber"])==d.tablet
                     and A.NSEqualRects(screen.frame(),expected) and A.NSEqualRects(panel.frame(),expected)
                     and A.NSEqualRects(panel.contentView().bounds(),R(0,0,*d.panel)))
@@ -125,13 +127,14 @@ class MDPCanvasPreview(A.NSObject):
             self.dismiss()
             return
         try:
-            layout = self.plan.source.layout
+            source = self.plan.source
             self.feed = Feed.create()
             self.status("choosing")
             self.timer = A.NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
                 .10,self,"canvasTick:",None,True)
             A.NSRunLoop.mainRunLoop().addTimer_forMode_(self.timer,A.NSRunLoopCommonModes)
-            self.feed.selectCanvasOnDisplay_bounds_region_(layout.primary,R(0,0,*layout.main),R(*self.plan.region))
+            self.feed.selectCanvasOnDisplay_bounds_region_(
+                source.layout.primary,R(*source.drawing_bounds),R(*self.plan.region))
         except Exception:
             self.failed("failed")
 

@@ -611,7 +611,7 @@ class Engine(object):
                                     r.get('kind') in ('tablet', 'display') and rect)
         return r
 
-    def _digitizer_context_locked(self,infos):
+    def _digitizer_device_locked(self):
         if (not self.running or self._stop_flag or self.cfg.get("pro_pen") is not True
                 or len(self._pro_devices)!=1):
             return None
@@ -619,14 +619,16 @@ class Engine(object):
         record = self._device_records.get(device)
         if not record or not record[3]:
             return None
-        return DIG.bind(infos,self.cfg,device,self.started_at)
+        return device
+
+    def _digitizer_context_locked(self,infos):
+        return DIG.bind(infos,self.cfg,self._digitizer_device_locked(),self.started_at)
 
     def digitizer_preview(self):
-        """Report availability and the single-screen hint from the same display snapshot."""
+        """Report availability and the blocking condition from the same display snapshot."""
         infos = DP.input_displays()
         with self._lk:
-            binding = self._digitizer_context_locked(infos)
-        return binding, DIG.tablet_only(infos)
+            return DIG.preview(infos,self.cfg,self._digitizer_device_locked(),self.started_at)
 
     def digitizer_context(self):
         return self.digitizer_preview()[0]

@@ -405,6 +405,48 @@ static Choice *canvasChoice(Fixture *f) {
     return c;
 }
 
+static void testExtendedCanvas(void) {
+    CGRect local = CGRectMake(0,0,1920,1080);
+    CGRect region = CGRectMake(60,32,120,96);
+    assert(canvasPair(19,7,19,local));
+    assert(!canvasPair(19,7,7,local));
+    for (int edge = 0; edge < 4; edge++) {
+        CGRect bounds = CGRectOffset(local, (CGFloat[]){1704,-1920,11,-42}[edge],
+                                     (CGFloat[]){0,-18,1136,-1080}[edge]);
+        assert(canvasPair(19,7,7,bounds));
+        assert(!canvasPair(19,7,19,bounds) && !canvasPair(19,7,14,bounds));
+        assert(!canvasPair(19,19,19,bounds));
+        for (int variant=0; variant<7; variant++) {
+            Fixture *f = [Fixture new];
+            f.testPicker.canvas = YES;
+            CGRect rect = variant==6 ? CGRectOffset(CGRectMake(600,300,120,96),bounds.origin.x,bounds.origin.y)
+                                     : region;
+            [f selectCanvasOnDisplay:19 bounds:bounds region:rect];
+            if (variant==6) {
+                assert([f.state isEqual:@"rejected"] && !f.testPicker.shown);
+                continue;
+            }
+            assert([f.state isEqual:@"choosing"]);
+            Choice *c = [Choice new];
+            c.style = SCShareableContentStyleDisplay;
+            c.displayID = variant==2 ? 7 : 19;
+            c.frame = variant==3 ? local : bounds;
+            c.contentRect = variant==1 ? local : bounds;
+            if (variant==4) c.contentRect = CGRectOffset(local,0,25);
+            if (variant==5) c.contentRect = CGRectInset(bounds,0,1);
+            [f confirm:c];
+            if (variant<2) {
+                assert([f begin]); // makeStream also checks the exact local sourceRect.
+                assert(f.testStream.starts==1);
+                [f stop];
+            } else {
+                assert([f.state isEqual:@"rejected"] && !f.testStream.starts);
+            }
+            [f checkStopped];
+        }
+    }
+}
+
 static void testCanvasColors(Fixture *f, CGRect crop, NSInteger turn) {
     // Red encodes source column, green encodes row. Render the complete layer
     // tree so clipping and actual image direction, not just affine math, count.
@@ -529,6 +571,8 @@ int main(void) {
     @autoreleasepool {
         tests();
         testCanvas();
+        testExtendedCanvas();
+        puts("PASS extended canvas: both primary roles, four origins, local crop and wrong-display rejection");
         puts("PASS canvas feed: cropped source, 12000 projections, 540 pixel checks and 8 fail-closed exits");
         puts("PASS window feed: single & dual holds, cropped reference pixels, latest frame, privacy and stale callbacks");
     }

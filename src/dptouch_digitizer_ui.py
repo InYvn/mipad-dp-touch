@@ -13,10 +13,26 @@ from dptouch_preview_catalog import PREVIEWS
 
 EXAMPLE = DIG.Binding(ARR.Layout(1,2,(1920,1080),(1704,1136),(1920,-28),(0,0)),
                       0,0,0.,(),())
-ONLY_TABLET = "当前平板是唯一显示器，数位板模式需要两块屏幕。"
-CONNECT_MAIN = "请连接另一块显示器并设为主屏，将平板设为扩展屏。"
+PREVIEW_HELP = {
+    "tablet_only":("当前平板是唯一显示器，数位板模式需要两块屏幕。",
+                   "请连接另一块显示器，用作扩展屏或主屏均可。"),
+    "mirror":("当前屏幕正在镜像，无法单独指定绘图屏。",
+              "请在「系统设置 → 显示器」中改用扩展桌面。"),
+    "missing":("尚未检测到平板和绘图屏。",
+               "请确认平板已进入 DP-in，并连接另一块显示器。"),
+    "extra":("当前连接了两块以上的屏幕。",
+             "请只保留小米平板和一块绘图屏。"),
+    "identity":("无法确认哪块屏幕是小米平板。",
+                "请检查平板的 DP-in 连接，并确认只连接了一块小米平板。"),
+    "layout":("暂时无法确认两块屏幕的位置。",
+              "请唤醒两块屏幕，并在「显示器 → 排列」中让两屏相邻。"),
+    "target":("之前选择的光标基准屏已断开。",
+              "请在「屏幕与光标」中重新选择光标基准屏。"),
+    "pen":("两块屏幕已就绪，尚未确认专业笔接管。",
+           "请在「诊断 → 接线回放」中检查笔接口和桥接状态。"),
+}
 CONTROL_HELP = {
-    "choose":"拖出主屏上的矩形区域，不读取屏幕内容",
+    "choose":"在绘图屏上拖出矩形区域，不读取屏幕内容",
     "apply":"本次连接有效。用手指或鼠标点平板下方的按钮可退出",
 }
 
@@ -46,9 +62,8 @@ def _screens(binding):
     if set(items)!={d.primary,d.tablet}:
         return None
     main,tablet = items[d.primary],items[d.tablet]
-    x,y = d.origin
-    r = R(x,d.main[1]-y-d.panel[1],*d.panel)
-    if (not A.NSEqualRects(main.frame(),R(0,0,*d.main)) or
+    r = R(*binding.tablet_frame)
+    if (not A.NSEqualRects(main.frame(),R(*binding.drawing_frame())) or
             not A.NSEqualRects(tablet.frame(),r) or
             not A.NSContainsRect(r,tablet.visibleFrame()) or
             min(tablet.visibleFrame().size)<180):
@@ -144,7 +159,7 @@ class MDPDigitizerPanel(A.NSObject):
 
     @objc.python_method
     def refresh(self):
-        actual,tablet_only = self.app.engine.digitizer_preview() if self.can_probe() else (None,False)
+        actual,issue = self.app.engine.digitizer_preview() if self.can_probe() else (None,None)
         if self.source!=actual:
             self.view.drag = None
             self.message = "连接或方向有变化，请重新确认。" if self.source else ""
@@ -152,14 +167,15 @@ class MDPDigitizerPanel(A.NSObject):
             model = actual or EXAMPLE
             self.plan = DIG.initial(model)
             if self.plan.region!=model.full:
-                self.message = "主屏过长，已选中央区域。可重新圈选主屏画布。"
+                self.message = "绘图屏过长，已选中央区域。可重新圈选画布。"
         reason = _blocker(self.app)
         ready = bool(actual and not reason)
         buttons = self.buttons
         buttons["practice"].update_label("导航练习",True)
-        buttons["practice"].setToolTip_("在两张模拟画面上练习选区，不读取主屏或改变笔尖落点")
-        buttons["choose"].update_label("在主屏圈选…",ready)
-        buttons["full"].update_label("整个主屏",True,self.plan.region==self.plan.source.full)
+        buttons["practice"].setToolTip_("在两张模拟画面上练习选区，不读取屏幕或改变笔尖落点")
+        role = actual.drawing_role if actual else "绘图屏"
+        buttons["choose"].update_label(f"在{role}圈选…",ready)
+        buttons["full"].update_label(f"整个{role}",True,self.plan.region==self.plan.source.full)
         for n in DIG.SCALES:
             buttons[str(n)].update_label(f"{n}%",True,self.plan.percent==n)
         buttons["cancel"].update_label("取消",True)
@@ -168,18 +184,20 @@ class MDPDigitizerPanel(A.NSObject):
         detail = ""
         if reason:
             tip = reason
-        elif tablet_only:
-            tip,detail = ONLY_TABLET,CONNECT_MAIN
+        elif issue in PREVIEW_HELP:
+            tip,detail = PREVIEW_HELP[issue]
         elif self.message:
             tip = self.message
         elif ready:
             tip = "在右图拖出区域。开启后，用手指或鼠标点平板下方「画布导航」。"
         else:
-            tip = "需专业笔已接管，且只用一块小米副屏扩展主屏。右图可试拖。"
-        picture = (self.plan,badge,tip,detail,actual is None)
+            tip = "请确认专业笔已接管，并让平板与另一块屏幕使用扩展桌面。"
+        name = actual.drawing_name if actual else ""
+        picture = (self.plan,badge,tip,detail,actual is None,role,name)
         if getattr(self.view,"picture",None)!=picture:
             self.view.picture = picture
-            self.view.plan,self.view.badge,self.view.tip,self.view.detail,self.view.example = picture
+            (self.view.plan,self.view.badge,self.view.tip,self.view.detail,self.view.example,
+             self.view.role,self.view.drawing_name) = picture
             help_text = tip+detail
             self.view.setToolTip_(help_text)
             for key,description in CONTROL_HELP.items():
@@ -297,8 +315,7 @@ class MDPDigitizerPanel(A.NSObject):
             return
         self.session += 1
         self.sync_trace()
-        x,y,w,h = self.plan.region
-        self.uncover(R(x,self.plan.source.layout.main[1]-y-h,w,h))
+        self.uncover(R(*self.plan.source.drawing_frame(self.plan.region)))
         # On success, leave the artwork uncovered until settings are reopened.
         self.hidden_settings = None
         self.win.orderOut_(None)
@@ -365,8 +382,9 @@ class MDPDigitizerPanel(A.NSObject):
             return
         self.asking_canvas = True
         try:
-            answer = self.app._ask("把主屏画布显示在平板上？",Canvas.consent(plan),
-                                   ["取消","选择主屏…"])
+            role = plan.source.drawing_role
+            answer = self.app._ask(f"把{role}画布显示在平板上？",Canvas.consent(plan),
+                                   ["取消",f"选择{role}…"])
         finally:
             self.asking_canvas = False
         if (answer!=1 or not self.windows or self.session!=session or self.plan is not plan or

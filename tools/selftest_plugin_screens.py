@@ -113,6 +113,22 @@ class ReadOnlyTests(unittest.TestCase):
         engine.active_digitizer.return_value = D.Plan(source,plan.region,plan.percent)
         self.assertIsNone(S._pen_surface(layout,panel,engine))
 
+    def test_tablet_primary_preserves_real_screen_roles_for_plugins(self):
+        pad = dict(PAD,main=True,rotation=0,bounds=(0,0,1704,1136))
+        monitor = dict(MAC,main=False,rotation=0,bounds=(1704,-20,1512,982))
+        screens = [dict(id=20,frame=(0,0,1704,1136),visible=(0,50,1704,1020)),
+                   dict(id=10,frame=(1704,174,1512,982),visible=(1704,174,1512,982))]
+        layout = S.resolve([pad,monitor],screens,20)
+        src = D.bind([pad,monitor],{},103,97.)
+        plan = D.initial(src)
+        panel = SimpleNamespace(routing=True,plan=plan,session=2)
+        engine = Mock()
+        engine.active_digitizer.return_value = plan
+        got = S._pen_surface(layout,panel,engine)
+        self.assertEqual(got["primary"],20)
+        self.assertEqual(got["pen_area"]["size"],(1512,982))
+        self.assertIsNone(S._pen_surface(dict(layout,primary=10),panel,engine))
+
 
 if __name__ == "__main__":
     unittest.main()

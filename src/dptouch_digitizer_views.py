@@ -108,7 +108,7 @@ class MDPDigitizerDiagram(A.NSView):
         if not plan:
             return
         dim = A.NSColor.secondaryLabelColor()
-        _text("将专业笔映射到主屏",R(21,419,220,32),15,bold=True)
+        _text(f"将专业笔映射到{self.role}",R(21,419,220,32),15,bold=True)
         _text(self.badge,R(244,419,141,32),12,fg=dim,align="right")
         _box(R(20,204,W-40,209),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
         size = DIG.DP.PANEL_NATIVE
@@ -123,11 +123,12 @@ class MDPDigitizerDiagram(A.NSView):
         if self.drag:
             _rubber_band(*self.drag)
         _text("平板书写区",R(25,387,215,24),12,bold=True,align="center")
-        _text("主屏绘图区",R(282,387,215,24),12,bold=True,align="center")
+        title = "绘图区" + (" · "+self.drawing_name if self.drawing_name else "")
+        _text(title,R(282,387,215,24),12,bold=True,align="center")
         _text(f"居中 {plan.percent}%  ·  等比映射",R(24,210,217,34),12,fg=dim,align="center")
         size_label = ("示例 · " if self.example else "")+f"{w} × {h} 点"
         _text(size_label,R(281,210,217,34),12,fg=dim,align="center")
-        _text("主屏绘图区",R(22,156,94,36))
+        _text("绘图范围",R(22,156,94,36))
         _text("书写范围",R(22,112,94,36))
         _box(R(21,101,W-42,1),0,_color(0x8693A7,.21))
         _text(self.tip,R(17,77,W-34,23),12,fg=A.NSColor.labelColor() if self.detail else dim,align="center")
@@ -235,9 +236,9 @@ def transparent(frame,key=False):
 def picker(owner,frame):
     window = transparent(frame,True)
     window.setDelegate_(owner)
-    window.setTitle_("圈选主屏绘图区")
+    window.setTitle_("圈选绘图区")
     view = MDPRegionView.alloc().initWithFrame_(R(0,0,*frame.size))
-    view.message = "在主屏拖出绘图区，松手后回到预览"
+    view.message = "在这块屏幕拖出绘图区，松手后回到预览"
     view.setAccessibilityLabel_(view.message+"，Esc 取消")
     view.start = view.end = None
     window.setContentView_(view)
@@ -255,15 +256,16 @@ class MDPDigitizerBar(A.NSView):
         if self.navigation:
             detail = f" · {plan.level}×" if plan.level!=1 else ""
             self.navigation.update_label("画布导航"+detail,self.preview_phase in ("off","live"),plan.level!=1)
-            self.navigation.setToolTip_("在平板上定位主屏的精绘区域，手指或鼠标可操作")
+            self.navigation.setToolTip_("在平板上定位画布的精绘区域，手指或鼠标可操作")
 
     @objc.python_method
     def update_preview(self,plan,phase):
         self.preview_phase = phase
         if self.preview:
+            role = plan.source.drawing_role
             name,tip = {
-                "off":("画布返显…","手动选择主屏，在平板书写区显示画布。只看画面，不转发手指。"),
-                "choosing":("取消选屏","请在系统选择器中选择主屏，或点这里取消。"),
+                "off":("画布返显…",f"手动选择{role}，在平板书写区显示画布。只看画面，不转发手指。"),
+                "choosing":("取消选屏",f"请在系统选择器中选择{role}，或点这里取消。"),
                 "starting":("停止连接","正在等待画布画面，点击可取消。"),
                 "live":("停止返显","停止画布共享，保留当前数位板映射。"),
             }[phase]

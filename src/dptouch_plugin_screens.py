@@ -80,11 +80,11 @@ def _pen_surface(layout, panel, engine):
     if not plan or plan is not panel.plan or layout["mirrored"]:
         return None
     d = plan.source.layout
-    x, y = d.origin
     frames = {s["id"]: (s["frame"], s["rotation"]) for s in layout["screens"]}
-    if (d.tablet != layout["tablet"] or d.primary != layout["primary"] or
-            frames != {d.primary: ((0, 0, *d.main), d.rotations[0]),
-                       d.tablet: ((x, d.main[1]-y-d.panel[1], *d.panel), d.rotations[1])}):
+    primary = d.tablet if plan.source.tablet_primary else d.primary
+    if (d.tablet != layout["tablet"] or primary != layout["primary"] or
+            frames != {d.primary: (plan.source.drawing_frame(), d.rotations[0]),
+                       d.tablet: (plan.source.tablet_frame, d.rotations[1])}):
         return None
     return dict(layout, pen_area=dict(view=plan.guide, size=plan.region[2:],
                                       turn=(d.rotations[1]-plan.source.angle) % 360,

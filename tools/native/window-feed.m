@@ -50,6 +50,14 @@ static BOOL usablePane(CGRect bounds, CGRect pane, CGRect image) {
            CGRectIntersectsRect((CGRect){CGPointZero,pane.size},image);
 }
 
+// Display coordinates are global. SCStreamConfiguration.sourceRect is local
+// to the selected display, even when that display is left of or above (0,0).
+static BOOL canvasPair(CGDirectDisplayID source, CGDirectDisplayID output,
+                       CGDirectDisplayID primary, CGRect bounds) {
+    if (!source || !output || source == output) return NO;
+    return primary == (CGPointEqualToPoint(bounds.origin,CGPointZero) ? source : output);
+}
+
 // Render just the visible reference region into owned memory. Do not pin a
 // ScreenCaptureKit buffer or keep the rest of the selected window in a still.
 static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
@@ -176,7 +184,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 }
 
 - (BOOL)sourceIsCurrent {
-    return _source && _source == CGMainDisplayID() &&
+    return _source && ((_source == CGMainDisplayID()) == CGPointEqualToPoint(_sourceBounds.origin,CGPointZero)) &&
         CGDisplayIsActive(_source) && !CGDisplayIsAsleep(_source) &&
         !CGDisplayIsInMirrorSet(_source) && CGRectEqualToRect(CGDisplayBounds(_source),_sourceBounds);
 }
@@ -186,8 +194,11 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     if (![self sourceIsCurrent] || filter.style != SCShareableContentStyleDisplay ||
         filter.includedDisplays.count != 1) return NO;
     SCDisplay *selected = filter.includedDisplays.firstObject;
+    // Keep the selected screen's exact ID and global frame pinned. A whole
+    // display filter may describe that same extent in display-local points.
+    CGRect local = (CGRect){CGPointZero,_sourceBounds.size};
     return selected.displayID == _source && CGRectEqualToRect(selected.frame,_sourceBounds) &&
-           CGRectEqualToRect(filter.contentRect,_sourceBounds);
+           (CGRectEqualToRect(filter.contentRect,_sourceBounds) || CGRectEqualToRect(filter.contentRect,local));
 }
 
 - (void)present {
@@ -234,8 +245,9 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     _region = region;
     // No implicit "everything" when the requested source is empty or invalid.
     if (!source || !usableRect(bounds) || !usableRect(region) ||
-        !CGPointEqualToPoint(bounds.origin,CGPointZero) ||
-        !CGRectEqualToRect(region,CGRectIntegral(region)) || !CGRectContainsRect(bounds,region) ||
+        !CGRectEqualToRect(bounds,CGRectIntegral(bounds)) ||
+        !CGRectEqualToRect(region,CGRectIntegral(region)) ||
+        !CGRectContainsRect((CGRect){CGPointZero,bounds.size},region) ||
         MIN(region.size.width,region.size.height)<96 || ![self sourceIsCurrent]) {
         [self finish:@"rejected"];
         return;
@@ -276,11 +288,12 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     NSScreen *screen = panel.screen;
     return panel.isVisible && panel.isOnActiveSpace && screen && _display != 0 &&
            [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == _display &&
-           (_source ? ([self sourceIsCurrent] && _source != _display && !panel.ignoresMouseEvents &&
+           (_source ? ([self sourceIsCurrent] && canvasPair(_source,_display,CGMainDisplayID(),_sourceBounds) &&
+                       !panel.ignoresMouseEvents &&
                        NSEqualRects(panel.frame,screen.frame))
-                    : NSEqualRects(panel.frame,screen.visibleFrame)) &&
+                    : (!CGDisplayIsMain(_display) && NSEqualRects(panel.frame,screen.visibleFrame))) &&
            CGDisplayIsActive(_display) &&
-           !CGDisplayIsAsleep(_display) && !CGDisplayIsMain(_display) &&
+           !CGDisplayIsAsleep(_display) &&
            !CGDisplayIsInMirrorSet(_display) && !NSApp.isHidden;
 }
 

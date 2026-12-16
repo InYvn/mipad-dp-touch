@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from preview_extensions_ui import A,click,render,validate_buttons
-from selftest_digitizer import BOTH
+from selftest_digitizer import BOTH,REVERSED
 import dptouch_digitizer_ui as UI
 from dptouch_digitizer_ui import DIG as D, V, R
 
@@ -89,7 +89,7 @@ def exercise(out,style):
     t = screen(22,R(-1704,-28,1704,1136))
     engine = Mock()
     engine.digitizer_context.return_value = None
-    engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),False)
+    engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),None)
     engine.ax_trusted.return_value = True
     app = SimpleNamespace(engine=engine,enabled=True,cfg=dict(pro_pen=True),_quitting=False,
                           mirror_preview=SimpleNamespace(phase="idle"),_plug_ctls={})
@@ -100,7 +100,13 @@ def exercise(out,style):
         render(v,out,"digitizerDemo"+style)
         assert not b["apply"].isEnabled() and not b["choose"].isEnabled()
         assert v.example and not v.detail and "唯一显示器" not in v.tip
-        with patch.object(engine,"digitizer_preview",return_value=(None,True)):
+        for issue,(tip,detail) in UI.PREVIEW_HELP.items():
+            with patch.object(engine,"digitizer_preview",return_value=(None,issue)):
+                c.refresh()
+                assert (v.tip,v.detail)==(tip,detail)
+                assert not b["apply"].isEnabled() and not b["choose"].isEnabled()
+                assert tip in b["apply"].accessibilityHelp() and detail in b["choose"].toolTip()
+        with patch.object(engine,"digitizer_preview",return_value=(None,"tablet_only")):
             c.refresh()
             assert v.example and "唯一显示器" in v.tip and "扩展屏" in v.detail
             assert not b["apply"].isEnabled() and not b["choose"].isEnabled()
@@ -116,6 +122,33 @@ def exercise(out,style):
             assert "唯一显示器" in v.tip
         c.refresh()
         assert "唯一显示器" not in v.tip and not v.detail
+        reverse = D.bind(REVERSED,{},71,2.)
+        drawing = screen(11,R(1704,56,1920,1080))
+        pad = screen(22,R(0,0,1704,1136))
+        with patch.object(A,"NSScreen") as screens:
+            screens.screens.return_value = [pad,drawing]
+            assert UI._screens(reverse)==(drawing,pad)
+            assert not UI._screens(src)
+            engine.digitizer_context.return_value = reverse
+            c.refresh()
+            assert v.role=="扩展屏" and v.drawing_name=="G27q-30"
+            assert b["apply"].isEnabled() and b["choose"].isEnabled()
+            assert b["full"].title()=="整个扩展屏" and b["choose"].title()=="在扩展屏圈选…"
+            render(v,out,"digitizerTabletPrimary"+style)
+            with patch.object(V,"picker") as choose:
+                choose.return_value.isKeyWindow.return_value = True
+                choose.return_value.frame.return_value = drawing.frame()
+                click(b["choose"])
+                choose.assert_called_once_with(c,drawing.frame())
+                c.finish_pick((50,90,960,400),reopen=False)
+                assert c.plan.region==(50,90,960,400)
+            screens.screens.return_value = [pad,screen(11,R(1704,0,1920,1080))]
+            assert not UI._screens(reverse)
+            click(b["apply"])
+            engine.start_digitizer.assert_not_called()
+            assert "布局" in v.tip
+            engine.digitizer_context.return_value = None
+            c.refresh()
         original = c.plan
         click(b["practice"])
         demo = c.practice
@@ -149,7 +182,7 @@ def exercise(out,style):
         assert b["apply"].isEnabled() and c.plan.region==src.full
         assert not v.example and not v.detail and "唯一显示器" not in b["apply"].toolTip()
         with patch.object(c,"win",Mock(isVisible=Mock(return_value=True))):
-            with patch.object(engine,"digitizer_preview",return_value=(None,True)):
+            with patch.object(engine,"digitizer_preview",return_value=(None,"tablet_only")):
                 UI.tick(app)
                 assert "唯一显示器" in v.tip and not b["apply"].isEnabled()
             UI.tick(app)

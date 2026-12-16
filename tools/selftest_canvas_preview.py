@@ -4,7 +4,7 @@ import random
 import unittest
 from types import SimpleNamespace
 
-from selftest_digitizer import D,BOTH
+from selftest_digitizer import D,BOTH,REVERSED
 import dptouch_canvas_preview as Canvas
 
 
@@ -60,6 +60,16 @@ class CanvasChecks(unittest.TestCase):
         self.assertIn("通知",text)
         self.assertNotIn(str(src.device),text)
         self.assertIn("整个主屏",Canvas.consent(D.Plan(src,src.full)))
+
+    def test_tablet_primary_changes_picker_target_but_not_local_crop(self):
+        usual = D.bind(BOTH,{},33,133.)
+        swapped = D.bind(REVERSED,{},33,133.)
+        region = (23,116,802,491)
+        a,b = [D.Plan(src,region).aim(4,(.72,.5)) for src in (usual,swapped)]
+        self.assertEqual(Canvas.projection(a),Canvas.projection(b))
+        self.assertIn("扩展屏「G27q-30」",Canvas.consent(b))
+        self.assertIn("向右 23、向下 116",Canvas.consent(b))
+        self.assertNotIn("主屏",Canvas.consent(b))
 
 
 if __name__=="__main__":

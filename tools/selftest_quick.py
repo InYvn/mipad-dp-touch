@@ -86,6 +86,10 @@ class Routes(unittest.TestCase):
         self.assertIn("示例",Q.resolve("pressure",Q.State()).caption)
         live = Q.State("extended",True,True,True,False,True)
         self.assertIn("书写",Q.resolve("pad",live).caption)
+        primary = Q.State("main",True,True,True,False,True)
+        self.assertEqual(Q.resolve("pad",primary).caption,Q.resolve("pad",live).caption)
+        self.assertIn("示例",Q.resolve("pressure",primary).caption)
+        self.assertIn("练习",Q.resolve("pad",Q.State("main")).caption)
 
 
 if __name__=="__main__":

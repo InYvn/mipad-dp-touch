@@ -265,8 +265,8 @@ def refresh_alignment(owner):
     if "digitizer" in c:
         active = DIGITIZER.active(owner.app)
         c["digitizer"].setTitle_("结束数位板模式" if active else "设置书写区…")
-        c["digitizer_status"].setStringValue_("专业笔正在主屏书写，结束后恢复原落点" if active else
-                                             "在平板上写，等比落到主屏或选定画布。仅本次连接有效。")
+        c["digitizer_status"].setStringValue_("专业笔正在另一屏书写，结束后恢复原落点" if active else
+                                             "在平板上写，等比映射到另一屏或选定画布。仅本次有效。")
         if active:
             c["pen_align_status"].setStringValue_("请先结束数位板模式，再对齐笔尖")
 

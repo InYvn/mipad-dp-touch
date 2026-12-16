@@ -52,8 +52,8 @@ TOOLS = {
                  "背光 音频 输出 耳机 屏幕 发声 DDC HDMI","display",2),
     "pressure":Tool("笔感向导","scribble","用三笔调整轻重，试写对比后再保存。",
                     "压感 压力 试写 画线 曲线 软硬"),
-    "pad":Tool("数位板模式","pencil.and.outline","把笔映射到主屏画布，试试局部精绘或画布返显。",
-               "专业笔 画布导航 触控笔 放大 主屏 书写区 手绘板 数位屏 共享"),
+    "pad":Tool("数位板模式","pencil.and.outline","把笔映射到另一屏，试试局部精绘或画布返显。",
+               "专业笔 画布导航 触控笔 放大 主屏 扩展屏 书写区 手绘板 数位屏 共享"),
     "touchtrace":Tool("透写台","square.on.square","叠放参考图，在下方的绘图应用里临摹。",
                       "描图 透明 洋葱皮 模板 灯塔 底图 旋转 网格 辅助线 消点 取线 透视 轴测 方格 街角"),
     "touchstage":Tool("双屏演示","rectangle.on.rectangle.angled","边放映边写个人笔记，逐步揭晓答案或切换白板。",
@@ -205,6 +205,8 @@ def resolve(key,state,*,plugin="",paired=False):
         return Action("panel","查看检查图…","可在 Mac 预览。确认后才会铺满平板，不改显示设置。")
     if key=="desk":
         return Action("panel","打开摆放…","仅打开布局预览。切档或试用需另行确认。")
+    if key=="pad" and state.screen=="main" and state.pro and state.pen and state.ax:
+        return Action("panel","设置书写区…","平板可保留为主屏，使用另一块扩展屏绘图。")
     if not state.pro or not state.pen or not state.ax or state.screen!="extended":
         return Action("panel","试试示例…" if key=="pressure" else "导航练习…",
                       "可先试用示例。实际书写需要专业笔和独立扩展屏。")

@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 
-from preview_digitizer_ui import A,D,UI,V,R,BOTH,click,screen,render,mock_focus
+from preview_digitizer_ui import A,D,UI,V,R,BOTH,REVERSED,click,screen,render,mock_focus
 from preview_extensions_ui import validate_buttons
 
 Canvas = UI.Canvas
@@ -57,18 +57,19 @@ def picture(c,out,style):
             UI._drop(w)
 
 
-def fake_window(frame):
+def fake_window(frame,screen):
     w = Mock()
     w.isVisible.return_value = True
     w.ignoresMouseEvents.return_value = False
     w.frame.return_value = frame
-    w.screen.return_value = tablet
+    w.screen.return_value = screen
     v = A.NSView.alloc().initWithFrame_(R(0,0,*frame.size))
     w.contentView.return_value = v
     return w
 
 
-def lifecycle(c,app,out,tag):
+def lifecycle(c,app,out,tag,main,tablet,plan):
+    binding = plan.source
     engine = app.engine
     engine.digitizer_context.return_value = binding
     engine.active_digitizer.return_value = plan
@@ -80,13 +81,13 @@ def lifecycle(c,app,out,tag):
     overlay,badge = V.guides(c,tablet.frame(),tablet.visibleFrame(),plan)
     bar = badge.contentView()
     show = bar.preview
-    first,second = fake_window(tablet.frame()),fake_window(badge.frame())
+    first,second = fake_window(tablet.frame(),tablet),fake_window(badge.frame(),tablet)
     second.contentView.return_value = bar
     second.setFrame_display_.side_effect = lambda r,display:setattr(second.frame,"return_value",r)
     try:
         with (patch.object(UI,"_screens",return_value=(main,tablet)),
               patch.object(UI.NAV,"windows",side_effect=mock_focus),
-              patch.object(Canvas,"output",side_effect=fake_window) as reserve,
+              patch.object(Canvas,"output",side_effect=lambda r:fake_window(r,tablet)) as reserve,
               patch.object(Canvas.Feed,"create") as new):
             def reset():
                 assert not c.canvas
@@ -106,7 +107,9 @@ def lifecycle(c,app,out,tag):
                 click(show)
                 session = c.canvas
                 feed.selectCanvasOnDisplay_bounds_region_.assert_called_once_with(
-                    11,main.frame(),R(*plan.region))
+                    11,R(*binding.drawing_bounds),R(*plan.region))
+                assert binding.drawing_role in app._ask.call_args.args[0]
+                assert binding.drawing_name in app._ask.call_args.args[1]
                 assert session.phase=="choosing" and not bar.navigation.isEnabled()
                 assert not session.panel and not reserve.called
                 c.toggleFocus_(None)
@@ -237,14 +240,17 @@ def main_test():
         host.setAppearance_(A.NSAppearance.appearanceNamed_(name))
         engine = Mock()
         engine.digitizer_context.return_value = None
-        engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),False)
+        engine.digitizer_preview.side_effect = lambda: (engine.digitizer_context(),None)
         app = SimpleNamespace(engine=engine,enabled=True,cfg=dict(pro_pen=True),_quitting=False,
             mirror_preview=SimpleNamespace(phase="idle"),_plug_ctls={},_ask=Mock(),_warn=Mock())
         c = app._digitizer_ui = UI.MDPDigitizerPanel.alloc().init().configure(app)
         try:
             with patch.object(Canvas.Feed,"available",return_value=True):
                 picture(c,out,tag)
-                lifecycle(c,app,out,tag)
+                lifecycle(c,app,out,tag,main,tablet,plan)
+                reverse = D.bind(REVERSED,{},71,2.)
+                lifecycle(c,app,out,tag+"TabletPrimary",screen(11,R(1704,56,1920,1080)),
+                          screen(22,R(0,0,1704,1136)),D.Plan(reverse,plan.region,80))
             with patch.object(Canvas.Feed,"available",return_value=False):
                 a,b = V.guides(c,tablet.frame(),tablet.visibleFrame(),plan)
                 assert not b.contentView().preview and b.contentView().navigation

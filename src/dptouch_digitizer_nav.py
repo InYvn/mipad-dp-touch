@@ -1,7 +1,7 @@
 """Tablet-side map for a pen canvas. No window enumeration or capture.
 
 The map edits a draft while the engine retains its exact current mapping. A
-separate, passive frame on the main display shows the pending area. Practice
+separate, passive frame on the drawing display shows the pending area. Practice
 uses two drawings of the same small vector scene in a regular settings view.
 """
 import AppKit as A
@@ -203,8 +203,8 @@ class MDPDigitizerMap(A.NSView):
             A.NSRectFill(self.bounds())
             _text("画布导航练习",R(22,h-51,316,34),17,bold=True)
             _text("仅供预览",R(336,h-51,w-358,34),12,fg=dim,align="right")
-            _text("拖动左图，右侧模拟笔尖能画到的范围。实际主屏保持原大小。",R(22,h-79,w-44,26),13,fg=dim)
-            for i,label in enumerate(("主屏画布",f"笔尖范围  ·  {level}×")):
+            _text("拖动左图，右侧模拟笔尖能画到的范围。实际画布保持原大小。",R(22,h-79,w-44,26),13,fg=dim)
+            for i,label in enumerate(("模拟画布",f"笔尖范围  ·  {level}×")):
                 x = 14+254*i
                 _box(R(x,155,240,209),14,_color(0x8298B3,.15))
                 _text(label,R(x,123,240,28),13,bold=True,align="center")
@@ -216,7 +216,7 @@ class MDPDigitizerMap(A.NSView):
             _text("画布导航",R(16,h-40,130,33),15,bold=True)
             _,_,sw,sh = self.draft.spans
             _text(f"{round(sw+1)} × {round(sh+1)} 点",R(148,h-40,w-164,33),12,fg=dim,align="right")
-            hint = self.note or "拖动小图，对照主屏蓝框。应用后改变落笔区域。"
+            hint = self.note or "拖动小图，对照另一屏的蓝框。应用后改变落笔区域。"
             _text(hint,R(16,h-64,w-32,26),12,fg=dim)
             _grid(area)
             _selection(area,self.draft.crop)
@@ -230,7 +230,7 @@ def windows(owner,main,tablet,plan):
     outline = V.transparent(main)
     controls = None
     try:
-        outline.setTitle_("主屏精绘范围预览")
+        outline.setTitle_("精绘范围预览")
         outline.setIgnoresMouseEvents_(True)
         target = MDPDigitizerTarget.alloc().initWithFrame_(R(0,0,*main.size))
         target.draft = plan

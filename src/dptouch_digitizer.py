@@ -26,17 +26,50 @@ def _identity(info):
 
 @dataclass(frozen=True)
 class Binding:
-    """Tie a draft to one HID registration, engine run, target and screen pair."""
+    """Tie a draft to one HID registration, engine run, target and screen pair.
+
+    Layout describes the tablet relative to the drawing display. Its reference
+    screen (layout.primary) need not be the system primary. Regions and crops
+    stay local to that display. Only the final pen event uses desktop points.
+    """
     layout: ARR.Layout
     angle: int
     device: int
     started: float
     identity: tuple
     settings: tuple
+    drawing_origin: tuple = (0,0)  # Quartz desktop, top left
+    drawing_name: str = field(default="",compare=False)
 
     @property
     def full(self):
         return (0,0,*self.layout.main)
+
+    @property
+    def tablet_primary(self):
+        return self.drawing_origin!=(0,0)
+
+    @property
+    def drawing_role(self):
+        return "扩展屏" if self.tablet_primary else "主屏"
+
+    @property
+    def drawing_bounds(self):
+        return (*self.drawing_origin,*self.layout.main)
+
+    def drawing_frame(self,region=None):
+        """Local top-left drawing region -> global bottom-left AppKit rect."""
+        x,y,w,h = self.full if region is None else region
+        ox,oy = self.drawing_origin
+        height = self.layout.panel[1] if self.tablet_primary else self.layout.main[1]
+        return (ox+x,height-oy-y-h,w,h)
+
+    @property
+    def tablet_frame(self):
+        if self.tablet_primary:
+            return (0,0,*self.layout.panel)
+        x,y = self.layout.origin
+        return (x,self.layout.main[1]-y-self.layout.panel[1],*self.layout.panel)
 
 
 def _independent(info):
@@ -54,34 +87,53 @@ def tablet_only(infos):
 
 
 def bind(infos,cfg,device,started):
-    """Resolve exactly one verified active secondary. Never guess a target."""
-    if (not infos or len(infos)!=2 or type(device) is not int or device<=0 or
-            not all(_independent(d) for d in infos)):
-        return None
+    return preview(infos,cfg,device,started)[0]
+
+
+def preview(infos,cfg,device,started):
+    """Resolve a pair or explain the failed check from the same snapshot."""
+    if tablet_only(infos):
+        return None,"tablet_only"
+    if any(d.get("mirrored") or d.get("mirror_of") for d in infos or ()):
+        return None,"mirror"
+    if not infos or len(infos)<2:
+        return None,"missing"
+    if len(infos)>2:
+        return None,"extra"
+    if not all(_independent(d) for d in infos):
+        return None,"layout"
     primary = [d for d in infos if d.get("main") is True]
     secondary = [d for d in infos if d.get("main") is False]
     if len(primary)!=1 or len(secondary)!=1:
-        return None
-    first,second = primary[0],secondary[0]
-    if (DP.match_kind(first) or second.get("builtin") is not False or
-            DP.match_kind(second)!="known"):
-        return None
+        return None,"layout"
+    drawing,tablet = primary[0],secondary[0]
+    if DP.match_kind(drawing)=="known":
+        drawing,tablet = tablet,drawing
+    if (DP.match_kind(drawing) or tablet.get("builtin") is not False or
+            DP.match_kind(tablet)!="known"):
+        return None,"identity"
     try:
-        a,b = tuple(first["bounds"]),tuple(second["bounds"])
-        angles = first["rotation"],second["rotation"]
-        if (len(a)!=4 or len(b)!=4 or a[:2]!=(0,0) or not _whole((*a,*b,*angles))):
-            return None
-        layout = ARR.Layout(first["id"],second["id"],tuple(map(int,a[2:])),
-                            tuple(map(int,b[2:])),tuple(map(int,b[:2])),tuple(map(int,angles)))
+        a,b = tuple(drawing["bounds"]),tuple(tablet["bounds"])
+        angles = drawing["rotation"],tablet["rotation"]
+        if (len(a)!=4 or len(b)!=4 or (a if drawing["main"] else b)[:2]!=(0,0)
+                or not _whole((*a,*b,*angles))):
+            return None,"layout"
+        relative = (int(b[0]-a[0]),int(b[1]-a[1]))
+        layout = ARR.Layout(drawing["id"],tablet["id"],tuple(map(int,a[2:])),
+                            tuple(map(int,b[2:])),relative,tuple(map(int,angles)))
     except (TypeError,ValueError,OverflowError,KeyError):
-        return None
+        return None,"layout"
     configured = MAP.rotation(cfg.get("panel_rotation"))
     angle = layout.rotations[1] if configured=="auto" else configured
     target = str(cfg.get("target_display") or "auto")
     if target not in ("auto","tablet",str(layout.primary),str(layout.tablet)):
-        return None
-    return Binding(layout,angle,device,started,(_identity(first),_identity(second)),
-                   (target,configured,MAP.fit(cfg.get("panel_fit"))))
+        return None,"target"
+    if type(device) is not int or device<=0:
+        return None,"pen"
+    name = "".join(c for c in str(drawing.get("name") or "") if c.isprintable()).strip()
+    binding = Binding(layout,angle,device,started,(_identity(drawing),_identity(tablet)),
+                      (target,configured,MAP.fit(cfg.get("panel_fit"))),tuple(map(int,a[:2])),name[:80])
+    return binding,None
 
 
 def _view(angle,region,percent):
@@ -115,7 +167,7 @@ class Plan:
         x,y,w,h = self.region
         mw,mh = self.source.layout.main
         if min(x,y)<0 or x+w>mw or y+h>mh or min(w,h)<MIN_REGION:
-            raise ValueError(f"请在主屏内选择至少 {MIN_REGION} × {MIN_REGION} 点的区域。")
+            raise ValueError(f"请在绘图屏内选择至少 {MIN_REGION} × {MIN_REGION} 点的区域。")
         if (type(self.level) is not int or self.level not in LEVELS or
                 not isinstance(self.center,tuple) or len(self.center)!=2 or
                 not all(type(v) in (int,float) and .5/self.level<=v<=1-.5/self.level
@@ -136,7 +188,8 @@ class Plan:
 
     def position(self,sample,maximum):
         x,y,w,h = self.spans
-        return x+sample.x/maximum*w,y+sample.y/maximum*h
+        ox,oy = self.source.drawing_origin
+        return ox+x+sample.x/maximum*w,oy+y+sample.y/maximum*h
 
     @property
     def crop(self):
@@ -185,7 +238,7 @@ def selected(size,start,end):
     w,h = size
     if not _whole(size) or min(size)<MIN_REGION or not all(
             isinstance(k,(int,float)) and math.isfinite(k) for k in (*start,*end)):
-        raise ValueError("无法确认主屏绘图区。")
+        raise ValueError("无法确认绘图区。")
     def clipped(axis,extent):
         return sorted(max(0,min(int(extent),round(p[axis]))) for p in (start,end))
     x,u = clipped(0,w)
