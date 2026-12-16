@@ -123,6 +123,14 @@ def verify_preview_files(pid, mod, ctl):
         import Quartz as Q
         assert not ctl.live and ctl.overlay.ignoresMouseEvents()
         assert not ctl.win.isVisible() and not ctl.overlay.isVisible()
+        ctl.performAction_(ctl.buttons["street"])
+        ctl.performAction_(ctl.buttons["guides"])
+        ctl.guideAction_(ctl.guide_buttons["study"])
+        assert ctl.draft.overview and ctl.guide.mode==0
+        ctl.guideAction_(ctl.guide_buttons["apply"])
+        assert ctl.guide.mode==mod.Guides.TWO and not ctl.draft and not ctl.live
+        ctl.performAction_(ctl.buttons["demo"])
+        assert not ctl.guide.mode
         ctx = Q.CGBitmapContextCreate(None,660,440,8,2640,Q.CGColorSpaceCreateDeviceRGB(),
                                       Q.kCGImageAlphaPremultipliedLast)
         sheet = mod.G.Surface((0,0,660,440),(0,0,660,440),(660,440))

@@ -9,8 +9,11 @@ from . import geometry as G
 from . import reference as I
 from . import paint as Paint
 from . import views as V
+from . import guides as Guides
+from . import guide_editor as Studio
+from . import street as Street
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def _at(panel,target,screen_id):
@@ -30,6 +33,8 @@ class MDPTouchTrace(A.NSObject):
         self.image = I.DEMO
         self.surface,self.pose = G.EXAMPLE,G.Pose()
         self.opacity,self.grid = 56,False
+        self.guide = Guides.Guide()
+        self.draft = self.studio = None
         self.picking = False
         self.history = []
         self.drag = self.last_action = None
@@ -50,6 +55,7 @@ class MDPTouchTrace(A.NSObject):
             return
         self.win = V.panel(self)
         self.view,self.small,self.canvas,self.buttons,self.sliders = V.controls(self)
+        self.studio,self.paper,self.guide_buttons = Studio.create(self,V.MDPTraceButton)
         self.win.setContentView_(self.view)
         self.overlay = V.overlay(self)
         self.refresh()
@@ -69,6 +75,11 @@ class MDPTouchTrace(A.NSObject):
             return self.note
         if self.picking:
             return "在小图中拖出画布，按 Esc 取消。"
+        if self.guide.mode:
+            return ("当前只显示"+Guides.NAMES[self.guide.mode]+"辅助线。点下方画法可恢复参考图。" if self.guide.alone else
+                    "辅助线留在画布上，可单独移动底图。点下方画法继续调整。")
+        if self.image is Street.STORE:
+            return "点「辅助线… → 街角示范」，沿两面墙的屋檐和墙脚找消点。"
         if self.surface.pen:
             if self.surface.level>1:
                 return "底图跟随画布导航。要恢复整张图，请在平板上选择「画布导航 → 整区」。"
@@ -85,17 +96,23 @@ class MDPTouchTrace(A.NSObject):
         C.state(b["area"],active=self.picking,enabled=not self.surface.pen,
                 caption=("取消圈定" if self.picking else
                          "整个平板" if self.surface!=(self.target or G.EXAMPLE) else "圈定画布"))
-        C.state(b["flip"],active=self.pose.flip)
-        C.state(b["grid"],active=self.grid)
+        for key,on in (("flip",self.pose.flip),("grid",self.grid),("rotate",False),("reset",False)):
+            C.state(b[key],active=on,enabled=not self.guide.alone)
         C.state(b["demo"],active=self.image is I.DEMO)
+        C.state(b["street"],active=self.image is Street.STORE)
+        C.state(b["guides"],active=bool(self.guide.mode),enabled=not self.picking,
+                caption=Guides.NAMES[self.guide.mode]+"…" if self.guide.mode else "辅助线…")
         C.state(b["undo"],enabled=bool(self.history))
         for key in ("live","compactLive"):
             title = "隐藏底图" if self.live else "显示底图"
+            if self.guide.alone:
+                title = "隐藏辅助线" if self.live else "显示辅助线"
             C.state(b[key],caption=title,enabled=self.target is not None and not self.picking)
             b[key].setToolTip_(title if self.target else "请先连接已识别的小米扩展屏")
         for key in ("area","undo"):
             b[key].setToolTip_(b[key].caption)
         for slider in self.sliders:
+            slider.setEnabled_(slider.identifier()=="opacity" or not self.guide.alone)
             value = self.opacity if slider.identifier()=="opacity" else self.pose.zoom
             if slider.integerValue()!=value:
                 slider.setIntegerValue_(value)
@@ -103,6 +120,8 @@ class MDPTouchTrace(A.NSObject):
         self.small.setNeedsDisplay_(True)
         self.canvas.setNeedsDisplay_(True)
         self.win.invalidateCursorRectsForView_(self.canvas)
+        if self.draft:
+            Studio.refresh(self)
         if self.live:
             if paint:
                 self.overlay.contentView().setNeedsDisplay_(True)
@@ -138,10 +157,13 @@ class MDPTouchTrace(A.NSObject):
             return
         previous = self.live
         self.conceal()
+        if self.draft:
+            self.leave_guides(False)
         self.layout = layout
         self.target = target
         self.surface = self.target or G.EXAMPLE
         self.pose,self.drag,self.picking = G.Pose(),None,False
+        self.guide = Guides.Guide()
         self.history.clear()
         self.last_action = None
         self.note = "连接或书写区有变化，已隐藏底图。请在确认后重新显示。" if previous else ""
@@ -236,10 +258,13 @@ class MDPTouchTrace(A.NSObject):
         self.conceal()
         if self.win:
             self.win.orderOut_(None)
+            if self.draft:
+                self.leave_guides(False)
             self.resize(False)
         self.layout = self.target = self.drag = self.last_action = None
         self.surface,self.pose,self.image = G.EXAMPLE,G.Pose(),I.DEMO
         self.grid,self.picking,self.note = False,False,""
+        self.guide = Guides.Guide()
         self.history.clear()
         self.refresh()
         if self.on_hide:
@@ -259,8 +284,10 @@ class MDPTouchTrace(A.NSObject):
     def close(self):
         self.hide()
         if self.win:
-            for view in (self.view,self.canvas,self.small,self.overlay.contentView()):
+            for view in (self.view,self.canvas,self.small,self.studio,self.paper,self.overlay.contentView()):
                 view.owner = None
+            for button in self.guide_buttons.values():
+                button.setTarget_(None)
             for window in (self.overlay,self.win):
                 window.setDelegate_(None)
                 window.close()
@@ -271,9 +298,13 @@ class MDPTouchTrace(A.NSObject):
         if self.compact==small:
             return
         self.compact = small
-        self.win.setContentView_(self.small if small else self.view)
+        self.switch_view(self.small if small else self.view,V.SMALL if small else (V.W,V.H))
+
+    @objc.python_method
+    def switch_view(self,view,dimensions):
         frame = self.win.frame()
-        w,h = V.SMALL if small else (V.W,V.H)
+        self.win.setContentView_(view)
+        w,h = dimensions
         size = self.win.frameRectForContentRect_(C.R(0,0,w,h)).size
         screen = self.win.screen()
         x,y = frame.origin.x,A.NSMaxY(frame)-size.height
@@ -285,9 +316,38 @@ class MDPTouchTrace(A.NSObject):
         self.refresh()
 
     @objc.python_method
+    def edit_guides(self):
+        if self.draft or self.picking or self.compact:
+            return
+        self.cancel_pick()
+        self.draft = Guides.Draft(self.guide)
+        self.switch_view(self.studio,(Studio.W,Studio.H))
+        self.win.makeFirstResponder_(self.paper)
+
+    @objc.python_method
+    def leave_guides(self,apply):
+        draft,self.draft = self.draft,None
+        if not draft:
+            return
+        if apply and self.guide!=draft.now:
+            self.remember()
+            self.guide = draft.now
+        self.switch_view(self.view,(V.W,V.H))
+
+    def guideAction_(self,sender):
+        key = str(sender.identifier())
+        if (self.draft and self.guide_buttons.get(key) is sender and sender.isEnabled()
+                and not sender.isHidden() and self.win.contentView() is self.studio):
+            if key=="apply" and self.live:
+                self.tick()
+                if not self.draft:
+                    return
+            Studio.choose(self,key)
+
+    @objc.python_method
     def remember(self,group=None):
         now = time.monotonic()
-        before = self.surface,self.pose,self.opacity,self.grid
+        before = self.surface,self.pose,self.opacity,self.grid,self.guide
         if (not self.history or (before!=self.history[-1] and
                 (not group or not self.last_action or group!=self.last_action[0]
                  or now-self.last_action[1]>.47))):
@@ -303,6 +363,8 @@ class MDPTouchTrace(A.NSObject):
 
     @objc.python_method
     def drag_image(self,phase,point,clicks=1):
+        if self.draft or (self.guide.alone and not self.picking):
+            return
         surface = self.surface
         if phase=="begin":
             base = self.target or G.EXAMPLE
@@ -339,7 +401,7 @@ class MDPTouchTrace(A.NSObject):
 
     @objc.python_method
     def nudge(self,delta):
-        if self.drag or self.picking:
+        if self.draft or self.guide.alone or self.drag or self.picking:
             return
         self.remember("nudge")
         # Visually right always moves right, even for manually rotated pen axes.
@@ -349,7 +411,7 @@ class MDPTouchTrace(A.NSObject):
 
     @objc.python_method
     def wheel(self,point,amount,precise):
-        if (not amount or self.picking or self.drag or
+        if (self.draft or self.guide.alone or not amount or self.picking or self.drag or
                 not G.contains(self.surface.area,(*point,0,0))):
             return
         delta = min(40,max(-40,amount*(.45 if precise else 5)))
@@ -361,7 +423,7 @@ class MDPTouchTrace(A.NSObject):
             self.refresh()
 
     def adjust_(self,sender):
-        if self.drag:
+        if self.draft or self.drag or not sender.isEnabled():
             return
         opacity = sender.identifier()=="opacity"
         self.note = ""
@@ -375,6 +437,7 @@ class MDPTouchTrace(A.NSObject):
     @objc.python_method
     def replace_image(self,image):
         self.conceal()
+        self.guide = Guides.Guide()
         self.image,self.pose = image,G.Pose()
         self.drag,self.picking,self.note = None,False,""
         self.history.clear()
@@ -409,7 +472,7 @@ class MDPTouchTrace(A.NSObject):
             self.dialog = None
 
     def performAction_(self,sender):
-        if self.choosing or not sender.isEnabled():
+        if self.draft or self.choosing or not sender.isEnabled():
             return
         key = str(sender.identifier())
         self.note = ""
@@ -425,6 +488,10 @@ class MDPTouchTrace(A.NSObject):
             self.choose()
         elif key=="demo":
             self.replace_image(I.DEMO)
+        elif key=="street":
+            self.replace_image(Street.STORE)
+        elif key=="guides":
+            self.edit_guides()
         elif key=="area":
             if self.surface!=(self.target or G.EXAMPLE):
                 self.remember()
@@ -438,7 +505,7 @@ class MDPTouchTrace(A.NSObject):
             self.drag = self.last_action = None
             if key=="undo":
                 if self.history:
-                    self.surface,self.pose,self.opacity,self.grid = self.history.pop()
+                    self.surface,self.pose,self.opacity,self.grid,self.guide = self.history.pop()
             else:
                 self.remember()
                 if key=="reset":

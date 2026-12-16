@@ -95,27 +95,30 @@ PREVIEWS = [
     },
     {
         "access": "只读取你选的 PNG、JPEG 或内置线稿。手动显示在平板上，底图不接收操作。不会截屏或保存副本，屏幕共享时可能看见底图。",
-        "asset": "touchtrace-plugin-0.2.0.zip",
-        "blurb": "在平板上叠一张半透明参考图。数位板模式下，底图跟随画布导航放大和定位。",
+        "asset": "touchtrace-plugin-0.3.0.zip",
+        "blurb": "在平板上叠放底图或绘画辅助线。沿图找消点，画透视、轴测图和方格。跟随数位板精绘区。",
         "brand": "TouchTrace",
         "entry": "touchtrace_plugin",
         "files": {
-            "plugin.json": "a9e282477069970771fa48445b2ab72a6a2097ad8dc10a5875498cb714c310ac",
-            "touchtrace_plugin/__init__.py": "9decd83fd0464b9c6226d37ea24f9cbf7f26a013f31949d8f8357306f9cfd63f",
+            "plugin.json": "1721c98ed3a9cc50b27992df32566775a3a960f58fa28cdc9fe2ad60d75a17fc",
+            "touchtrace_plugin/__init__.py": "7e72aa27ce7fbc0165f9f5084b9812d2dd5d77bd1f299afd9368f3765cd9e00a",
             "touchtrace_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchtrace_plugin/geometry.py": "ead1998f7d3dafeee56667d73fb347490515f8662c9d19235861be41e377cf1b",
-            "touchtrace_plugin/paint.py": "6c4a43774f12e6d56c775d2ac547143fc2407e17c3a56956401f380461668143",
+            "touchtrace_plugin/guide_editor.py": "81a28c68da9d22e32f426e990aa43e2364ad3a3b23f842409b142bbabfc2ce16",
+            "touchtrace_plugin/guides.py": "17c779d4adb8702515e4956fea1208e71bb326a4f541accadf2b7cef473e15fa",
+            "touchtrace_plugin/paint.py": "93d34b68fa5d69a8d26369f0f1a62773cd57f789557cf8cec21e0889ac679207",
             "touchtrace_plugin/reference.py": "fb73fe452ae8d28254f6e180ef4e8039212e62cc62b29ee0877f6d69afe4b1bc",
-            "touchtrace_plugin/views.py": "591d08028bc4306608411afcbb515b5342269babd164fbff5fb2115d72a0c159"
+            "touchtrace_plugin/street.py": "caac635eb5e7ae4721a4ccf559b9f971b3fb0e6a5a7ff9f5dba6e86261c2fe6b",
+            "touchtrace_plugin/views.py": "c7478606a5f2655345405d5279c48e1b044874cea00b9ccfd37551483089e9d3"
         },
         "id": "touchtrace",
         "min_host": "2.4.1",
         "name": "透写台",
-        "sha256": "98cceb186da01c7dd0b772b862c0629a35550a9f9d6f49e4d8195e5dc56137b4",
-        "size": 48039,
+        "sha256": "67a5372498c62e19c7fbfa68fbb31a815ac12fa7419e8a502333e0f106d7d0d8",
+        "size": 78850,
         "source": "preview",
         "symbol": "square.on.square",
-        "version": "0.2.0"
+        "version": "0.3.0"
     },
     {
         "access": "你在系统选择器中共享一个窗口。同一窗口内的新标签和文件也可能显示。定格不会暂停共享，画面和临时批注只在本机内存中，恢复、换布局或结束时清空定格和笔迹。不采集声音或写入文件。",

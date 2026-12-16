@@ -1,6 +1,8 @@
 """Same crop and transform for the control panel, real layer and pixel tests."""
 import math
 import Quartz as Q
+from . import guides as G
+from . import street
 
 
 def lighthouse(c):
@@ -117,7 +119,10 @@ def render(c,surface,image,pose,grid=False,alpha=1.):
             if image.pixels is None:
                 Q.CGContextSaveGState(c)
                 Q.CGContextScaleCTM(c,p/image.size[0],q/image.size[1])
-                lighthouse(c)
+                if image is street.STORE:
+                    street.corner(c)
+                else:
+                    lighthouse(c)
                 Q.CGContextRestoreGState(c)
             else:
                 Q.CGContextSetInterpolationQuality(c,Q.kCGInterpolationHigh)
@@ -129,3 +134,39 @@ def render(c,surface,image,pose,grid=False,alpha=1.):
                 Q.CGContextEndTransparencyLayer(c)
     finally:
         Q.CGContextRestoreGState(c)
+
+
+def guides(c,surface,guide,alpha=1.,unit=1.):
+    """Project the root geometry before stroking so 4× focus keeps thin lines."""
+    if not guide.mode:
+        return
+    layers = [[],[],[],[],[]]
+    for style,p,q in G.lines(guide,surface.size):
+        layers[style].append((surface.project(p),surface.project(q)))
+    Q.CGContextSaveGState(c)
+    try:
+        x,y,w,h = surface.area
+        Q.CGContextClipToRect(c,((x,y),(w,h)))
+        for i,tone in enumerate(((.08,.32,.80),(.93,.28,.12),(.05,.44,.36),
+                                 (.06,.28,.33),(.68,.13,.41))):
+            if not layers[i]:
+                continue
+            width = 1.1 if i<=G.AXIS else 1.75
+            if i==G.HORIZON:
+                Q.CGContextSetLineDash(c,0.,[7*unit,5*unit],2)
+            for ink,thick,fade in (((1.,1.,1.),width+1.6,.72),(tone,width,.88 if i<G.MAIN else 1.)):
+                Q.CGContextSetRGBStrokeColor(c,*ink,alpha*fade)
+                Q.CGContextSetLineWidth(c,thick*unit)
+                Q.CGContextBeginPath(c)
+                for p,q in layers[i]:
+                    Q.CGContextMoveToPoint(c,*p)
+                    Q.CGContextAddLineToPoint(c,*q)
+                Q.CGContextStrokePath(c)
+    finally:
+        Q.CGContextRestoreGState(c)
+
+
+def composite(c,surface,image,pose,grid,guide,alpha=1.,unit=1.):
+    if not guide.alone:
+        render(c,surface,image,pose,grid,alpha)
+    guides(c,surface,guide,alpha,unit)

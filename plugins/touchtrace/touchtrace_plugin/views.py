@@ -63,7 +63,7 @@ class MDPTraceLayer(A.NSView):
         Q.CGContextClearRect(c,self.bounds())
         if self.owner and self.owner.live:
             m = self.owner
-            Paint.render(c,m.surface,m.image,m.pose,m.grid)
+            Paint.composite(c,m.surface,m.image,m.pose,m.grid,m.guide)
 
 
 class MDPTraceCanvas(A.NSView):
@@ -138,7 +138,7 @@ class MDPTraceCanvas(A.NSView):
             Q.CGContextClipToRect(ctx,((0,0),m.surface.frame[2:]))
             C.rgb(0xFCFBF5).setFill()
             A.NSRectFill(R(*m.surface.area))
-            Paint.render(ctx,m.surface,m.image,m.pose,m.grid,m.opacity/100.)
+            Paint.composite(ctx,m.surface,m.image,m.pose,m.grid,m.guide,m.opacity/100.,.8/scale)
             if m.picking and m.drag:
                 p,q = m.drag[0],m.drag[1]
                 region = R(min(p[0],q[0]),min(p[1],q[1]),abs(p[0]-q[0]),abs(p[1]-q[1]))
@@ -166,8 +166,8 @@ class MDPTraceControllerView(A.NSView):
             return
         C.box(R(21,505,39,39),11,C.rgb(0x0A756E))
         C.symbol("square.on.square",R(24,508,33,33),19,C.rgb(0xFFFFFF))
-        C.text(m.image.label,R(71,523,181,24),15,bold=True)
-        C.text(m.caption(),R(71,501,220,23),12,mono=True,color=main)
+        C.text(m.image.label if not m.guide.alone else "仅辅助线",R(71,523,151,24),15,bold=True)
+        C.text(m.caption(),R(71,501,157,23),11,mono=True,color=main)
         for y,label,n in ((173,"不透明度",m.opacity),(132,"图像缩放",m.pose.zoom)):
             C.text(label,R(22,y,80,34),13,bold=True)
             C.box(R(406,y+3,62,28),8,C.rgb(TEAL,.11 if not C.dark() else .24))
@@ -205,17 +205,20 @@ def controls(owner):
     view.addSubview_(canvas)
     buttons = {}
     for key,name,x,y,w in (
-            ("demo","内置练习",264,508,91),("open","选择图片…",361,508,109),
+            ("demo","灯塔",232,508,55),("street","街角",292,508,55),("open","选择图片…",352,508,118),
             ("area","圈定画布",20,209,100),("reset","居中适配",125,209,100),
             ("rotate","转 90°",230,209,75),("flip","翻转",310,209,70),
             ("grid","九宫格",385,209,85),("small","精简工具",20,15,102),
-            ("undo","撤销调整",128,15,106),("live","显示底图",303,15,167)):
+            ("undo","撤销调整",128,15,96),("guides","辅助线…",230,15,99),
+            ("live","显示底图",335,15,135)):
         buttons[key] = C.button(MDPTraceButton,view,owner,(x,y,w,35),key,name,
             style="primary" if key=="live" else "plain",accent=TEAL)
     buttons["rotate"].setToolTip_("顺时针旋转图片 90°")
     buttons["flip"].setToolTip_("沿画布水平方向翻转")
     buttons["reset"].setToolTip_("将底图按原比例适配画布，保留旋转和翻转")
     buttons["demo"].setToolTip_("移除选入的参考图，恢复内置练习")
+    buttons["street"].setToolTip_("换用街角练习，打开辅助线试两点透视")
+    buttons["guides"].setToolTip_("设置一点、两点透视、等距轴测或方格辅助线")
     buttons["compactLive"] = C.button(MDPTraceButton,small,owner,(166,10,89,34),
                                       "compactLive","显示底图",style="primary",accent=TEAL)
     buttons["expand"] = C.button(MDPTraceButton,small,owner,(260,10,63,34),"expand","展开",accent=TEAL)
