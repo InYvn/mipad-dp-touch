@@ -20,7 +20,8 @@
 //                   we must never reset it). No permanent daemon.
 //   * guard/preflight require exact target constraints, full factory bytes,
 //     a known firmware profile independent of serial, and unique AV mapping.
-//     Standalone apply/reset are disabled; no mode/arrangement setters exist.
+//     No standalone setters. The guard can restore the non-main origin
+//     after a verified transition, never mode, refresh rate or main display.
 //   * One JSON line per stage; guard has two stages; logs on stderr.
 //
 // The override is RAM-only (IOAVServiceSetVirtualEDIDMode, the same SPI
@@ -43,6 +44,7 @@
 #include <math.h>
 #include <errno.h>
 #include "brightness.h"
+#include "placement.h"
 
 // ---- Private SPI (resolved at link time from CoreDisplay/IOKit private frameworks).
 //      Validated live on M3 Pro / macOS 26.5.1 and Apple Silicon macOS 27.3.
@@ -626,6 +628,8 @@ static NSArray *Snapshot(void) {
         [all addObject:@{@"id":@(d),@"vendor":@(CGDisplayVendorNumber(d)),@"model":@(CGDisplayModelNumber(d)),
           @"serial":@(CGDisplaySerialNumber(d)),@"builtin":@(CGDisplayIsBuiltin(d)),@"sizeMM":SZ(CGDisplayScreenSize(d)),
           @"x":@(b.origin.x),@"y":@(b.origin.y),@"w":@(b.size.width),@"h":@(b.size.height),
+          @"main":@(CGDisplayIsMain(d)),@"active":@(CGDisplayIsActive(d)),
+          @"asleep":@(CGDisplayIsAsleep(d)),@"mirrored":@(CGDisplayIsInMirrorSet(d)),
           @"rotation":@(CGDisplayRotation(d)),@"mirror":@(CGDisplayMirrorsDisplay(d)),
           @"logicalWidth":@(CGDisplayModeGetWidth(m)),@"logicalHeight":@(CGDisplayModeGetHeight(m)),
           @"pixelWidth":@(CGDisplayModeGetPixelWidth(m)),@"pixelHeight":@(CGDisplayModeGetPixelHeight(m)),
@@ -648,10 +652,6 @@ static BOOL SameConfiguration(NSArray *before,NSArray *after,CGDirectDisplayID t
     }
     return YES;
 }
-// macOS re-flows the arrangement when a display's physical size changes (the
-// panel is re-registered as a new virtual display). That is an expected side
-// effect of the geometry-only B guard, not a configuration corruption: restore
-// the pre-apply origins and only then treat the apply as clean.
 // Accurate name: compares the ordered display-id set ONLY. Video attributes and
 // geometry are deliberately excluded; they are reported separately and never
 // decide whether the EDID write itself succeeded.
@@ -711,64 +711,6 @@ static CGDirectDisplayID ResolveTargetID(CGDirectDisplayID preferred,
     return 0;
 }
 
-typedef struct {
-    BOOL attempted;
-    BOOL restored;
-    __unsafe_unretained NSString *error;
-} RestoreResult;
-
-// Best-effort ARRANGEMENT restore only. Never touches modes, refresh, rotation
-// or mirroring; never writes a permanent configuration. A display whose
-// identity no longer matches the snapshot is skipped rather than configured.
-static RestoreResult RestoreArrangement(NSArray *before, NSArray *after) {
-    RestoreResult r = {NO, NO, nil};
-    if (!before || !after) { r.error = @"no snapshots"; return r; }
-    NSMutableDictionary *now = [NSMutableDictionary dictionary];
-    for (NSDictionary *s in after) now[s[@"id"]] = s;
-
-    CGDisplayConfigRef cfg = NULL;
-    if (CGBeginDisplayConfiguration(&cfg) != kCGErrorSuccess) {
-        r.error = @"begin display configuration failed";
-        return r;
-    }
-    r.attempted = YES;
-    BOOL any = NO, ok = YES;
-    NSMutableArray *skipped = [NSMutableArray array];
-    for (NSDictionary *s in before) {
-        NSDictionary *cur = now[s[@"id"]];
-        if (!cur) { [skipped addObject:[NSString stringWithFormat:@"%@(gone)", s[@"id"]]]; continue; }
-        if (![cur[@"vendor"] isEqual:s[@"vendor"]] ||
-            ![cur[@"model"] isEqual:s[@"model"]] ||
-            ![cur[@"serial"] isEqual:s[@"serial"]]) {
-            [skipped addObject:[NSString stringWithFormat:@"%@(identity)", s[@"id"]]];
-            continue;
-        }
-        if ([s[@"x"] intValue] == [cur[@"x"] intValue] &&
-            [s[@"y"] intValue] == [cur[@"y"] intValue]) continue;
-        any = YES;
-        if (CGConfigureDisplayOrigin(cfg, (CGDirectDisplayID)[s[@"id"] unsignedIntValue],
-                                     (int32_t)[s[@"x"] intValue],
-                                     (int32_t)[s[@"y"] intValue]) != kCGErrorSuccess)
-            ok = NO;
-    }
-    if (!ok) {
-        CGCancelDisplayConfiguration(cfg);
-        r.error = @"origin restore failed; transaction cancelled";
-        return r;
-    }
-    if (!any) {
-        CGCancelDisplayConfiguration(cfg);
-        r.restored = YES;
-        return r;
-    }
-    if (CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession) != kCGErrorSuccess) {
-        r.error = @"complete display configuration failed";
-        return r;
-    }
-    r.restored = YES;
-    if (skipped.count) r.error = [@"skipped: " stringByAppendingString:[skipped componentsJoinedByString:@","]];
-    return r;
-}
 static BOOL SameConfigurationForApply(NSArray *before,NSArray *after,CGDirectDisplayID target) {
     if (!before || !after || before.count!=after.count) return NO;
     for (NSUInteger i=0;i<before.count;i++) {
@@ -937,11 +879,9 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     NSArray *afterAll=Snapshot();
     BOOL displaySetChanged=!SameDisplayIdSet(beforeAll,afterAll);
     BOOL configurationChanged=!SameConfigurationForApply(beforeAll,afterAll,targetID);
-    RestoreResult restore={NO,NO,nil};
-    if (geometryOK && configurationChanged && !displaySetChanged)
-        restore=RestoreArrangement(beforeAll,afterAll);
-    if (restore.attempted && restore.restored)
-        for (int i=0;i<10 && !SameConfigurationForApply(beforeAll,Snapshot(),targetID);i++) usleep(100000);
+    RestoreResult restore={0};
+    if (geometryOK && ownerID==targetID)
+        restore=RestoreArrangement(beforeAll,d,targetID,serviceID);
     NSArray *afterRestore=Snapshot();
     BOOL configUnchangedNow=!displaySetChanged &&
         SameConfigurationForApply(beforeAll,afterRestore,targetID);
@@ -954,7 +894,7 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
       @"geometryMatches":@(readbackOK),@"sameService":@(serviceOK),@"identityConfirmed":@(serviceOK),
       @"configurationChanged":@(configurationChanged),@"displaySetChanged":@(displaySetChanged),
       @"configurationState":displaySetChanged ? @"display-set-changed" : (configurationChanged ? @"changed" : @"unchanged"),
-      @"arrangementRestore":restore.attempted ? (restore.restored ? @"restored" : @"failed") : @"not-attempted",
+      @"arrangementRestore":RestoreStatus(restore),
       @"arrangementRestoreError":restore.error ?: @"",
       @"configurationUnchanged":@(configUnchangedNow),
       @"arrangementRestored":@(restore.restored),@"avMatch":AVMatchDiag(),
@@ -980,10 +920,16 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
     BOOL same=curID && SameService(curID,serviceID);
     CGSize current = curID ? CGDisplayScreenSize(curID) : CGSizeZero;
     BOOL restored=NO; NSString *restoreError=nil;
+    RestoreResult resetArrangement={0};
+    NSArray *beforeReset=nil;
     IOReturn resetRC=kIOReturnSuccess;
     if (same && [now isEqualToData:factory] && NearSize(current,before)) restored=YES;
     else if (same && (([now isEqualToData:patched] && (!applied || NearSize(current,desired))) ||
              (!applied && [now isEqualToData:factory] && NearSize(current,desired)))) {
+        // The user may have rearranged displays in System Settings since
+        // startup. Only the layout immediately before reset is relevant.
+        beforeReset=Snapshot();
+        CGDirectDisplayID beforeResetID=curID;
         resetRC=IOAVServiceSetVirtualEDIDMode(av,0,NULL);
         BOOL edidBack=NO;
         for (int i=0;i<60;i++) { if ([ReadEDID(av) isEqualToData:factory]) { edidBack=YES; break; } usleep(100000); }
@@ -1002,11 +948,16 @@ static int cmd_guard(CGDirectDisplayID d,NSString *file,NSString *factoryFile,
         BOOL stillSame=curID && SameService(curID,serviceID);
         restored=resetRC==kIOReturnSuccess && edidBack && stillSame;
         if (!restored) restoreError=@"reset API/readback verification failed";
+        else if (afterID && NearSize(CGDisplayScreenSize(curID),before))
+            resetArrangement=RestoreArrangement(beforeReset,beforeResetID,curID,serviceID);
     } else restoreError=@"original service disconnected/replaced or third-party EDID; left untouched";
     NSArray *afterReset=Snapshot(); CFRelease(av); IOObjectRelease(svc);
-    BOOL configSame=SameDisplayIdSet(beforeAll,afterReset) && SameConfigurationForApply(beforeAll,afterReset,targetID);
+    BOOL configSame=SameConfigurationForApply(beforeReset,afterReset,curID);
     PrintJSON(@{@"cmd":@"guard",@"rc":restored ? @0 : @1,@"stage":@"restored",@"restored":@(restored),
       @"error":restoreError ?: @"",@"apiRC":@(resetRC),@"sizeAfterReset":SZ(CGDisplayScreenSize(curID)),
+      @"arrangementRestore":RestoreStatus(resetArrangement),
+      @"arrangementRestoreError":resetArrangement.error ?: @"",
+      @"arrangementRestored":@(resetArrangement.restored),
       @"configurationUnchanged":@(configSame),@"snapshotAfter":afterReset ?: @[]});
     return applied && restored ? 0 : 1;
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hidden AppKit controls over synthetic DP screens and a simulated preview worker."""
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import socket
 from types import SimpleNamespace
@@ -39,10 +40,22 @@ def exercise(out,style):
 
         try:
             assert not c.win.isVisible() and not b["apply"].isEnabled()
+            assert "未识别到平板" in v.message and "示例档位" in v.message
             snapshot("Demo")
+            app._disp_tgt = {"mirrored":True}
+            c.refresh()
+            assert "镜像" in v.message and not b["apply"].isEnabled()
+            app._disp_tgt = None
             click(b["top"])
             click(b["align2"])
             assert not b["apply"].isEnabled() and c.proposal==UI.DEMO.place("top",2)
+            read.return_value = replace(START,tablet_primary=True)
+            c.refresh()
+            assert "平板主屏" in v.heading and not b["apply"].isEnabled()
+            click(b["bottom"])
+            assert c.proposal.tablet_primary and c.proposal.secondary_origin[0]==START.primary
+            assert b["apply"].isEnabled() and "移动另一屏" in v.message
+            snapshot("TabletMain")
             read.return_value = END
             c.refresh()
             assert not b["reset"].isEnabled()
@@ -70,6 +83,7 @@ def exercise(out,style):
             click(b["right"])
             assert c.proposal==END and b["apply"].isEnabled()
             for pid,facts in (("touchstage",dict(live=True)),("touchstage",dict(job=True)),
+                              ("touchproof",dict(live=True)),
                               ("touchview",dict(mode="choosing")),("touchview",dict(mode="live")),
                               ("touchport",dict(task=True)),("touchink",dict(exporting=True))):
                 app._plug_ctls = {pid:SimpleNamespace(**facts)}

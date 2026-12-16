@@ -1,7 +1,8 @@
-"""Short-lived, strictly secondary-display HiDPI requests for the layout worker.
+"""Short-lived tablet HiDPI requests for the layout worker.
 
 No CoreGraphics reference crosses a process boundary. The worker must resolve
 a fresh, supported mode after verifying both displays and the original mode.
+Changing a main tablet requires a verified arrangement for both screens.
 """
 from dataclasses import dataclass, replace
 import hashlib
@@ -126,7 +127,8 @@ def snapshot(pair,q,device=None,layout=None):
     """The caller already verified the entire online pair. Recheck the tablet
     and include both serials as a transient digest, never in logs or preferences.
     """
-    if not pair or pair.mirrored:
+    if (not pair or pair.mirrored or
+            pair.tablet_primary != (layout.tablet_primary if layout else False)):
         return None
     try:
         facts = []

@@ -1,4 +1,4 @@
-"""A local, reversible arrangement panel for the DP-in secondary screen."""
+"""Reversible relative positioning on an extended DP-in desktop."""
 import AppKit as A
 import objc
 
@@ -21,7 +21,7 @@ DIAGRAM = (37,251,W-74,154)
 DROP_ZONE = (20,238,W-40,181)
 
 
-def _display(box,size,label,tablet):
+def _display(box,size,label,tablet,main):
     x,y,w,h = box
     if min(w,h)<=9:
         _box(R(x,y,w,h),1,_color(0x3670DB if tablet else 0x6D7584))
@@ -35,7 +35,7 @@ def _display(box,size,label,tablet):
     colors = (0x216C86,0x155749) if tablet else (0x5676B0,0x344771)
     gradient = A.NSGradient.alloc().initWithStartingColor_endingColor_(*map(_color,colors))
     gradient.drawInBezierPath_angle_(path,-45.)
-    if not tablet and h>39:
+    if main and h>39:
         _box(R(x+5,y+h-10,w-10,6),2,_color(0xFFFFFF,.43))
     if w>56 and h>24:
         detailed = w>=108 and h>=57
@@ -94,8 +94,8 @@ class MDPPlacementDiagram(A.NSView):
         _text("平板档位",R(22,476,83,34),13)
         _box(R(20,209,W-40,210),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
         a,b = target.diagram(DIAGRAM)
-        _display(a,target.main,"主屏",False)
-        _display(b,target.panel,"小米平板",True)
+        _display(a,target.main,"另一屏" if target.tablet_primary else "主屏",False,not target.tablet_primary)
+        _display(b,target.panel,"平板主屏" if target.tablet_primary else "小米平板",True,target.tablet_primary)
         _crossing(a,b,target.edge)
         if self.dragging:
             label = "拖至四边可对齐，移到框外松手可取消"
@@ -124,6 +124,8 @@ def _blocker(app):
     port = plugins.get("touchport")
     if getattr(stage,"live",None):
         return "请先结束双屏放映，再调整平板位置。"
+    if getattr(plugins.get("touchproof"),"live",None):
+        return "请先结束双屏对照，再调整平板位置。"
     if getattr(plugins.get("touchmeasure"),"live",None):
         return "请先结束平板测量，再调整平板位置。"
     if getattr(plugins.get("touchview"),"mode","sample")!="sample":
@@ -309,7 +311,7 @@ class MDPPlacementPanel(A.NSObject):
             self.state("align"+str(i),label,editable and d.main[axis]!=d.panel[axis],d.alignment==i)
         reason = _blocker(self.app) or (MODE_TRIAL.blocker(self.app) if mode_change else "")
         if own:
-            heading = "平板位于主屏"+ARR.LABELS[ARR.SIDES.index(d.edge)]
+            heading = "平板位于"+("另一屏" if d.tablet_primary else "主屏")+ARR.LABELS[ARR.SIDES.index(d.edge)]
             badge = {"starting":"正在试用","preview":"试用中","confirming":"正在确认",
                      "kept":"本次连接有效","stopping":"正在恢复"}[phase]
             tip = {"starting":"正在核对新位置，暂时不要更改系统显示设置。",
@@ -321,7 +323,7 @@ class MDPPlacementPanel(A.NSObject):
             label = f"保留本次排列  ·  {session.seconds} 秒" if phase=="preview" else badge
             self.state("apply",label,phase=="preview" and session.seconds>0)
         else:
-            heading = ("主屏与平板" if self.current else "双屏摆放示意")
+            heading = ("平板主屏与扩展屏" if d.tablet_primary else "主屏与平板") if self.current else "双屏摆放示意"
             badge = ("当前排列" if same else "组合预览" if mode_change else "位置预览") if self.current else "仅供预览"
             if session.busy:
                 tip = "请先结束其他临时显示模式。"
@@ -330,9 +332,18 @@ class MDPPlacementPanel(A.NSObject):
             elif self.message:
                 tip = self.message
             elif not self.current:
-                tip = "需扩展桌面，仅连接主屏和一块已识别的小米副屏。"
+                target = getattr(self.app,"_disp_tgt",None) or {}
+                if not target:
+                    tip = "未识别到平板。请用 DP-in 连接。示例档位不代表实际刷新率。"
+                elif target.get("mirrored") or target.get("mirror_of"):
+                    tip = "请先在系统设置中将镜像改为扩展桌面。示例档位仅供预览。"
+                else:
+                    tip = "请仅连接平板和另一屏，唤醒两屏并使用扩展桌面。示例档位仅供预览。"
             elif mode_change:
-                tip = "档位和位置将一起试用。平板可能短暂黑屏，请在 Mac 主屏确认。"
+                tip = "档位和位置将一起试用。平板可能短暂黑屏，请在另一屏确认。"
+            elif d.tablet_primary:
+                tip = ("选择平板相对另一屏的位置。试用时平板仍是主屏。" if same else
+                       "平板保持主屏，试用会移动另一屏。15 秒内未确认会恢复。")
             elif same:
                 tip = "选择平板的实际位置，预览不会移动屏幕。"
             else:

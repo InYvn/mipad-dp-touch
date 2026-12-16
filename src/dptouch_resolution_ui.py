@@ -1,4 +1,4 @@
-"""Confirm a one-session panel mode on the unaffected Mac main screen."""
+"""Confirm a one-session panel mode on the non-tablet display."""
 import AppKit as A
 import objc
 
@@ -44,8 +44,10 @@ def blocker(app):
 
 def unavailable(app):
     target = getattr(app,"_disp_tgt",None)
-    if not D.identity(target) or target.get("main"):
+    if not D.identity(target):
         return REQUIRE
+    if target.get("main"):
+        return "平板是主屏。双屏扩展时，请在「平板摆放」中试用档位。"
     why = blocker(app)
     if why:
         return why
@@ -142,7 +144,7 @@ class MDPModeTrial(A.NSObject):
         self.paint("starting")
         if not self.present():
             self.request = None
-            return "无法在 Mac 主屏显示确认窗口，未试用。"
+            return "无法在平板以外的屏幕显示确认窗口，未试用。"
         self.app.brightness_probe.cancel()
         session.start(request)
         if not self.matches():

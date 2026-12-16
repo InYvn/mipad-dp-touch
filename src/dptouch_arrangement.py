@@ -1,8 +1,8 @@
-"""Geometry for a verified primary and an extended DP-in tablet.
+"""Relative geometry of a verified companion display and a DP-in tablet.
 
-Coordinates are integral Quartz points, with (0, 0) at the primary screen's
-upper left. Send an edge and alignment to the worker, never an arbitrary new
-origin. The worker derives and verifies the same destination independently.
+The reference display (primary/main) is always the non-tablet. Coordinates
+are integral Quartz points relative to its upper left, even when the tablet
+owns (0, 0). Send an edge and alignment to the worker, never a new origin.
 """
 from dataclasses import dataclass, replace
 import struct
@@ -12,7 +12,7 @@ SIDES = ("left","right","top","bottom")
 LABELS = ("左侧","右侧","上方","下方")
 ALIGN = (0,1,2)
 OPERATION = 0x50
-DETAILS = struct.Struct("!BBHHHHiiHH")
+DETAILS = struct.Struct("!BBHHHHiiHHB")
 
 
 def _ints(values):
@@ -31,14 +31,22 @@ class Layout:
     panel: tuple
     origin: tuple
     rotations: tuple
+    tablet_primary: bool = False
 
     def __post_init__(self):
-        if (not _ints((self.primary,self.tablet)) or self.primary==self.tablet or
+        if (type(self.tablet_primary) is not bool or
+                not _ints((self.primary,self.tablet)) or self.primary==self.tablet or
                 not all(0<i<=0xffffffff for i in (self.primary,self.tablet)) or
                 not all(_ints(t) for t in (self.main,self.panel,self.origin,self.rotations)) or
                 not all(100<=n<=32768 for n in (*self.main,*self.panel)) or
                 not all(r in (0,90,180,270) for r in self.rotations) or not self.edge):
             raise ValueError("无法确认两屏的尺寸、方向或相邻边。")
+
+    @property
+    def secondary_origin(self):
+        """Only the non-main display moves. Never transfer the menu bar."""
+        x,y = self.origin
+        return (self.primary,-x,-y) if self.tablet_primary else (self.tablet,x,y)
 
     @property
     def edge(self):
@@ -123,16 +131,16 @@ class Layout:
 
 def encode(layout,edge,align):
     return DETAILS.pack(SIDES.index(edge),align,*layout.main,*layout.panel,
-                        *layout.origin,*layout.rotations)
+                        *layout.origin,*layout.rotations,layout.tablet_primary)
 
 
 def decode(primary,tablet,data):
     if len(data)!=DETAILS.size:
         raise ValueError("排列参数不完整。")
-    side,align,mw,mh,pw,ph,x,y,r1,r2 = DETAILS.unpack(data)
-    if side>=len(SIDES) or align not in ALIGN:
+    side,align,mw,mh,pw,ph,x,y,r1,r2,role = DETAILS.unpack(data)
+    if side>=len(SIDES) or align not in ALIGN or role not in (0,1):
         raise ValueError("排列方向无效。")
-    layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2))
+    layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2),bool(role))
     return layout,SIDES[side],align
 
 

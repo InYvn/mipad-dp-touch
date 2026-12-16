@@ -22,8 +22,8 @@
      · 工厂 EDID 备份 + 会话 JSON 状态落在调用方给的支持目录, 不写死任何用户机器路径。
   3. 纯逻辑无 AppKit 依赖, 全部行为由 tools/selftest_edid.py 离线钉住。
 
-坐标: 本模块只动 EDID 几何, 不碰 CGConfigure* (模式/排列/镜像/旋转/刷新率) ——
-由测试与代码审查双重钉住 (本文件里不出现 CGConfigure / CGBeginDisplayConfiguration)。
+原生助手在应用和撤销校正时分别核对最新排列。仅在确认同一对扩展屏发生重排时
+尝试恢复非主屏的位置。排列结果单独报告，不决定 EDID 校正是否成功。
 """
 
 import json
@@ -572,6 +572,20 @@ class EDIDController(object):
         self._detail = detail
         return self.status()
 
+    def _log_placement(self, stage, doc):
+        result = doc.get("arrangementRestore")
+        if result == "unchanged":
+            detail = "排列未变"
+        elif result == "restored":
+            detail = "已恢复校正操作前的排列"
+        elif result == "failed":
+            detail = "未能确认排列已恢复，请在系统设置中核对"
+        elif doc.get("arrangementRestoreError"):
+            detail = "无法安全确认双屏状态，已跳过位置调整"
+        else:
+            return
+        self.log("EDID 校正: %s，%s" % (stage, detail))
+
     # ---------------- 主拍 ----------------
 
     def tick(self):
@@ -839,6 +853,7 @@ class EDIDController(object):
             doc = {}
         self._apply_report = doc
         self._restore_report = None
+        self._log_placement("应用校正后", doc)
         if doc.get("rc") != 0 or doc.get("stage") != "applied":
             err = doc.get("error") or ("rc=%s" % doc.get("rc"))
             restoration = self._close_and_collect()
@@ -944,6 +959,7 @@ class EDIDController(object):
         doc["stderr"] = "".join(getattr(p, "_edid_stderr", ()))
         doc["exit_code"] = getattr(p, "returncode", None)
         self._restore_report = doc
+        self._log_placement("撤销校正后", doc)
         return doc
 
     def _on_guard_exit(self):

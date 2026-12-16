@@ -28,9 +28,11 @@ WORKER_ARG = '--dp-layout-preview'
 
 @dataclass(frozen=True)
 class Pair:
+    # The non-tablet ID is the placement reference and the mirror source.
     primary: int
     tablet: int
     mirrored: bool
+    tablet_primary: bool = False
 
     def opposite(self):
         return replace(self, mirrored=not self.mirrored)
@@ -40,7 +42,7 @@ class Pair:
         return "镜像" if self.mirrored else "扩展"
 
 
-def current():
+def current(*, for_placement=False):
     """Read the whole online set, including a non-drawable hardware mirror.
 
     This path deliberately ignores the 'allow unverified displays' preference.
@@ -63,22 +65,24 @@ def current():
             return None
         tablet = panel["id"]
         primary = next(d["id"] for d in infos if d["id"] != tablet)
-        if (not Q.CGDisplayIsMain(primary) or Q.CGDisplayIsMain(tablet)
+        tablet_primary = bool(Q.CGDisplayIsMain(tablet))
+        if (bool(Q.CGDisplayIsMain(primary))==tablet_primary
+                or (tablet_primary and not for_placement)
                 or not Q.CGDisplayIsActive(primary) or Q.CGDisplayMirrorsDisplay(primary)):
             return None
         mirrored = bool(Q.CGDisplayIsInMirrorSet(tablet))
-        if (mirrored != bool(Q.CGDisplayIsInMirrorSet(primary))
+        if ((mirrored and for_placement) or mirrored != bool(Q.CGDisplayIsInMirrorSet(primary))
                 or int(Q.CGDisplayMirrorsDisplay(tablet)) != (primary if mirrored else 0)
                 or (not mirrored and not Q.CGDisplayIsActive(tablet))):
             return None
-        return Pair(primary, tablet, mirrored)
+        return Pair(primary, tablet, mirrored, tablet_primary)
     except Exception:
         return None
 
 
 def placement():
     """Take a fresh, exact snapshot. Reject partial or fractional geometry."""
-    pair = current()
+    pair = current(for_placement=True)
     if not pair or pair.mirrored:
         return None
     try:
@@ -92,20 +96,23 @@ def placement():
             frames.append(tuple(map(int,frame)))
             angles.append(int(angle)%360)
         first,second = frames
-        if first[:2]!=(0,0) or current()!=pair:
+        main = second if pair.tablet_primary else first
+        if main[:2]!=(0,0) or current(for_placement=True)!=pair:
             return None
-        return ARR.Layout(pair.primary,pair.tablet,first[2:],second[2:],second[:2],tuple(angles))
+        relative = second[0]-first[0],second[1]-first[1]
+        return ARR.Layout(pair.primary,pair.tablet,first[2:],second[2:],relative,tuple(angles),
+                          pair.tablet_primary)
     except Exception:
         return None
 
 
 def resolution(device=None,*,combined=False):
-    pair = current()
+    pair = current(for_placement=combined)
     layout = placement() if combined else None
     if combined and layout is None:
         return None
     state = RES.snapshot(pair,Q,device,layout)
-    return state if state and current()==pair else None
+    return state if state and current(for_placement=combined)==pair else None
 
 
 def _read(request):
@@ -134,10 +141,10 @@ def _configure(expected):
             error = Q.CGConfigureDisplayWithDisplayMode(cfg,expected.before.tablet,mode,None)
             if not error and expected.before.layout:
                 target = expected.opposite().layout
-                error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
+                error = Q.CGConfigureDisplayOrigin(cfg,*target.secondary_origin)
         elif isinstance(expected,ARR.Change):
             target = expected.opposite()
-            error = Q.CGConfigureDisplayOrigin(cfg,target.tablet,*target.origin)
+            error = Q.CGConfigureDisplayOrigin(cfg,*target.secondary_origin)
         else:
             master = Q.kCGNullDirectDisplay if expected.mirrored else expected.primary
             error = Q.CGConfigureDisplayMirrorOfDisplay(cfg, expected.tablet, master)

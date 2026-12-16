@@ -124,6 +124,35 @@ class Transaction(unittest.TestCase):
         self.q.CGConfigureDisplayMirrorOfDisplay.assert_not_called()
         self.q.CGDisplaySetDisplayMode.assert_not_called()
 
+    def test_main_tablet_mode_and_other_origin_are_pinned_in_one_trial(self):
+        self.q.CGDisplayIsMain.side_effect = lambda did: did==22
+        def bounds(did):
+            x,y = self.layout.origin
+            return RECT(0,0,*self.layout.panel) if did==22 else RECT(-x,-y,*self.layout.main)
+        self.q.CGDisplayBounds.side_effect = bounds
+        self.assertIsNone(M.resolution(PLAN.device))  # Only the combined path has geometry.
+        self.assertFalse(M._configure(self.request))
+        self.q.CGBeginDisplayConfiguration.assert_not_called()
+        state = M.resolution(PLAN.device,combined=True)
+        self.assertTrue(state.layout.tablet_primary)
+        book = DESK.Catalog.verified(state.layout,PLAN,state)
+        self.assertEqual(book.current,PLAN.current)
+        request = T.Change(state,PLAN.choices[2],"top",2)
+        self.assertEqual(request.opposite().layout.secondary_origin,(11,96,1024))
+        def complete(*_):
+            self.layout = request.opposite().layout
+            self.tablet = OPTIONS[2]
+            return 0
+        self.q.CGCompleteDisplayConfiguration.side_effect = complete
+        ch = Mock()
+        packet = M._pack(request)
+        ch.recv.side_effect = [packet[:9],packet[9:],b"V",b"K",b""]
+        self.assertEqual(M._serve(ch),0)
+        self.assertEqual(ch.sendall.call_args_list,[call(b"R"),call(b"K")])
+        self.q.CGConfigureDisplayWithDisplayMode.assert_called_once_with("txn",22,"picked",None)
+        self.q.CGConfigureDisplayOrigin.assert_called_once_with("txn",11,96,1024)
+        self.q.CGCompleteDisplayConfiguration.assert_called_once_with("txn",0x5a)
+
     def test_worker_reads_both_legs_after_one_volatile_commit(self):
         def complete(*_):
             self.layout = self.request.opposite().layout

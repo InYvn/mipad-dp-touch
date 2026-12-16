@@ -12,7 +12,9 @@
 
 ## 原生 EDID B 助手
 
-派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`。许可证也嵌入二进制，可用 `vedid license` 读取。位置校正使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode`，不会写 EEPROM。亮度查询单独发出 DDC/CI 读取请求。此助手不切换模式、排列、镜像或旋转。
+派生自 **arlint/vedid**，MIT，Copyright (c) 2026 Austin Arlint。完整许可证见 `LICENSE`。许可证也嵌入二进制，可用 `vedid license` 读取。位置校正使用 RAM-only 的 `IOAVServiceSetVirtualEDIDMode`，不会写 EEPROM。亮度查询单独发出 DDC/CI 读取请求。此助手不切换模式、刷新率、主屏、镜像或旋转。
+
+应用和撤销校正前，`guard` 分别读取即时布局。若校正触发系统重排，只有原始 AV 服务、两块独立扩展屏及主屏身份均能核对，且布局稳定时，才会通过 `kCGConfigureForSession` 尝试恢复非主屏原点并读回。不会写入永久排列，也不会拿启动时的快照覆盖退出前的系统设置。两次结果分别记在 `arrangementRestore`，与校正是否成功分开。打包时 `test-placement.m` 用模拟显示器和事务验证四个方向、屏幕重新编号、偏移及中途变化。
 
 ### 构建与只读验证
 

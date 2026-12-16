@@ -248,6 +248,7 @@ class FakeEnv(object):
         self.calls.append(list(argv))
         lines = list(self.next_lines) or [
             json.dumps({"cmd": "guard", "stage": "applied", "rc": 0,
+                        "arrangementRestore": "unchanged",
                         "sizeBefore": {"w": 588.9, "h": 339.5},
                         "sizeAfter": {"w": 280.1, "h": 189.8}})]
         p = FakeProc(self, lines)
@@ -260,6 +261,7 @@ class FakeEnv(object):
         self.size = (588.9, 339.5)   # 助手恢复了工厂几何
         proc.stdout.lines.append(json.dumps(
             {"cmd": "guard", "stage": "restored", "rc": 0, "restored": True,
+             "arrangementRestore": "restored",
              "sizeAfterReset": {"w": 588.9, "h": 339.5}}))
 
 
@@ -339,6 +341,11 @@ def t_controller():
     check("关掉校正 -> disabled", st["state"], "disabled")
     check_true("guard 的 stdin 已关", bool(env.procs) and env.procs[0].stdin.closed)
     check("恢复后尺寸回到工厂值", env.size, (588.9, 339.5))
+    check_true("分别记录两次排列检查", any("应用校正后，排列未变" in m for m in logs)
+               and any("撤销校正后，已恢复" in m for m in logs))
+    ctl._log_placement("应用校正后", {"arrangementRestore": "failed",
+                                     "arrangementRestoreError": "private-error-witness"})
+    check_true("恢复失败仅记录分类", "系统设置" in logs[-1] and "private-error-witness" not in logs[-1])
     check_true("日志提到恢复", any("恢复" in m or "restored" in m or "还原" in m for m in logs),
                str(logs[-3:]))
 

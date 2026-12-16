@@ -97,6 +97,9 @@ if ! "$NATIVE_OUT/vedid" selftest; then
   echo "!! vedid selftest 失败" >&2
   exit 1
 fi
+clang -fobjc-arc -Wall -Wextra -O2 -framework Foundation -framework CoreGraphics \
+    tools/native/test-placement.m -o "$NATIVE_OUT/test-placement"
+"$NATIVE_OUT/test-placement"
 # 384B EDID 校验路径也当场验一遍 (面板 EDID = 基础块 + 2 扩展)
 if ! "$NATIVE_OUT/vedid" validate --edid tools/edid-ab-evidence/ab-1793854557/mi-display-original.edid; then
   echo "!! vedid 拒绝 384B 面板 EDID (multiples128/扩展数/校验和校验回退)" >&2

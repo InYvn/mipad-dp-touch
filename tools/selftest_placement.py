@@ -24,7 +24,11 @@ END = TRIAL.opposite()
 def backend(layout=START):
     q = quartz()
     def frame(did):
+        if layout.tablet_primary:
+            x,y = layout.origin
+            return RECT(-x,-y,*layout.main) if did==11 else RECT(0,0,*layout.panel)
         return RECT(0,0,*layout.main) if did==11 else RECT(*layout.origin,*layout.panel)
+    q.CGDisplayIsMain.side_effect = lambda did: did==(22 if layout.tablet_primary else 11)
     q.CGDisplayBounds.side_effect = frame
     q.CGDisplayRotation.side_effect = lambda did: layout.rotations[int(did==22)]
     q.CGConfigureDisplayOrigin.return_value = 0
@@ -91,6 +95,40 @@ class Geometry(unittest.TestCase):
 
 
 class HardwareGuards(unittest.TestCase):
+    def test_tablet_main_keeps_zero_and_moves_companion_only(self):
+        layout = A.Layout(11,22,(2560,1440),(1704,1136),(-1704,71),(0,0),True)
+        self.assertRaises(ValueError,replace,layout,tablet_primary=1)
+        for side in A.SIDES:
+            for alignment in A.ALIGN:
+                with patch.object(M,"Q",backend(layout)) as q:
+                    self.assertIsNone(M.current())  # No change to mirror eligibility.
+                    self.assertEqual(M.placement(),layout)
+                    change = A.Change(layout,side,alignment)
+                    self.assertEqual(A.Change.decode(11,22,change.encode()),change)
+                    x,y = change.opposite().origin
+                    self.assertTrue(M._configure(change))
+                    q.CGConfigureDisplayOrigin.assert_called_once_with("txn",11,-x,-y)
+                    q.CGCompleteDisplayConfiguration.assert_called_once_with("txn",q.kCGConfigureForAppOnly)
+                    q.CGConfigureDisplayWithDisplayMode.assert_not_called()
+                    q.CGConfigureDisplayMirrorOfDisplay.assert_not_called()
+                with patch.object(M,"Q",backend(change.opposite())):
+                    self.assertEqual(M._read(change),change.opposite())
+
+    def test_identical_relative_layout_after_primary_switch_is_stale(self):
+        pad = replace(START,tablet_primary=True)
+        with patch.object(M,"Q",backend(pad)) as q:
+            self.assertFalse(M._configure(TRIAL))
+            q.CGBeginDisplayConfiguration.assert_not_called()
+            q.CGDisplayIsMain.side_effect = lambda did: True
+            self.assertIsNone(M.placement())
+            q.CGDisplayIsMain.side_effect = lambda did: did==22
+            q.CGDisplayIsInMirrorSet.return_value = True
+            self.assertIsNone(M.placement())
+        with patch.object(M,"Q",backend(pad)) as q, patch.object(M,"placement",side_effect=[pad,START]):
+            self.assertFalse(M._configure(A.Change(pad,"right",1)))
+            q.CGCancelDisplayConfiguration.assert_called_once_with("txn")
+            q.CGCompleteDisplayConfiguration.assert_not_called()
+
     def test_placement_requires_exact_extended_pair(self):
         for layout in (START,END,replace(END,rotations=(270,90))):
             with patch.object(M,"Q",backend(layout)):
