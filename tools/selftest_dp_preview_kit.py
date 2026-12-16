@@ -25,6 +25,7 @@ class PreviewKit(unittest.TestCase):
 
     def test_only_distributed_files_and_digests(self):
         (self.root / "private.mdpnotes").write_bytes(b"personal")
+        (self.root / "private.pdf").write_bytes(b"%PDF-personal")
         (self.root / "extra-plugin-0.1.zip").write_bytes(b"other")
         data = self.data()
         guide = data["先读我.txt"].decode()
@@ -33,7 +34,13 @@ class PreviewKit(unittest.TestCase):
         self.assertIn("a"*40, guide)
         self.assertIn("b"*64, guide)
         self.assertIn("a"*40, data["tablet/README.md"].decode())
-        self.assertEqual({s for s in data if s.endswith((".mdpnotes", ".mdpboard", ".mdpproof"))}, set(kit.SAMPLES))
+        self.assertEqual({s for s in data if s.endswith((".mdpnotes", ".mdpboard", ".mdpproof",".pdf"))},
+                         set(kit.SAMPLES))
+        self.assertEqual({s for s in data if s.endswith(".pdf")},
+                         {"assets/plugin-previews/沿江漫步-A.pdf","assets/plugin-previews/沿江漫步-B.pdf"})
+        for sample in kit.SAMPLES:
+            if sample.endswith(".pdf"):
+                self.assertTrue(data[sample].startswith(b"%PDF-"))
         self.assertEqual({s for s in data if s.endswith(".zip")},
                          {"Plugins/" + m["asset"] for m, _ in self.items})
         for meta, blob in self.items:
@@ -84,6 +91,7 @@ class PreviewKit(unittest.TestCase):
         guide = self.root / kit.GUIDES[0]
         with patch.object(kit, "ROOT", self.root):
             for link in ("../../personal.png", "../assets/plugin-previews/private.mdpnotes",
+                         "../assets/plugin-previews/private.pdf",
                          "../assets/dp-no-file.png", "file:///tmp/local.jpg"):
                 guide.write_text("[link](%s)" % link)
                 with self.assertRaises(ValueError):
