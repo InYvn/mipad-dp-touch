@@ -181,29 +181,31 @@ PREVIEWS = [
         "version": "0.3.0"
     },
     {
-        "access": "仅在开始后覆盖独立平板副屏。只保留本次运行中的测点和结果，不读取底图或截屏。点「复制记录」才写入本机剪贴板。",
-        "asset": "touchmeasure-plugin-0.2.0.zip",
-        "blurb": "在平板标点，Mac 看距离、角度和面积。可用已知线段或矩形四角定标，查看正视图。",
+        "access": "仅在开始后覆盖独立平板副屏。不读取底图或截屏。测点暂存在本次运行中，手动复制才写入本机剪贴板。可保存含测点图和计算结果的 PDF。",
+        "asset": "touchmeasure-plugin-0.3.0.zip",
+        "blurb": "在平板标点，Mac 看距离、角度和面积。支持线段和四角定标、正视图和测量单 PDF。",
         "brand": "TouchMeasure",
         "entry": "touchmeasure_plugin",
         "files": {
-            "plugin.json": "88bd74526e65712008c2c57e4f5c1fc371ae023f1e2be9da6bc66533106c8ec1",
-            "touchmeasure_plugin/__init__.py": "55a6030528519e0915624c8d1cb055797a50d83add9b6823c30980bf846cf500",
+            "plugin.json": "7c5a2bd2a91993e6ea654d30090d6dc95804538179ac7314ab2572a73c1537c6",
+            "touchmeasure_plugin/__init__.py": "3fe78b1f7cd308db239a1618a0012131a280efb1a9a6d02d4acf3802c927d867",
             "touchmeasure_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchmeasure_plugin/geometry.py": "eff8b1b8ca757bfd2da5e89c19fc4304fab6ad348ef631fadf2aed04b43fdf79",
             "touchmeasure_plugin/paint.py": "ce25b90fd186634a40df7d3c50c2897097e048333745ad6ccfc473c66145ced0",
+            "touchmeasure_plugin/paper.py": "1e27592fc2acb0a00559f1136b6f5c81baf30a0b05504c1906c7a5c5475fca15",
             "touchmeasure_plugin/plane.py": "13d8a11a67a0c9d7e795eacf5a77536288ed24fd705ad0d5fcd0504b3b2bbc0c",
             "touchmeasure_plugin/plane_ui.py": "1d02b31197a28c95a79919003b24fa3daf62c6afe6f0b4fbe9065a913e8995ae",
+            "touchmeasure_plugin/report.py": "fcbdb18fdc19ade56b50d5264cde0cfa86c8756204f1536171c746f27d309a85",
             "touchmeasure_plugin/session.py": "3e46e274e8c588e1f67ed00e893a06da12f09c5aa669330b113ccdb5600684ae",
-            "touchmeasure_plugin/views.py": "560ce470ff16f53981fb760d6184b2767167c3a83d9ebeea7ed8bb304f1f3dd4"
+            "touchmeasure_plugin/views.py": "8ab8f7ef7db33a17a8f8d540012531f22ee07d36416487ae131ef3a61aaf175a"
         },
         "id": "touchmeasure",
         "min_host": "2.4.1",
         "name": "双屏量尺",
-        "sha256": "69597b2114ac6522a222bb82f120ff1d26432d2499ce3b32f060bdc02c3b8309",
-        "size": 77539,
+        "sha256": "5438a990473171b0f177fa773d75d15af110ec2927c0918acffadf7e79d517d7",
+        "size": 91258,
         "source": "preview",
         "symbol": "ruler",
-        "version": "0.2.0"
+        "version": "0.3.0"
     }
 ]

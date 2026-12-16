@@ -228,7 +228,7 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 | 窗口投送 · TouchPort | 可先在[分屏设计](docs/dp-in-plugins.md#分屏设计)拖动分隔线、给最多四个分区选择应用。接线后投送、成组撤回，拔线前可收回到 Mac。 |
 | 单窗镜像 · TouchView | [单独查看 Mac 的一个窗口](docs/dp-in-plugins.md#单窗镜像)，框选放大到 4 倍。可在单区或双区中的 A 区[定格批注](docs/dp-in-plugins.md#定格批注)。定格时仍在共享，恢复后会显示原窗口的新内容。 |
 | 双屏校对 · TouchProof | [比较 PDF 或图片的两个版本](docs/dp-in-plugins.md#双屏校对)，滑动对照、配页和筛选。用[校对单](docs/dp-in-plugins.md#校对单)框选画面、填写意见、批量收集差异并导出 PDF。差异提示需人工复核。 |
-| 双屏量尺 · TouchMeasure | [在平板上描出距离、路径、夹角和面积](docs/dp-in-plugins.md#双屏量尺)，Mac 只显示测点与记录。可先在庭院练习图上试定标和端点微调。 |
+| 双屏量尺 · TouchMeasure | [在平板上描出距离、路径、夹角和面积](docs/dp-in-plugins.md#双屏量尺)，Mac 显示测点与记录。可试斜拍定标、复制分段或导出[测量单 PDF](docs/dp-in-plugins.md#测量单)。 |
 | 屏幕批注 · TouchInk | 在平板当前画面上书写、画箭头或打聚光灯。「换页」时直接操作下方应用，能用缩略图[找回 24 页批注](docs/dp-in-plugins.md#多页屏幕批注)。可框选复制，也可整本导出透明图片。 |
 | 双屏演示 · TouchStage | 在平板上对照 PDF [逐页写个人笔记](docs/dp-in-plugins.md#对照笔记)，观众只看原稿与公开批注。也可切换讲解白板、[放大局部精写](docs/dp-in-plugins.md#放大局部书写观众仍看整页)、定格、暂黑和计时。 |
 | 透写台 · TouchTrace | [叠一张半透明底图](docs/dp-in-plugins.md#透写台)，直接在平板下方的绘图软件里临摹。开启数位板模式后，底图跟随画布导航，笔画落在 Mac 画布。 |

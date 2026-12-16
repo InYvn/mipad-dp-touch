@@ -31,9 +31,13 @@ def verify_preview_files(pid, mod, ctl):
         assert not ctl.setup_open and ctl.session.plan.plane
         ctl.performAction_(ctl.buttons["1"])
         assert ctl.session.readout()==("240 cm²","周长 64 cm")
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp)/"measurement.pdf"
+            assert mod.PDF.save(output,ctl.session.plan,True)==1
+            assert output.read_bytes().startswith(b"%PDF-")
         ctl.performAction_(ctl.buttons["tilted"])
         assert ctl.session.plan is plan
-        return "courtyard, rectangle preview and rectified memo area"
+        return "courtyard, rectangle preview, rectified memo area and PDF export"
     if pid == "touchproof":
         assert not ctl.is_visible and not ctl.live
         assert not any(w.isVisible() for w,v in ctl.surfaces)

@@ -8,8 +8,9 @@ from . import geometry as G
 from . import session as S
 from . import views as V
 from . import plane_ui as Setup
+from . import report as PDF
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def publish(text,pasteboard=None):
@@ -34,9 +35,10 @@ class MDPTouchMeasure(A.NSObject):
         self.practice = self.session = S.Session(S.example())
         self.tilted = S.Session(S.tilted())
         self.front = self.setup_open = False
+        self.choosing = False
         self.proposal = self.plane_start = None
         self.problem = ""
-        self.layout = self.live = self.last = self.copied = self.observing = None
+        self.layout = self.live = self.last = self.recorded = self.observing = None
         self.win = self.overlay = None
         self.page = 0
         self.top = self.warning = False
@@ -67,7 +69,7 @@ class MDPTouchMeasure(A.NSObject):
     @property
     def unsaved(self):
         s = self.session if self.live and self.session.plan.items else self.last
-        return bool(s and s.plan.items and self.copied!=(s.plan.items,s.plan.scale))
+        return bool(s and s.plan.items and self.recorded!=(s.plan.items,s.plan.scale))
 
     @objc.python_method
     def build(self):
@@ -119,6 +121,8 @@ class MDPTouchMeasure(A.NSObject):
         C.state(self.pad_buttons["dock"],caption="下移" if self.top else "上移")
         C.state(b["clear"],enabled=stable and bool(count))
         C.state(b["copy"],enabled=not current and bool(count))
+        C.state(b["pdf"],enabled=not active and not current and bool(count),
+                caption="结束后导出" if active else "测量单 PDF…")
         C.state(b["prev"],enabled=not current and self.page>0)
         C.state(b["next"],enabled=not current and (self.page+1)*S.COLS<count)
         C.state(b["switch"],enabled=not active and bool(self.last),caption="看记录" if self.example else "看练习")
@@ -175,6 +179,7 @@ class MDPTouchMeasure(A.NSObject):
 
     @objc.python_method
     def hide(self):
+        self.choosing = False
         if self.win:
             self.stop()
             self.session.reset()
@@ -199,7 +204,7 @@ class MDPTouchMeasure(A.NSObject):
             self.win = self.overlay = None
         self.practice = self.session = S.Session(S.example())
         self.tilted = S.Session(S.tilted())
-        self.last = self.copied = None
+        self.last = self.recorded = None
 
     @objc.python_method
     def toggle(self):
@@ -297,7 +302,7 @@ class MDPTouchMeasure(A.NSObject):
             if self.session.plan.items:
                 self.last = self.session
             self.session = self.last or self.practice
-            self.note(message or ("测量已结束。记录只留在本次运行中，退出前请复制。" if self.last
+            self.note(message or ("已结束。退出前请复制结果，或保存测量单 PDF。" if self.last
                                   else "测量已结束，回到练习图。"))
             self.refresh()
 
@@ -355,8 +360,33 @@ class MDPTouchMeasure(A.NSObject):
         else:
             Setup.leave(self,key=="apply")
 
+    @objc.python_method
+    def save_pdf(self):
+        if self.live or self.choosing or self.setup_open:
+            return
+        plan = self.session.plan
+        before = plan.items,plan.scale
+        self.choosing = True
+        try:
+            path = PDF.choose(self.example)
+            if not self.choosing or not path:
+                return
+            if self.live or plan is not self.session.plan or (plan.items,plan.scale)!=before:
+                self.note("测量记录已变动，请重新导出。",True)
+                return
+            total = PDF.save(path,plan,self.example)
+            if not self.example:
+                self.recorded = before
+            self.note(f"已保存 {total} 页测量单，只含测点图与计算结果。")
+        except ValueError as e:
+            self.note(str(e),True)
+        except Exception:
+            self.note("文件未保存，请检查目标位置或另取文件名。",True)
+        finally:
+            self.choosing = False
+
     def performAction_(self,sender):
-        if sender.isHidden() or not sender.isEnabled():
+        if self.choosing or sender.isHidden() or not sender.isEnabled():
             return
         key = str(sender.identifier())
         if self.setup_open and key not in ("stop","dock"):
@@ -414,11 +444,13 @@ class MDPTouchMeasure(A.NSObject):
                     self.note("已按所选线段定标。基准线锁定，所有记录已换算。")
             except ValueError as e:
                 self.note(str(e),True)
+        elif key=="pdf":
+            self.save_pdf()
         elif key=="copy":
             try:
                 publish(G.report(plan.items,plan.scale,self.example))
                 if not self.example:
-                    self.copied = plan.items,plan.scale
+                    self.recorded = plan.items,plan.scale
                 self.note(f"已复制 {len(plan.items)} 项记录和分段，可粘贴到表格。")
             except Exception:
                 self.note("复制没有完成，请重试。",True)

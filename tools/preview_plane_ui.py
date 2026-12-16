@@ -24,6 +24,12 @@ def perform(root,out,tag):
         try:
             c.build()
             b,p,k = c.buttons,c.pad_buttons,c.plane_buttons
+            dest = Path(root)/"sample.pdf"
+            with patch.object(m.PDF,"choose",return_value=dest) as picker:
+                click(b["pdf"])
+                picker.assert_called_once_with(True)
+            assert dest.read_bytes().startswith(b"%PDF-") and not c.choosing
+            sample = dest.read_bytes()
             click(b["tilted"])
             s = c.session
             assert c.is_tilted and s.plan.plane and s.readout()==("240 cm²","周长 64 cm")
@@ -73,6 +79,7 @@ def perform(root,out,tag):
             with patch.object(c,"located",return_value=True):
                 click(b["start"])
                 assert c.live and not c.front
+                assert not b["pdf"].isEnabled()
                 reveal.assert_called_once()
                 click(p["area"])
                 for x,y in m.S.QUAD:
@@ -107,6 +114,24 @@ def perform(root,out,tag):
                 assert not c.live and not c.setup_open and c.read_only and not c.proposal
                 assert not c.last.plan.scale and len(c.last.plan.items)==2
                 assert not c.observing and c.overlay.ignoresMouseEvents()
+                assert c.unsaved and b["pdf"].isEnabled()
+                with patch.object(m.PDF,"choose",return_value=None):
+                    click(b["pdf"])
+                assert c.unsaved and not c.choosing
+                with patch.object(m.PDF,"choose",return_value=dest):
+                    with patch.object(m.PDF,"save",side_effect=OSError):
+                        click(b["pdf"])
+                    assert c.warning and c.unsaved and dest.read_bytes()==sample
+                    click(b["pdf"])
+                assert not c.warning and not c.unsaved and dest.read_bytes()!=sample
+                assert not c.choosing and not c.is_visible and not c.live
+                def cancel(practice):
+                    assert c.choosing and not practice
+                    c.hide()
+                    return Path(root)/"cancelled.pdf"
+                with patch.object(m.PDF,"choose",side_effect=cancel):
+                    click(b["pdf"])
+                    assert not (Path(root)/"cancelled.pdf").exists()
                 publish.assert_called_once()
         finally:
             c.close()

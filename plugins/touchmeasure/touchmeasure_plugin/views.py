@@ -15,7 +15,7 @@ NAMES = {**G.KINDS,"edit":"编辑","snap":"吸附","step":"退点","finish":"完
          "left":"←","right":"→","up":"↑","down":"↓",
          "start":"平板测量","stop":"结束","switch":"看记录","dock":"上移",
          "prev":"上页","next":"下页","copy":"复制记录","base":"设为基准",
-         "tilted":"斜拍练习","front":"正视图"}
+         "tilted":"斜拍练习","front":"正视图","pdf":"测量单 PDF…"}
 HELP = {
     "left":"所选测点左移 1 pt","right":"所选测点右移 1 pt",
     "up":"所选测点上移 1 pt","down":"所选测点下移 1 pt",
@@ -25,6 +25,7 @@ HELP = {
     "front":"只在 Mac 显示还原比例后的测点，平板仍按原画面测量",
     "edit":"点端点或边线选中，拖动端点调整，拖边线整体移动",
     "copy":"复制表格到本机，包含测量值、折线与面积各边的分段和分类合计",
+    "pdf":"导出全部测点、计算结果及分段的 PDF。平板测量时请先点结束。",
     "step":"移除尚未完成的最后一个点",
     "finish":"完成折线或闭合面积",
     "clear":"清空本页测点、定标与结果，可撤回",
@@ -186,7 +187,8 @@ def controls(ctl):
     for i in range(S.COLS):
         add(str(i),569,300-i*35,241,32)
     add("base",718,114,93,36)
-    add("copy",569,33,241,40)
+    add("copy",569,33,103,40)
+    add("pdf",677,33,133,40)
     ctl.value = A.NSTextField.alloc().initWithFrame_(C.R(570,118,82,28))
     ctl.value.setPlaceholderString_("长度")
     ctl.value.setFont_(A.NSFont.systemFontOfSize_(14))
