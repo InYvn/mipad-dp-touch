@@ -25,7 +25,7 @@ def available():
 
 
 def create():
-    """An idle, single-use relay. Only an explicit selectWindow shows the OS picker."""
+    """An idle, single-use relay. Only explicit selection opens the OS picker."""
     global _handle
     import ctypes
     import objc

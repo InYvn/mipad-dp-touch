@@ -6,6 +6,7 @@ import tempfile
 from unittest.mock import Mock,patch
 
 from preview_extensions_ui import A,SDK,LAYOUT,click,render,validate_buttons,plugin
+from preview_test_support import TABLET_PRIMARY
 from selftest_touchtrace import fixture,ink_layout
 
 
@@ -59,6 +60,15 @@ def fake_present(c,layout,mod):
         fake.setAlphaValue_.assert_called_with(0.)
         click(c.buttons["live"])
         assert not c.live
+        layout.return_value = TABLET_PRIMARY
+        c.tick()
+        click(c.buttons["live"])
+        assert c.live and c.surface.area==(0,73,1704,1033)
+        fake.setFrame_display_.assert_called_with(A.NSMakeRect(0,0,1704,1136),False)
+        layout.return_value = LAYOUT
+        c.tick()
+        assert not c.live
+        fake.setAlphaValue_.assert_called_with(0.)
         fake.frame.return_value = A.NSMakeRect(*LAYOUT["screens"][1]["frame"])
         fake.screen.return_value.deviceDescription.return_value = {"NSScreenNumber":1}
         click(c.buttons["live"])

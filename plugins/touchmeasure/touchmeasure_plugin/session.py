@@ -1,6 +1,7 @@
 """Pointer tracking for the practice sheet and the independent tablet overlay."""
 import math
 
+from . import _screens as Screens
 from . import geometry as G
 
 SAMPLE = (620.,370.)
@@ -35,25 +36,12 @@ def tilted():
     return sheet
 
 
+def displays(layout,control_size=(1,1)):
+    return Screens.resolve(layout,minimum=control_size,tablet_minimum=(490,350))
+
+
 def pair(layout):
-    if not layout or layout.get("mirrored") or layout.get("pen_area"):
-        return None
-    screens = layout["screens"]
-    ids = {s["id"]:s for s in screens}
-    main,pad = ids.get(layout["primary"]),ids.get(layout["tablet"])
-    if (len(screens)!=2 or not pad or not main or pad is main or layout["drawing"]!=pad["id"]
-            or pad["visible"][2]<490 or pad["visible"][3]<350):
-        return None
-    for screen in (main,pad):
-        x,y,w,h = screen["frame"]
-        a,b,u,v = screen["visible"]
-        if not (w>0 and h>0 and x<=a<a+u<=x+w and y<=b<b+v<=y+h):
-            return None
-    x,y,w,h = main["frame"]
-    a,b,u,v = pad["frame"]
-    if x<a+u and a<x+w and y<b+v and b<y+h:
-        return None
-    return main,pad
+    return displays(layout)[0]
 
 
 def frame(size,bounds):

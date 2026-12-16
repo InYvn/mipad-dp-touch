@@ -5,6 +5,7 @@ import tempfile
 from unittest.mock import Mock,patch
 
 from preview_extensions_ui import A,SDK,LAYOUT,click,render,validate_buttons,plugin
+from preview_test_support import TABLET_PRIMARY
 
 
 def event(view,x,y,clicks=1):
@@ -237,7 +238,7 @@ def markup(c,surface,buttons,mod,out=None,tag=""):
 
 def fake_output(c,mod,layout,out,style):
     # A real hidden view tree receives synthetic actions. Only the stand-in
-    # objects below can receive orderFront, startInView, or selectWindow.
+    # objects below can receive orderFront, startInView, or a picker request.
     control,output = Mock(),Mock()
     control.isVisible.return_value = True
     output.isVisible.return_value = True
@@ -245,7 +246,7 @@ def fake_output(c,mod,layout,out,style):
     output.setContentView_.side_effect = c.output.setContentView_
     output.setFrame_display_.side_effect = c.output.setFrame_display_
     def configure(info):
-        screen = info["screens"][1]
+        screen = next(s for s in info["screens"] if s["id"]==info["tablet"])
         output.screen.return_value.deviceDescription.return_value = {"NSScreenNumber":20}
         output.screen.return_value.frame.return_value = A.NSMakeRect(*screen["frame"])
         output.frame.return_value = A.NSMakeRect(*screen["visible"])
@@ -297,7 +298,8 @@ def fake_output(c,mod,layout,out,style):
             output.reset_mock()
             click(b["select"])
             feed = feeds[-1]
-            feed.selectWindow.assert_called_once()
+            feed.selectWindowForDisplay_controlDisplay_primaryDisplay_.assert_called_once_with(
+                20,1,c.layout["primary"])
             feed.startInView_displayNumber_.assert_not_called()
             output.orderFrontRegardless.assert_not_called()
             assert c.mode=="choosing" and c.timer
@@ -375,7 +377,7 @@ def fake_output(c,mod,layout,out,style):
         feed.setFirstPaneHeld_.reset_mock()
         panes(c,c.picture,c.tools)
         feed.startInView_displayNumber_.assert_called_once()
-        feed.selectWindow.assert_called_once()
+        feed.selectWindowForDisplay_controlDisplay_primaryDisplay_.assert_called_once_with(20,1,1)
         click(c.tools["rows"])
         frames = c.framing.layers()
         feed.showFirstPane_frame_secondPane_frame_.assert_called_with(
@@ -457,6 +459,17 @@ def fake_output(c,mod,layout,out,style):
             feed.state.return_value = reason
             c.poll_(c.timer)
             stopped(feed)
+        for phase in ("choosing","live"):
+            configure(TABLET_PRIMARY)
+            feed = live() if phase=="live" else start()
+            if phase=="live":
+                output.setFrame_display_.assert_called_with(A.NSMakeRect(0,73,1704,1033),False)
+            layout.return_value = LAYOUT
+            c.tick()
+            stopped(feed)
+            if phase=="choosing":
+                feed.startInView_displayNumber_.assert_not_called()
+            assert b["select"].isEnabled()
         for new in (None,dict(LAYOUT,mirrored=True),dict(LAYOUT,pen_area={"view":(0,0,1,1)})):
             configure(LAYOUT)
             feed = live()

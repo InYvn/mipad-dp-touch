@@ -1,6 +1,6 @@
 """On-canvas review marks and the single editable comment field.
 
-In dual mode no comment field is created on the primary display.
+In dual mode no comment field is created on the original document display.
 """
 import AppKit as A
 import Quartz as Q
@@ -26,7 +26,7 @@ def _button_rows(role,w,h):
         yield "rload",w-372,y,72,"载入…","打开这两份稿件的校对草稿"
         yield "rsave",w-295,y,72,"保存…","保存可编辑草稿，包含意见和位置，不嵌入原稿"
         yield "rpdf",w-218,y,92,"导出 PDF…","导出所有记录，包含两版局部画面和意见"
-        yield "rstart",w-121,y,104,"双屏校对…","将 A、B 和标记分别放在主屏和平板"
+        yield "rstart",w-121,y,104,"双屏校对…","平板显示改稿和标记，另一屏显示原稿"
     else:
         yield "rend",w-121,y,104,"结束双屏","回到单屏，可保存草稿或导出 PDF"
     if role!=art.PRIMARY:
@@ -103,7 +103,9 @@ def update(view,c):
         b.setFrame_(R(round(x),round(y),width,34))
         b.setHidden_(False)
         active = False
-        if key=="rspot":
+        if key=="rstart":
+            b.setToolTip_(c.start_tip())
+        elif key=="rspot":
             caption = "记下此处" if state.candidate else "平移中" if state.pan else "框选中"
             tip = ("将选中的差异记入校对单" if state.candidate else
                    "点此切换回框选" if state.pan else "点此切换到平移，放大后拖动画面")

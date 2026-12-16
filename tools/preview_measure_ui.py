@@ -7,6 +7,7 @@ import tempfile
 from unittest.mock import patch, Mock
 
 from preview_extensions_ui import A,SDK,LAYOUT,plugin,render,validate_buttons,click
+from preview_test_support import TABLET_PRIMARY
 
 
 def perform(root,out,style):
@@ -83,15 +84,29 @@ def perform(root,out,style):
             assert ctl.overlay.ignoresMouseEvents() and not ctl.live
             assert ctl.warning and ctl.example and len(ctl.session.plan.items)==4
             reveal.assert_called_once()
+            # Equal frames alone do not identify a display during a role change.
+            control,overlay = Mock(),Mock()
+            for win,screen in zip((control,overlay),reversed(TABLET_PRIMARY["screens"])):
+                win.isVisible.return_value = True
+                win.frame.return_value = A.NSMakeRect(*screen["visible"])
+                win.screen.return_value.deviceDescription.return_value = {"NSScreenNumber":screen["id"]}
+            with (patch.object(ctl,"win",control),patch.object(ctl,"overlay",overlay),
+                  patch.object(ctl,"live",TABLET_PRIMARY)):
+                assert ctl.located()
+                overlay.screen.return_value.deviceDescription.return_value = {"NSScreenNumber":1}
+                assert not ctl.located()
             with patch.object(ctl,"located",return_value=True) as visible:
-                for i,(w,h) in enumerate(((490,350),(1050,660),(702,1100),(1704,1110))):
-                    current.return_value = layout(w,h)
+                for i,(w,h) in enumerate(((490,350),(1050,660),(702,1100),(1704,1110),(1704,1033))):
+                    current.return_value = TABLET_PRIMARY if h==1033 else layout(w,h)
                     ctl.tick()
                     click(b["start"])
                     if i:
                         assert ctl.confirm=="start"
                         click(b["start"])
                     assert ctl.live and ctl.session.plan.size==(w,h),ctl.message
+                    if current.return_value is TABLET_PRIMARY:
+                        assert A.NSEqualRects(ctl.overlay.frame(),A.NSMakeRect(0,73,1704,1033))
+                        assert A.NSContainsRect(A.NSMakeRect(1704,-304,2560,1410),ctl.win.frame())
                     assert ctl.observing and not ctl.overlay.ignoresMouseEvents()
                     assert not ctl.overlay.isVisible() and not ctl.win.isVisible()
                     assert A.NSContainsRect(ctl.layer.bounds(),ctl.strip.frame())

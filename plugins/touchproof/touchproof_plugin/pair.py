@@ -7,6 +7,8 @@ are dramatically different. Document B fits inside A without stretching.
 from dataclasses import dataclass, replace
 import math
 
+from . import _screens as Screens
+
 
 PAIR,WIPE,DIFF = "pair","wipe","diff"
 MODES = PAIR,WIPE,DIFF
@@ -59,31 +61,12 @@ def panes(box,aspect):
     return (x,y+b+14,w,b),(x,y,w,b)
 
 
+def displays(layout):
+    return Screens.resolve(layout,two_only=False,minimum=(670,450))
+
+
 def targets(layout):
-    """Only the recognized tablet and a distinct primary are destinations."""
-    if not layout or layout.get("mirrored") is not False or layout.get("pen_area"):
-        return None
-    try:
-        primary,tablet = layout["primary"],layout["tablet"]
-        if (primary==tablet or layout["drawing"]!=tablet or min(primary,tablet)<=0
-                or any(type(v) is not int for v in (primary,tablet))):
-            return None
-        displays = []
-        for k in (primary,tablet):
-            d, = [s for s in layout["screens"] if s["id"]==k]
-            x,y,w,h = d["visible"]
-            a,b,u,v = d["frame"]
-            if (w<670 or h<450 or x<a or y<b or x+w>a+u or y+h>b+v
-                    or d["rotation"] not in (0,90,180,270)
-                    or any(type(t) not in (float,int) or not math.isfinite(t)
-                           for t in (x,y,w,h,a,b,u,v))):
-                return None
-            displays.append(d)
-        r,s = [item["frame"] for item in displays]
-        overlap = all(max(r[k],s[k]) < min(r[k]+r[k+2],s[k]+s[k+2]) for k in (0,1))
-        return None if overlap or displays[1]["builtin"] is not False else tuple(displays)
-    except (KeyError,ValueError,TypeError):
-        return None
+    return displays(layout)[0]
 
 
 @dataclass(frozen=True)

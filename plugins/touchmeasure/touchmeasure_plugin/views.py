@@ -32,7 +32,7 @@ HELP = {
     "dock":"把工具栏移到平板另一侧",
     "stop":"收回平板工具，保留这一轮的记录",
     "switch":"切换庭院练习和最后一轮平板记录",
-    "start":"只在确认的扩展副屏上开始，结束后在 Mac 上保留本轮结果",
+    "start":"在平板上标点，另一屏显示测量结果",
 }
 TOOLS = ("line","path","angle","area","edit","snap")
 EDIT = ("step","finish","undo","redo","delete")

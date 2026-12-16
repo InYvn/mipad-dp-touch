@@ -26,3 +26,14 @@ LAYOUT = {"primary": 1, "drawing": 20, "tablet": 20, "rotation": 0, "mirrored": 
               {"id": 20, "builtin": False, "name": "MI DISPLAY", "rotation": 0,
                "frame": (-1704, 0, 1704, 1136), "visible": (-1704, 0, 1704, 1110),
                "work": (-1704, -210, 1704, 1110)}]}
+
+# Keep the same IDs, but move the origin and menu bar to the tablet. The
+# monitor extends below it. Screen order deliberately differs from LAYOUT.
+TABLET_PRIMARY = {"primary": 20, "drawing": 20, "tablet": 20, "rotation": 0, "mirrored": False,
+                  "screens": [
+                      {"id": 20, "builtin": False, "name": "MI DISPLAY", "rotation": 0,
+                       "frame": (0, 0, 1704, 1136), "visible": (0, 73, 1704, 1033),
+                       "work": (0, 30, 1704, 1033)},
+                      {"id": 1, "builtin": False, "name": "G27q-30", "rotation": 0,
+                       "frame": (1704, -304, 2560, 1440), "visible": (1704, -304, 2560, 1410),
+                       "work": (1704, 30, 2560, 1410)}]}

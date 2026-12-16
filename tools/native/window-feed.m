@@ -58,6 +58,14 @@ static BOOL canvasPair(CGDirectDisplayID source, CGDirectDisplayID output,
     return primary == (CGPointEqualToPoint(bounds.origin,CGPointZero) ? source : output);
 }
 
+// Pin the verified tablet and its companion before the picker opens. Neither
+// the selected window's location nor the menu bar determines the output.
+static BOOL windowPair(CGDirectDisplayID output, CGDirectDisplayID control,
+                       CGDirectDisplayID primary, CGDirectDisplayID currentPrimary) {
+    return output && control && output != control && primary == currentPrimary &&
+           (primary == output || primary == control);
+}
+
 // Render just the visible reference region into owned memory. Do not pin a
 // ScreenCaptureKit buffer or keep the rest of the selected window in a still.
 static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
@@ -82,7 +90,8 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 @interface DPTSingleWindowFeed : NSObject <SCContentSharingPickerObserver, SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, readonly) NSString *state;
 @property(nonatomic, readonly) CGSize imageSize;
-- (void)selectWindow;
+- (void)selectWindowForDisplay:(CGDirectDisplayID)display controlDisplay:(CGDirectDisplayID)control
+               primaryDisplay:(CGDirectDisplayID)primary;
 - (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region;
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display;
 - (BOOL)showCanvasIn:(CGRect)area crop:(CGRect)crop clockwise:(NSInteger)turn;
@@ -104,7 +113,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     CGRect _liveFirst;
     BOOL _held;
     __weak NSView *_surface;
-    CGDirectDisplayID _display;
+    CGDirectDisplayID _display, _control, _primary;
     CGDirectDisplayID _source;
     CGRect _sourceBounds, _region;
     BOOL _finished;
@@ -139,7 +148,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     _state = result;
     _choice = nil;
     _imageSize = CGSizeZero;
-    _source = 0;
+    _source = _display = _control = _primary = 0;
     _sourceBounds = _region = CGRectZero;
     _held = NO;
     _liveFirst = CGRectZero;
@@ -189,6 +198,13 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
         !CGDisplayIsInMirrorSet(_source) && CGRectEqualToRect(CGDisplayBounds(_source),_sourceBounds);
 }
 
+- (BOOL)windowPairIsCurrent {
+    return windowPair(_display,_control,_primary,CGMainDisplayID()) && NSScreen.screens.count == 2 &&
+           !CGDisplayIsBuiltin(_display) && CGDisplayIsActive(_display) &&
+           !CGDisplayIsAsleep(_display) && !CGDisplayIsInMirrorSet(_display) &&
+           CGDisplayIsActive(_control) && !CGDisplayIsAsleep(_control) && !CGDisplayIsInMirrorSet(_control);
+}
+
 - (BOOL)accepts:(SCContentFilter *)filter {
     if (!_source) return validChoice(filter);
     if (![self sourceIsCurrent] || filter.style != SCShareableContentStyleDisplay ||
@@ -234,7 +250,16 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     });
 }
 
-- (void)selectWindow {
+- (void)selectWindowForDisplay:(CGDirectDisplayID)display controlDisplay:(CGDirectDisplayID)control
+               primaryDisplay:(CGDirectDisplayID)primary {
+    if (!NSThread.isMainThread || ![_state isEqualToString:@"idle"]) return;
+    _display = display;
+    _control = control;
+    _primary = primary;
+    if (![self windowPairIsCurrent]) {
+        [self finish:@"changed"];
+        return;
+    }
     [self present];
 }
 
@@ -267,6 +292,10 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
         didUpdateWithFilter:(SCContentFilter *)filter forStream:(SCStream *)stream {
     onMain(^{
         if (self->_finished || picker != self->_picker) return;
+        if (!self->_source && ![self windowPairIsCurrent]) {
+            [self finish:@"changed"];
+            return;
+        }
         if (stream || ![self.state isEqualToString:@"choosing"] || ![self accepts:filter]) {
             [self finish:@"rejected"];
             return;
@@ -286,15 +315,13 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 - (BOOL)targetIsCurrent {
     NSWindow *panel = _surface.window;
     NSScreen *screen = panel.screen;
-    return panel.isVisible && panel.isOnActiveSpace && screen && _display != 0 &&
+    return panel.isVisible && panel.isOnActiveSpace && !panel.ignoresMouseEvents && screen && _display != 0 &&
            [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == _display &&
            (_source ? ([self sourceIsCurrent] && canvasPair(_source,_display,CGMainDisplayID(),_sourceBounds) &&
-                       !panel.ignoresMouseEvents &&
-                       NSEqualRects(panel.frame,screen.frame))
-                    : (!CGDisplayIsMain(_display) && NSEqualRects(panel.frame,screen.visibleFrame))) &&
-           CGDisplayIsActive(_display) &&
-           !CGDisplayIsAsleep(_display) &&
-           !CGDisplayIsInMirrorSet(_display) && !NSApp.isHidden;
+                       NSEqualRects(panel.frame,screen.frame) && CGDisplayIsActive(_display) &&
+                       !CGDisplayIsAsleep(_display) && !CGDisplayIsInMirrorSet(_display))
+                    : ([self windowPairIsCurrent] &&
+                       NSEqualRects(panel.frame,screen.visibleFrame))) && !NSApp.isHidden;
 }
 
 - (SCStream *)makeStream:(SCStreamConfiguration *)config {
@@ -303,6 +330,10 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display {
     if (!NSThread.isMainThread || ![_state isEqualToString:@"ready"]) return NO;
+    if (!_source && display != _display) {
+        [self finish:@"changed"];
+        return NO;
+    }
     _surface = surface;
     _display = display;
     if (![self targetIsCurrent] || !surface.layer || ![self accepts:_choice] ||

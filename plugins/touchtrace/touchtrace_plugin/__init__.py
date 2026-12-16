@@ -13,7 +13,7 @@ from . import guides as Guides
 from . import guide_editor as Studio
 from . import street as Street
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 def _at(panel,target,screen_id):
@@ -63,7 +63,7 @@ class MDPTouchTrace(A.NSObject):
     @objc.python_method
     def caption(self):
         if not self.target:
-            return "仅供预览  ·  未连接扩展屏"
+            return "仅供预览  ·  等待双屏"
         prefix = (f"数位板 {self.surface.level}×" if self.surface.level>1 else
                   "数位板" if self.surface.pen else "平板")
         w,h = (self.layout["pen_area"]["size"] if self.surface.pen else self.surface.size)
@@ -83,9 +83,9 @@ class MDPTouchTrace(A.NSObject):
         if self.surface.pen:
             if self.surface.level>1:
                 return "底图跟随画布导航。要恢复整张图，请在平板上选择「画布导航 → 整区」。"
-            return "已对齐数位板书写区。笔落在主屏画布，底图只显示在平板。"
-        if self.layout and self.layout.get("mirrored"):
-            return "当前是镜像画面。切换到扩展桌面后才能显示底图。"
+            return "已对齐数位板书写区。底图只显示在平板，笔落在另一屏的画布上。"
+        if self.layout and not self.target:
+            return G.displays(self.layout)[1] or "请检查平板书写区设置。"
         return "拖移小图，滚动缩放，方向键微调。双击小图可居中适配。"
 
     @objc.python_method
@@ -108,7 +108,8 @@ class MDPTouchTrace(A.NSObject):
             if self.guide.alone:
                 title = "隐藏辅助线" if self.live else "显示辅助线"
             C.state(b[key],caption=title,enabled=self.target is not None and not self.picking)
-            b[key].setToolTip_(title if self.target else "请先连接已识别的小米扩展屏")
+            b[key].setToolTip_(title if self.target else
+                               G.displays(self.layout)[1] or "请检查平板书写区设置。")
         for key in ("area","undo"):
             b[key].setToolTip_(b[key].caption)
         for slider in self.sliders:
@@ -233,11 +234,10 @@ class MDPTouchTrace(A.NSObject):
                 self,"spaceChanged:",A.NSWorkspaceActiveSpaceDidChangeNotification,None)
             self.observing = True
             self.refresh()
-            main = next((s for s in (self.layout or {}).get("screens",())
-                         if s["id"]==self.layout["primary"]),None)
-            if main:
+            pair,_ = G.displays(self.layout)
+            if pair:
                 w,h = self.win.frame().size
-                self.win.setFrame_display_(C.panel_frame(main,w,h),False)
+                self.win.setFrame_display_(C.panel_frame(pair[0],w,h),False)
             else:
                 self.win.center()
             self.win.orderFrontRegardless()

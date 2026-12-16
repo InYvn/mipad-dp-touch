@@ -9,7 +9,7 @@ from . import views as V
 from . import _chrome as C
 from . import annotation as Ink
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 ENDED = {
     "cancelled": "已取消选择。没有共享窗口。",
     "busy": "系统选择器正在使用中，请稍后再试。",
@@ -88,7 +88,7 @@ class MDPTouchView(A.NSObject):
             return "内置练习  ·  系统选择器不可用"
         if self.target:
             return "内置练习  ·  平板已就绪"
-        return "内置练习  ·  接入平板副屏后可选窗口"
+        return "内置练习  ·  等待双屏"
 
     @objc.python_method
     def hint(self):
@@ -111,8 +111,8 @@ class MDPTouchView(A.NSObject):
             return f"正在调整 {self.area}。轻点另一区切换，拖动和倍率只影响选中的一边。两边来自同一个窗口。"
         if self.feed:
             return "在平板拖动取景。手势只调整镜像，原窗口仍在 Mac 上操作。"
-        if self.layout and self.layout.get("mirrored"):
-            return "当前为系统镜像。请改用扩展桌面，再选择单个窗口。"
+        if self.layout and not self.target:
+            return G.displays(self.layout)[1]
         return "试试框选一行时间。滚动或捏合可以缩放，拖动查看细节，双击回到整窗。"
 
     @objc.python_method
@@ -122,6 +122,10 @@ class MDPTouchView(A.NSObject):
         b = self.buttons
         busy = self.mode!="sample"
         C.state(b["lesson"],enabled=bool(self.target and not busy))
+        reason = G.displays(self.layout)[1]
+        b["lesson"].setToolTip_(reason or "在平板上练习，不共享窗口。")
+        b["select"].setToolTip_("结束当前操作" if busy else
+                                reason or "通过系统选择器共享一个窗口。")
         C.state(b["select"],enabled=busy or bool(self.target and self.supported),
                 caption={"sample":"选择窗口…","choosing":"取消选择","lesson":"结束练习"}.get(
                     self.mode,"结束镜像"))
@@ -450,7 +454,9 @@ class MDPTouchView(A.NSObject):
                 self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
                     .15,self,"poll:",None,True)
                 self.refresh()
-                self.feed.selectWindow()
+                pair,_ = G.displays(self.layout)
+                self.feed.selectWindowForDisplay_controlDisplay_primaryDisplay_(
+                    self.target["id"],pair[0]["id"],self.layout["primary"])
             except Exception:
                 self.end(ENDED["failed"])
 
@@ -546,10 +552,9 @@ class MDPTouchView(A.NSObject):
             center.addObserver_selector_name_object_(
                 self,"spaceChanged:",A.NSWorkspaceActiveSpaceDidChangeNotification,None)
             self.observing = True
-            main = next((s for s in (self.layout or {}).get("screens",())
-                         if s["id"]==self.layout["primary"]),None)
-            if main:
-                self.win.setFrame_display_(C.panel_frame(main,*self.win.frame().size),False)
+            pair,_ = G.displays(self.layout)
+            if pair:
+                self.win.setFrame_display_(C.panel_frame(pair[0],*self.win.frame().size),False)
             else:
                 self.win.center()
             self.refresh()

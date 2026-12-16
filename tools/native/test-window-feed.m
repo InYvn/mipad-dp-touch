@@ -104,6 +104,7 @@
 }
 - (SCContentSharingPicker *)systemPicker { return (id)self.testPicker; }
 - (BOOL)targetIsCurrent { return self.safe; }
+- (BOOL)windowPairIsCurrent { return self.safe; }
 - (BOOL)sourceIsCurrent { return self.safe; }
 - (void)watch {} // Never subscribe to the actual workspace.
 - (SCStream *)makeStream:(SCStreamConfiguration *)cfg {
@@ -124,8 +125,8 @@
     [self contentSharingPicker:(id)self.testPicker didUpdateWithFilter:(id)source forStream:nil];
 }
 - (void)prepare {
-    [self selectWindow];
-    [self selectWindow];
+    [self selectWindowForDisplay:7 controlDisplay:19 primaryDisplay:7];
+    [self selectWindowForDisplay:19 controlDisplay:7 primaryDisplay:7];
     assert([self.state isEqual:@"choosing"] && self.testPicker.shown == 1);
     [self confirm:[Choice new]];
     assert([self.state isEqual:@"ready"] && !self.testStream.starts);
@@ -137,7 +138,7 @@
     assert(!self.testPicker.delegate && self.testPicker.defaultConfiguration == nil);
     assert(!self.layer.sublayers.count && CGSizeEqualToSize(self.imageSize,CGSizeZero));
     [self stop];
-    [self selectWindow];
+    [self selectWindowForDisplay:7 controlDisplay:19 primaryDisplay:19];
     assert(self.testPicker.shown == 1);
 }
 @end
@@ -212,13 +213,29 @@ static void tests(void) {
             assert(fabs(size.width/size.height - (double)w/h) <= 2.01/size.height*(1+(double)w/h));
         }
     }
+    assert(windowPair(7,19,7,7) && windowPair(7,19,19,19));
+    assert(!windowPair(7,19,7,19) && !windowPair(7,19,19,7));
+    assert(!windowPair(7,7,7,7) && !windowPair(7,19,3,3));
+    assert(!windowPair(0,19,19,19) && !windowPair(7,0,7,7));
+    for (int phase=0; phase<3; phase++) {
+        Fixture *feed = [Fixture new];
+        if (phase == 0) feed.safe = NO;
+        [feed selectWindowForDisplay:7 controlDisplay:19 primaryDisplay:7];
+        if (phase == 1) feed.safe = NO;
+        [feed confirm:[Choice new]];
+        // The display argument cannot redirect a ready stream to the controls.
+        assert(![feed startInView:(id)feed displayNumber:19]);
+        assert([feed.state isEqual:@"changed"] && !feed.testStream.starts);
+        if (phase == 0) assert(!feed.testPicker.shown);
+        else [feed checkStopped];
+    }
     Fixture *busy = [Fixture new];
     busy.testPicker.active = YES;
-    [busy selectWindow];
+    [busy selectWindowForDisplay:7 controlDisplay:19 primaryDisplay:19];
     assert([busy.state isEqual:@"busy"] && !busy.testPicker.shown && busy.testPicker.active);
     for (int kind=0; kind<9; kind++) {
         Fixture *feed = [Fixture new];
-        [feed selectWindow];
+        [feed selectWindowForDisplay:7 controlDisplay:19 primaryDisplay:19];
         Choice *c = [Choice new];
         if (kind == 0) c.style = SCShareableContentStyleDisplay;
         if (kind == 1) c.style = SCShareableContentStyleApplication;

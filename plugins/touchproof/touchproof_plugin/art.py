@@ -78,7 +78,7 @@ def _difference(ctx,session,frame,on_b):
         Q.CGContextSetInterpolationQuality(ctx,Q.kCGInterpolationNone)
         Q.CGContextDrawImage(ctx,Q.CGRectMake(*frame),found.overlay)
         Q.CGContextRestoreGState(ctx)
-    # A remains unobscured on the primary. Only show the selected region there.
+    # A remains unobscured on its own screen. Only show the selected region there.
     for i,region in enumerate(found.regions):
         chosen = i==session.selected
         if not on_b and not chosen:

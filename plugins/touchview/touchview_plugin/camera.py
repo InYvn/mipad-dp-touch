@@ -2,6 +2,8 @@
 from dataclasses import dataclass, replace
 import math
 
+from . import _screens as Screens
+
 
 SAMPLE = (1000, 620)
 ZOOMS = (1, 1.5, 2, 3, 4)
@@ -200,25 +202,10 @@ class Framing:
                      for (x,y,w,h),c in zip(self.panes,self.cameras))
 
 
+def displays(layout):
+    return Screens.resolve(layout,minimum=(480,360))
+
+
 def destination(layout):
-    """Require two independent screens, with the tablet as secondary."""
-    if (not isinstance(layout,dict) or layout.get("mirrored") is not False or "pen_area" in layout or
-            any(type(layout.get(k)) is not int for k in ("tablet","primary","drawing")) or
-            layout.get("drawing") != layout.get("tablet") or layout.get("primary") == layout.get("tablet")):
-        return None
-    screens = layout.get("screens") or ()
-    if not isinstance(screens,(list,tuple)) or len(screens) != 2 or any(not isinstance(s,dict) for s in screens):
-        return None
-    if not all(type(s.get("id")) is int and s["id"] > 0 for s in screens):
-        return None
-    if {s["id"] for s in screens} != {layout.get("primary"),layout.get("tablet")}:
-        return None
-    tablet = next(s for s in screens if s["id"] == layout["tablet"])
-    for s in screens:
-        full, visible = s.get("frame"), s.get("visible")
-        if not _numbers(full,4) or not _numbers(visible,4):
-            return None
-        if (min(visible[2:]) < 360 or visible[2] < 480 or
-                any(full[i]>visible[i] or full[i]+full[i+2]<visible[i]+visible[i+2] for i in (0,1))):
-            return None
-    return tablet if tablet.get("builtin") is False else None
+    pair,_ = displays(layout)
+    return pair[1] if pair else None

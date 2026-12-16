@@ -58,6 +58,8 @@ def tip(controller,role):
         return f"正在比较第 {ix.position-ix.lo+1} / {ix.total} 组页面，取消会保留当前页。"
     if not all(s.docs):
         return "请选择两份本地 PDF 或图片。只在本机读取，原稿保持不变。"
+    if role==SOLO and not controller.targets and not ix and s.mode==P.PAIR and s.order.complete:
+        return controller.start_tip()
     if not s.order.complete:
         if s.order.rows:
             return "这一页只在一版出现，翻页会沿用内容配页。"
@@ -80,7 +82,7 @@ def tip(controller,role):
         if s.selected is not None:
             return count+"   ·   已保留框内原色。点倍率回到全页，或继续查看下一处。"
         if role==PRIMARY:
-            return count+"   ·   主屏保留原稿，平板标出改动。选择一处可同步定位。"
+            return count+"   ·   本屏保留原稿，平板标出改动。选择一处可同步定位。"
         return count+"   ·   只比较当前页画面，可能漏掉细节。点「"+D.LEVELS[s.sensitivity][0]+"」切换灵敏度。"
     if s.mismatch:
         return "页面比例不同，B 已等比居中，边缘可能产生额外差异。"
@@ -184,7 +186,7 @@ def controls(role,w,h):
             (P.DIFF,"差异","在 B 上标记当前页的视觉差异"))):
         yield key,w-325+i*65,y,61,label,description
     if role==SOLO:
-        yield "start",w-121,y,104,"双屏对照…","主屏显示原稿，平板显示改稿"
+        yield "start",w-121,y,104,"双屏对照…","平板显示改稿，另一屏显示原稿"
     else:
         yield "end",w-121,y,104,"结束双屏","结束双屏并返回单屏校对"
     yield "prev",17,43,52,"上页","两版同时翻到上一页"
@@ -232,7 +234,7 @@ def make(controller,role=SOLO):
         win.setCollectionBehavior_(A.NSWindowCollectionBehaviorIgnoresCycle)
     view = MDPProofCanvas.alloc().initWithFrame_(R(0,0,W,H))
     view.owner,view.role = controller,role
-    view.setAccessibilityLabel_(TITLE if solo else ("主屏原稿" if role==PRIMARY else "平板校对"))
+    view.setAccessibilityLabel_(TITLE if solo else ("原稿屏" if role==PRIMARY else "平板校对"))
     win.setContentView_(view)
     view.controls = {}
     for key,x,y,width,caption,desc in controls(role,W,H):
@@ -294,8 +296,7 @@ def update(view,c):
         if key=="home":
             b.setAccessibilityLabel_(caption+"，恢复全页并清除标记")
         if key=="start":
-            b.setToolTip_("主屏显示 A，平板显示 B" if c.targets else
-                          "请接入独立的小米平板扩展屏，两屏可用区域至少 670 × 450 点。")
+            b.setToolTip_(c.start_tip())
     if c.timer:
         progress(view,c)
     view.setNeedsDisplay_(True)

@@ -6,6 +6,7 @@ import tempfile
 from unittest.mock import Mock,patch
 
 from preview_extensions_ui import A,SDK,LAYOUT,click,render,validate_buttons,plugin
+from preview_test_support import TABLET_PRIMARY
 from preview_view_ui import event
 
 
@@ -292,15 +293,16 @@ def dual(c,m,out,tag):
         return w,view
 
     def reserved(layout):
-        return tuple(shell(d,v) for d,(_,v) in zip(layout["screens"],c.surfaces))
+        screens = sorted(layout["screens"],key=lambda d: d["id"]==layout["tablet"])
+        return tuple(shell(d,v) for d,(_,v) in zip(screens,c.surfaces))
 
     with (patch.object(c,"win",solo),patch.object(SDK,"dp_layout") as layout,
           patch.object(m.C,"alert") as confirm,patch.object(A,"NSApp",Mock())):
-        for dims in ((1270,780),(756,1068),(670,450)):
+        for dims in ((1270,780),(756,1068),(670,450),(1704,1033)):
             w,h = dims
             b = dict(LAYOUT["screens"][1],visible=(-w,0,w,h),frame=(-w,0,w,h),
                      rotation=90 if h>w else 0)
-            layout.return_value = dict(LAYOUT,screens=[LAYOUT["screens"][0],b])
+            layout.return_value = TABLET_PRIMARY if w==1704 else dict(LAYOUT,screens=[LAYOUT["screens"][0],b])
             panes = reserved(layout.return_value)
             (first,a),(second,t) = panes
             with patch.object(c,"surfaces",panes):
@@ -312,6 +314,10 @@ def dual(c,m,out,tag):
                 confirm.return_value = 1
                 click(buttons["start"])
                 assert c.live and c.valid_dual()
+                if layout.return_value is TABLET_PRIMARY:
+                    assert "G27q-30" in confirm.call_args.args[1]
+                    first.setFrame_display_.assert_called_with(A.NSMakeRect(1704,-304,2560,1410),False)
+                    second.setFrame_display_.assert_called_with(A.NSMakeRect(0,73,1704,1033),False)
                 assert first.setAlphaValue_.call_args_list[0].args==(0.,)
                 assert first.setAlphaValue_.call_args.args==(1.,)
                 assert second.setAlphaValue_.call_args.args==(1.,)

@@ -123,6 +123,7 @@ def verify_preview_files(pid, mod, ctl):
             assert feed.state() == "idle" and not feed.startInView_displayNumber_(None,0)
             frame = mod.V.R(0,0,100,72)
             assert not feed.showFirstPane_frame_secondPane_frame_(frame,frame,frame,frame)
+            assert feed.respondsToSelector_("selectWindowForDisplay:controlDisplay:primaryDisplay:")
             assert feed.respondsToSelector_("selectCanvasOnDisplay:bounds:region:")
             assert not feed.showCanvasIn_crop_clockwise_(frame,mod.V.R(0,0,1,1),0)
             assert not feed.setFirstPaneHeld_(True)

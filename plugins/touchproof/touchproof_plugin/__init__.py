@@ -17,7 +17,7 @@ from . import report
 from . import review_ui as Review
 from . import alignment_ui as Align
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 
@@ -48,6 +48,19 @@ class MDPTouchProof(A.NSObject):
     @property
     def targets(self):
         return P.targets(self.layout)
+
+    @objc.python_method
+    def start_tip(self):
+        if not all(self.session.docs):
+            return "请先选择 A 原稿和 B 改稿。"
+        pair,reason = P.displays(self.layout)
+        if not pair:
+            return reason
+        if self.timer or self.review_job:
+            return "请等待当前任务结束，或先取消任务。"
+        if not self.session.order.complete and (self.reviewing or not self.session.order.rows):
+            return "请先翻到两版都有内容的页面，或重新配页。"
+        return f"{pair[0].get('name') or '另一屏'} 显示 A 原稿，平板显示 B 改稿。"
 
     @property
     def is_visible(self):
@@ -174,7 +187,7 @@ class MDPTouchProof(A.NSObject):
         self.choosing = True
         try:
             choice = C.alert("开始双屏校对？",
-                "主屏保留 A 原稿，平板显示 B 改稿。两边都可翻页与放大。滑动对照会在平板上显示两版。"
+                self.start_tip()+"两边都可翻页与放大。滑动对照会在平板上显示两版。"
                 "两屏均可看到文件名和校对标记，文字意见只在平板编辑。按 Esc 结束双屏。",
                 ("取消","开始双屏"))
         finally:

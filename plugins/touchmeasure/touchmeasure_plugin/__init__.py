@@ -10,7 +10,7 @@ from . import views as V
 from . import plane_ui as Setup
 from . import report as PDF
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 
 def publish(text,pasteboard=None):
@@ -94,8 +94,10 @@ class MDPTouchMeasure(A.NSObject):
         if item and follow:
             self.page = plan.items.index(item)//S.COLS
         self.page = min(self.page,max(0,count-1)//S.COLS)
-        ready = bool(S.pair(self.layout))
+        pair,reason = S.displays(self.layout,self.win.frame().size)
+        ready = bool(pair)
         active = bool(self.live)
+        b["start"].setToolTip_("结束平板测量，保留本轮结果。" if active else reason or V.HELP["start"])
         edit = not self.read_only
         current = bool(s.pending or s.origin is not None)
         b["tilted"].setHidden_(not self.example)
@@ -127,7 +129,7 @@ class MDPTouchMeasure(A.NSObject):
         C.state(b["next"],enabled=not current and (self.page+1)*S.COLS<count)
         C.state(b["switch"],enabled=not active and bool(self.last),caption="看记录" if self.example else "看练习")
         C.state(b["start"],enabled=active or ready,caption="结束平板测量" if active else
-                "新一轮测量" if ready and self.last else "平板测量" if ready else "等待扩展副屏")
+                "新一轮测量" if ready and self.last else "平板测量" if ready else "等待双屏")
         can = stable and bool(item and item.kind=="line")
         wide = bool(plan.plane or (self.quad and not plan.scale))
         C.state(b["base"],enabled=stable and (can or bool(plan.scale) or self.quad),
@@ -172,7 +174,12 @@ class MDPTouchMeasure(A.NSObject):
     def show(self):
         self.build()
         self.layout = SDK.dp_layout()
-        self.win.center()
+        w,h = self.win.frame().size
+        pair,_ = S.displays(self.layout,(w,h))
+        if pair:
+            self.win.setFrame_display_(C.panel_frame(pair[0],w,h),False)
+        else:
+            self.win.center()
         self.refresh()
         self.win.makeKeyAndOrderFront_(None)
         A.NSApp.activateIgnoringOtherApps_(True)
@@ -225,12 +232,14 @@ class MDPTouchMeasure(A.NSObject):
 
     def windowDidMove_(self,notice):
         if self.live and not self.located():
-            self.stop("控件离开主屏，已停止本轮测量。")
+            self.stop("量尺面板离开原屏幕，已停止本轮测量。")
 
     @objc.python_method
     def located(self):
         pair = S.pair(self.live)
         return bool(pair and self.win.isVisible() and self.overlay.isVisible()
+                    and all(win.screen() and win.screen().deviceDescription()["NSScreenNumber"]==dest["id"]
+                            for win,dest in zip((self.win,self.overlay),pair))
                     and A.NSEqualRects(C.R(*pair[1]["visible"]),self.overlay.frame())
                     and A.NSContainsRect(C.R(*pair[0]["frame"]),self.win.frame()))
 
@@ -246,15 +255,12 @@ class MDPTouchMeasure(A.NSObject):
 
     @objc.python_method
     def start(self):
-        pair = S.pair(self.layout)
+        sw,sh = self.win.frame().size
+        pair,reason = S.displays(self.layout,(sw,sh))
         if not pair or self.layout!=SDK.dp_layout():
-            self.note("请确认只连接主屏与小米平板扩展副屏。",True)
+            self.note(reason or "显示器排列已变化，请确认后重试。",True)
             return
         mac,pad = pair
-        sw,sh = self.win.frame().size
-        if sw>mac["visible"][2] or sh>mac["visible"][3]:
-            self.note("主屏可用空间不足，无法放置量尺面板。",True)
-            return
         if self.last and self.last.plan.items and self.confirm!="start":
             self.note("完成新测量后会替换上次记录。请先复制，或再点一次继续。",True)
             self.confirm = "start"

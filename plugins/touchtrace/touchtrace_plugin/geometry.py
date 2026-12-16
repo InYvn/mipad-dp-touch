@@ -2,6 +2,8 @@
 from dataclasses import dataclass, replace
 import math
 
+from . import _screens as Screens
+
 
 def fit(size, rect):
     x,y,w,h = rect
@@ -79,15 +81,17 @@ class Surface:
 EXAMPLE = Surface((0,0,1704,1136),(0,0,1704,1136),(1704,1136))
 
 
+def displays(layout):
+    return Screens.resolve(layout,two_only=False,pen=True,tablet_minimum=(96,96))
+
+
 def target(layout):
     """Draw only on a verified *independent* tablet, never a shared desktop."""
-    if not layout or layout.get("mirrored") is not False:
+    pair,_ = displays(layout)
+    if not pair:
         return None
+    screen = pair[1]
     try:
-        tablet = layout["tablet"]
-        if tablet!=layout["drawing"] or tablet==layout["primary"]:
-            return None
-        screen, = [s for s in layout["screens"] if s["id"]==tablet]
         frame,visible = tuple(screen["frame"]),tuple(screen["visible"])
         if (screen["builtin"] is not False or not _valid(frame,128) or
                 not _valid(visible,96) or not contains(frame,visible)):
