@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/logo.png" width="82" alt="">
-  <h1>Mipad DP Touch <img src="docs/assets/enhanced-badge.svg" alt="Enhanced" width="86"></h1>
+  <h1>Mipad DP Touch</h1>
   <p><strong>用一根 USB-C 线，把小米平板 9 Pro Max 变成 Mac 触控副屏。</strong></p>
   <p>用笔点按、拖拽或写画。搭配平板模块，macOS 27.3 起支持原生多点触控。</p>
   <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.4.1"><strong>下载 2.4.1</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
