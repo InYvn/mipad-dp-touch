@@ -19,7 +19,8 @@ ROOT = packages.ROOT
 ARTIFACTS = ROOT / "build/dp-plugins"
 GUIDES = ("docs/dp-in-preview.md", "docs/dp-in-plugins.md", "tablet/README.md")
 SAMPLES = ("assets/plugin-previews/沿海笔记.mdpnotes", "assets/plugin-previews/勾股练习.mdpboard",
-           "assets/plugin-previews/山间校对.mdpproof")
+           "assets/plugin-previews/山间校对.mdpproof",
+           "assets/plugin-previews/沿江漫步-A.pdf","assets/plugin-previews/沿江漫步-B.pdf")
 
 
 def digest(blob):

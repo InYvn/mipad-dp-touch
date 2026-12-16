@@ -7,6 +7,7 @@ from . import art
 from . import pair as P
 from . import compare as D
 from . import review_views as RV
+from . import alignment_ui as AV
 
 
 R,rgb,box,text = C.R,C.rgb,C.box,C.text
@@ -34,8 +35,16 @@ class MDPProofWindow(A.NSPanel):
             self.delegate().escape()
 
     def keyDown_(self,event):
-        if event.keyCode()==53:
+        c = self.delegate()
+        code = event.keyCode()
+        if code==53:
             self.cancelOperation_(None)
+        elif (c and c.alignment and c.alignment.ready and not c.choosing and
+              code in (115,116,119,121,123,124,125,126) and
+              not event.modifierFlags() & (A.NSEventModifierFlagCommand|A.NSEventModifierFlagControl)):
+            n = AV.capacity(self.contentView().bounds().size.height)
+            size = len(c.alignment.rows)
+            AV.navigate(c,{115:-size,116:-n,119:size,121:n,123:-1,124:1,125:1,126:-1}[code])
         else:
             objc.super(MDPProofWindow,self).keyDown_(event)
 
@@ -50,6 +59,8 @@ def tip(controller,role):
     if not all(s.docs):
         return "请选择两份本地 PDF 或图片。只在本机读取，原稿保持不变。"
     if not s.order.complete:
+        if s.order.rows:
+            return "这一页只在一版出现，翻页会沿用内容配页。"
         return "此处只有一份文件有内容。用「配页」重新指定对应页，或翻到两版都有的页面。"
     if ix:
         caption = f"已筛出 {len(ix.hits)} / {ix.total} 页"
@@ -103,6 +114,22 @@ class MDPProofCanvas(A.NSView):
             point = tuple(self.convertPoint_fromView_(event.locationInWindow(),None))
             self.owner.magnify(self,point,float(event.magnification()))
 
+    def scrollWheel_(self,event):
+        c = self.owner
+        if (c and c.alignment and c.alignment.ready and not c.choosing and c.presenting(self)):
+            delta = float(event.scrollingDeltaY())
+            if event.hasPreciseScrollingDeltas():
+                if self.scrollBalance*delta<0:
+                    self.scrollBalance = 0.
+                self.scrollBalance += delta
+                steps = int(self.scrollBalance/34)
+                self.scrollBalance -= steps*34
+                AV.navigate(c,-steps)
+            elif delta:
+                AV.navigate(c,-1 if delta>0 else 1)
+        else:
+            objc.super(MDPProofCanvas,self).scrollWheel_(event)
+
     def drawRect_(self,dirty):
         A.NSColor.windowBackgroundColor().setFill()
         A.NSRectFill(self.bounds())
@@ -113,6 +140,9 @@ class MDPProofCanvas(A.NSView):
         dim = A.NSColor.secondaryLabelColor()
         box(R(0,art.BAR,w,h-art.BAR-61),0,rgb(0x8FA3BD,.08))
         try:
+            if c.alignment:
+                AV.draw(self,c)
+                return
             if A.NSMaxY(dirty)>40:
                 art.draw(c.session,self.role,(w,h),review=c.reviewing)
             if c.reviewing:
@@ -122,12 +152,16 @@ class MDPProofCanvas(A.NSView):
             if s.mode!=P.DIFF:
                 shift = s.order.shift
                 label = (f"配页   B {shift:+d}" if shift else "同页对照")
-                if not s.order.complete:
+                if s.order.rows:
+                    label = f"内容配页    {s.order.cursor+1} / {len(s.order.rows)}"
+                elif not s.order.complete:
                     label = "等待配页"
                 text(label,R(250,43,w-410,35),13,color=dim,bold=True,align="center")
             warning = s.mismatch or bool(c.note)
             tint = rgb(0xFBD293 if C.dark() else 0x92470B) if warning else dim
             left = 13 if self.controls["filter"].isHidden() else 132
+            if self.role==SOLO and not self.controls["match"].isHidden():
+                left = 239
             right = 15 if self.controls["book"].isHidden() else 142
             text(tip(c,self.role),R(left,7,w-right-left,27),12.5,color=tint,bold=warning,align="center")
         except Exception:
@@ -165,6 +199,8 @@ def controls(role,w,h):
     yield "home",w-119,43,63,"100%","恢复全页，清除定位标记"
     yield "plus",w-52,43,35,"＋","同步放大"
     yield "filter",17,5,106,"只看变化页","逐页比较本次配对，两边缺页及比例不同的页面也会保留"
+    if role==SOLO:
+        yield "match",128,5,100,"内容配页…","根据各页画面建议对应关系，先预览增删页和不确定项"
     yield "book",w-135,5,118,"校对单…","框出问题、填写意见、保存草稿或导出两版局部对照"
 
 
@@ -204,11 +240,18 @@ def make(controller,role=SOLO):
                      tip=desc,accent=PURPLE,style="primary" if key in ("start","end") else "plain")
         view.controls[key] = b
     RV.install(view,controller,MDPProofButton)
+    if solo:
+        AV.install(view,controller,MDPProofButton)
     win.setDelegate_(controller)
     return win,view
 
 
 def update(view,c):
+    if c.alignment and view.role==SOLO:
+        RV.clear(view)
+        AV.update(view,c)
+        return
+    AV.clear(view)
     if c.reviewing:
         RV.update(view,c)
         return
@@ -218,8 +261,8 @@ def update(view,c):
     o = s.order
     matching = all(s.docs)
     can_visit = s.mode==P.DIFF and bool(s.found and s.found.regions)
-    allowed = {"start":matching and bool(c.targets) and o.complete,
-               "prev":c.nearby(-1)!=o,"next":c.nearby(1)!=o,"same":bool(o.shift),
+    allowed = {"start":matching and bool(c.targets) and (o.complete or bool(o.rows)),
+               "prev":c.nearby(-1)!=o,"next":c.nearby(1)!=o,"same":bool(o.shift or o.rows),
                "align":matching and max(o.counts)>1,"clear":any(s.docs),
                P.WIPE:o.complete,P.DIFF:o.complete,"before":can_visit,"after":can_visit,
                "home":s.camera.zoom>1 or s.marker or s.selected is not None,
@@ -229,7 +272,7 @@ def update(view,c):
         b = view.controls[key]
         invisible = ((key in ("sense","before","after") and s.mode!=P.DIFF)
                      or (key=="book" and not matching)
-                     or (key=="filter" and (not matching or max(o.counts)<=1)))
+                     or (key in ("filter","match") and (not matching or max(o.counts)<=1)))
         b.setHidden_(invisible)
         b.setFrame_(R(round(x),round(y),width,36))
         if key=="home":
@@ -246,7 +289,7 @@ def update(view,c):
             caption = "显示全部" if c.index.complete else "取消  0%"
         if c.timer and key not in ("end","filter"):
             allowed[key] = False
-        active = key==s.mode or (key=="filter" and c.index is not None)
+        active = key==s.mode or (key=="filter" and c.index is not None) or (key=="match" and bool(o.rows))
         C.state(b,active=active,enabled=bool(allowed.get(key,True) and not invisible),caption=caption)
         if key=="home":
             b.setAccessibilityLabel_(caption+"，恢复全页并清除标记")

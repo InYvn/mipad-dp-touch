@@ -92,14 +92,19 @@ class Sequence:
     counts: tuple
     cursor: int = 0
     shift: int = 0
+    rows: tuple = ()
 
     @property
     def interval(self):
+        if self.rows:
+            return 0,len(self.rows)-1
         a,b = self.counts
         return min(0,-self.shift),max(a,b-self.shift)-1
 
     @property
     def pages(self):
+        if self.rows:
+            return self.rows[self.cursor]
         return tuple(k if 0<=k<n else None for k,n in
                      zip((self.cursor,self.cursor+self.shift),self.counts))
 
@@ -121,6 +126,49 @@ class Sequence:
         if any(type(i) is not int or not 0<=i<n for i,n in zip((a,b),self.counts)):
             raise ValueError("请选择两份文件中实际存在的页码。")
         return Sequence(self.counts,a,b-a)
+
+    def mapped(self,rows,index=None):
+        """One continuous pass over both files. Never drop, repeat or reorder a page."""
+        if (not isinstance(rows,tuple) or not 1<=len(rows)<sum(self.counts)
+                or any(not isinstance(r,tuple) or len(r)!=2 or r==(None,None)
+                       or any(i is not None and type(i)!=int for i in r) for r in rows)):
+            raise ValueError("请至少配成一组，保留两版的所有页面。")
+        for side,n in enumerate(self.counts):
+            if tuple(r[side] for r in rows if r[side] is not None)!=tuple(range(n)):
+                raise ValueError("配页必须保持完整的原有顺序。")
+        if index is None:
+            here = self.pages
+            index = next((k for k,r in enumerate(rows) if r==here),None)
+            if index is None:
+                i = 0 if here[0] is not None else 1
+                index = next(k for k,r in enumerate(rows) if r[i]==here[i])
+        if type(index)!=int or not 0<=index<len(rows):
+            raise ValueError("配页位置无效。")
+        return Sequence(self.counts,index,0,rows)
+
+    def item_order(self):
+        """Describe just this spread with the original .mdpproof cursor/shift fields.
+
+        For a one-sided spread, anchor the following page to the other side's
+        first page, or the previous page to its last. With at least one matched
+        pair the lone page always has such a neighbour. No page map is exported.
+        """
+        if not self.rows:
+            return self
+        a,b = self.pages
+        n,m = self.counts
+        if b is None:
+            return Sequence(self.counts,a,-a-1 if a+1<n else m-a)
+        if a is None:
+            cursor = -1 if b+1<m else n
+            return Sequence(self.counts,cursor,b-cursor)
+        return self.paired(a,b)
+
+    def locate(self,other):
+        """Rejoin the active map when following a recorded A/B page pair."""
+        if self.rows and other.counts==self.counts and other.pages in self.rows:
+            return replace(self,cursor=self.rows.index(other.pages))
+        return other
 
     def reset(self):
         current = next((n for n in self.pages if n is not None),0)

@@ -59,7 +59,8 @@ class Item:
     note: str = ""
 
     def __post_init__(self):
-        o = self.order
+        o = self.order.item_order()
+        object.__setattr__(self,"order",o)
         a,b = o.counts
         if (type(o.cursor) is not int or type(o.shift) is not int or
                 not 1-a<=o.shift<b or not o.interval[0]<=o.cursor<=o.interval[1] or

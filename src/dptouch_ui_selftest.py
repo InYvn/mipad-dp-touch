@@ -30,6 +30,18 @@ def verify_preview_files(pid, mod, ctl):
         assert not any(w.isVisible() for w,v in ctl.surfaces)
         v = ctl.view
         assert not v.controls["start"].isEnabled()
+        ctl.performAction_(v.controls["match"])
+        for _ in range(10):
+            if not ctl.align_timer:
+                break
+            ctl.alignFrame_(ctl.align_timer)
+        assert ctl.alignment.ready and ctl.alignment.rows==((0,0),(1,1),(2,2))
+        ctl.performAction_(v.controls["m_row0"])
+        ctl.performAction_(v.controls["m_split"])
+        assert ctl.alignment.summary[:3]==(2,1,1)
+        ctl.performAction_(v.controls["m_undo"])
+        ctl.performAction_(v.controls["m_apply"])
+        assert not ctl.alignment and ctl.session.order.rows==((0,0),(1,1),(2,2))
         ctl.performAction_(v.controls["diff"])
         assert ctl.session.found.total==3
         ctl.performAction_(v.controls["after"])

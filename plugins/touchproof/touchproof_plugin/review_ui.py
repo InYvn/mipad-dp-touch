@@ -18,6 +18,7 @@ class Session:
     def __init__(self,identity):
         self.book = Rv.Book(identity)
         self.mode = P.PAIR
+        self.sequence = None
         self.rubber = self.candidate = None
         self.pan = False
 
@@ -65,9 +66,10 @@ def _focus(c,zoom=True):
     row = state.book.current
     if row:
         # A sheet can record different page offsets and pages with no partner.
-        if s.order!=row.order:
+        order = state.sequence.locate(row.order) if state.sequence else row.order
+        if s.order!=order:
             c.discard_filter()
-            s.navigate(row.order)
+            s.navigate(order)
         if zoom:
             s.camera = P.Camera.focus(row.area)
         s.marker = None
@@ -99,6 +101,7 @@ def enter(c):
         c.review = state
     state = c.review
     state.mode = s.chosen
+    state.sequence = s.order if s.order.rows else None
     state.rubber = state.candidate = None
     state.pan = False
     book = state.book
@@ -129,6 +132,10 @@ def leave(c):
     finish_editing(c)
     c.gesture = None
     c.reviewing = False
+    if c.review.sequence and not c.session.order.rows:
+        c.session.navigate(c.review.sequence)
+        c.note = "该意见属于其他配对，已回到进入校对单时的内容配页。"
+    c.review.sequence = None
     c.session.chosen = c.review.mode
     c.review.rubber = c.review.candidate = None
     if c.session.mode==P.DIFF:
@@ -234,9 +241,12 @@ def begin_job(c,job):
 def gather(c):
     if c.live:
         return
+    if c.review.sequence and not c.session.order.rows:
+        c.note = "该意见属于其他配对。请先返回内容配页，再收集差异。"
+        return
     name = D.LEVELS[c.session.sensitivity][0]
     option = _ask(c,"收集哪些差异？",
-        "使用「"+name+"」灵敏度和当前页码差。跳过缺页或比例不一致的页面。"
+        "使用「"+name+"」灵敏度和当前配页。跳过缺页或比例不一致的页面。"
         "每页最多收录 96 处，每单最多 100 条。核对数量后再决定是否加入。",
         ("取消","当前页","全稿"))
     if option in (1,2):

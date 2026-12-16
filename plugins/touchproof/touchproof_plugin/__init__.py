@@ -15,8 +15,9 @@ from . import views as V
 from . import review as Rv
 from . import report
 from . import review_ui as Review
+from . import alignment_ui as Align
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 
@@ -36,6 +37,7 @@ class MDPTouchProof(A.NSObject):
         self.session = self.gesture = None
         self.review = self.pending = self.review_job = self.review_timer = None
         self.reviewing = False
+        self.alignment = self.align_timer = None
         self.index = self.timer = None
         self.surfaces = ()
         self.choosing = self.placing = self.observing = False
@@ -161,7 +163,8 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def start(self):
-        if self.live or self.review_job or not self.session.order.complete or not self.win.isVisible():
+        if (self.live or self.review_job or self.alignment or not self.win.isVisible()
+                or not (self.session.order.complete or self.session.order.rows)):
             return
         expected = self.layout
         if not self.targets or expected!=SDK.dp_layout():
@@ -239,7 +242,7 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def change_pages(self,order):
-        if order and order.shift!=self.session.order.shift:
+        if order and (order.shift!=self.session.order.shift or order.rows!=self.session.order.rows):
             self.discard_filter()
         if order and self.session.navigate(order) and self.session.mode==P.DIFF:
             self.compare()
@@ -289,6 +292,9 @@ class MDPTouchProof(A.NSObject):
     def reviewFrame_(self,timer):
         Review.progress(self,timer)
 
+    def alignFrame_(self,timer):
+        Align.progress(self,timer)
+
     def performAction_(self,sender):
         if (self.choosing or self.placing or not self.session or not sender.isEnabled()
                 or sender.isHidden() or not self.presenting(sender.superview())):
@@ -300,7 +306,18 @@ class MDPTouchProof(A.NSObject):
         key = str(sender.identifier())
         s = self.session
         self.note = ""
-        if key=="book" or self.reviewing:
+        if self.alignment or key=="match":
+            try:
+                if key=="match":
+                    Align.begin(self)
+                elif key.startswith("m_"):
+                    Align.action(self,key[2:],sender)
+            except ValueError as e:
+                self.note = str(e)
+            except Exception:
+                Align.cancel(self)
+                self.note = "无法完成内容配页，请重试。"
+        elif key=="book" or self.reviewing:
             Review.action(self,key)
         elif key=="filter":
             self.filter_pages()
@@ -347,7 +364,7 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def pointer(self,view,phase,p,clicks=1):
-        if (self.choosing or self.timer or self.review_job or not self.presenting(view)
+        if (self.choosing or self.timer or self.review_job or self.alignment or not self.presenting(view)
                 or not all(math.isfinite(t) for t in p)):
             return
         if self.reviewing:
@@ -395,7 +412,8 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def magnify(self,view,p,delta):
-        if (self.choosing or self.timer or self.review_job or not self.presenting(view) or not math.isfinite(delta)
+        if (self.choosing or self.timer or self.review_job or self.alignment
+                or not self.presenting(view) or not math.isfinite(delta)
                 or not all(math.isfinite(t) for t in p)):
             return
         s = self.session
@@ -414,7 +432,11 @@ class MDPTouchProof(A.NSObject):
 
     @objc.python_method
     def escape(self):
-        if self.review_job:
+        if self.alignment:
+            Align.cancel(self)
+            self.note = ""
+            self.refresh()
+        elif self.review_job:
             self.note = "已取消收集" if isinstance(self.review_job,Rv.Batch) else "已取消导出"
             Review.cancel(self)
             self.refresh()
@@ -490,6 +512,7 @@ class MDPTouchProof(A.NSObject):
     @objc.python_method
     def hide(self):
         self.epoch += 1
+        Align.cancel(self)
         self.discard_filter()
         Review.clear(self)
         self.session = self.layout = self.gesture = None

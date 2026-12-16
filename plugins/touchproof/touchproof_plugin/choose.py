@@ -46,11 +46,14 @@ def review_file(action):
     return str(url.path()) if url and url.isFileURL() else None
 
 
-def pages(order):
+def pages(order,*,editing=False):
     prompt = A.NSAlert.alloc().init()
     prompt.setMessageText_("指定两版对应的页码")
-    prompt.setInformativeText_("选择要一起看的两页。继续翻页时会沿用页码差，点「同号」可恢复。")
-    prompt.addButtonWithTitle_("一起查看")
+    message = ("只改变预览。两页之间受影响的配对会拆开，其他配对保留。可撤销。" if editing else
+               "将退出内容配页，后续翻页使用固定页码差。取消可保留配页。" if order.rows else
+               "选择要一起看的两页。继续翻页时会沿用页码差，点「同号」可恢复。")
+    prompt.setInformativeText_(message)
+    prompt.addButtonWithTitle_("配为一组" if editing else "一起查看")
     prompt.addButtonWithTitle_("取消")
     form = A.NSView.alloc().initWithFrame_(R(0,0,292,86))
     fields = []
