@@ -117,7 +117,7 @@ def build_screen(owner, v, x, w, y):
     v.addSubview_(c["picture_check"])
     c["display_placement"] = _button("平板摆放…", r(x+w-133, y+48, 115, 31),
                                      owner.app, "actDisplayPlacement:")
-    c["display_placement"].setToolTip_("调整平板与另一屏的相对位置，任一屏可作主屏，扩展桌面下可试用 15 秒")
+    c["display_placement"].setToolTip_("选择主屏、排列和档位。试用 15 秒，确认后保存到系统")
     v.addSubview_(c["display_placement"])
     owner._build_mode_panel()
     y += 105

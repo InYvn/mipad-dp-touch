@@ -12,13 +12,22 @@ import dptouch_scale_ui as SCALE
 from dptouch_surface_ui import _color, _box, _text, action
 
 
-W,H = 484,562
+W,H = 484,608
 R = A.NSMakeRect
 P = A.NSMakePoint
 DEMO = ARR.Layout(1,2,(1440,900),(1704,1136),(1440,-118),(0,0))
 BUTTONS = ("left","right","top","bottom","align0","align1","align2","reset","apply")
-DIAGRAM = (37,251,W-74,154)
-DROP_ZONE = (20,238,W-40,181)
+DIAGRAM = (37,297,W-74,154)
+DROP_ZONE = (20,284,W-40,181)
+
+
+def _companion_label(layout):
+    if layout:
+        screen = MODE_TRIAL._primary(layout.primary)
+        name = screen.localizedName() if screen else None
+        if isinstance(name,str) and name.strip():
+            return name.strip()
+    return "另一屏"
 
 
 def _display(box,size,label,tablet,main):
@@ -89,10 +98,10 @@ class MDPPlacementDiagram(A.NSView):
         if not target:
             return
         dim = A.NSColor.secondaryLabelColor()
-        _text(self.heading,R(21,518,W-158,34),15,bold=True)
-        _text(self.badge,R(W-136,518,115,34),12,fg=dim,align="right")
-        _text("平板档位",R(22,476,83,34),13)
-        _box(R(20,209,W-40,210),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
+        _text(self.heading,R(21,564,W-158,34),15,bold=True)
+        _text(self.badge,R(W-136,564,115,34),12,fg=dim,align="right")
+        _text("平板档位",R(22,522,83,34),13)
+        _box(R(20,255,W-40,210),14,_color(0x8699B8,.09),_color(0x8699B8,.19))
         a,b = target.diagram(DIAGRAM)
         _display(a,target.main,"另一屏" if target.tablet_primary else "主屏",False,not target.tablet_primary)
         _display(b,target.panel,"平板主屏" if target.tablet_primary else "小米平板",True,target.tablet_primary)
@@ -101,7 +110,8 @@ class MDPPlacementDiagram(A.NSView):
             label = "拖至四边可对齐，移到框外松手可取消"
         else:
             label = ("拖动平板调整位置  ·  " if self.editable else "")+f"绿线为跨屏区域，长 {target.common} 点"
-        _text(label,R(26,213,W-52,31),11.5,fg=dim,align="center")
+        _text(label,R(26,259,W-52,31),11.5,fg=dim,align="center")
+        _text("主屏幕",R(22,205,83,36),13)
         _text("平板位置",R(22,159,83,36),13)
         _text("边缘对齐",R(22,113,83,36),13)
         _box(R(21,101,W-42,1),0,_color(0x8693A7,.21))
@@ -170,7 +180,7 @@ class MDPPlacementPanel(A.NSObject):
         self.win.setDelegate_(self)
         self.view = MDPPlacementDiagram.alloc().initWithFrame_(R(0,0,W,H))
         self.win.setContentView_(self.view)
-        self.menu = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(R(105,477,358,30),False)
+        self.menu = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(R(105,523,358,30),False)
         self.menu.setTarget_(self)
         self.menu.setAction_("chooseMode:")
         self.menu.setAccessibilityLabel_("选择平板分辨率与刷新率，选择后仅预览")
@@ -186,8 +196,10 @@ class MDPPlacementPanel(A.NSObject):
             else:
                 rect = R(184,15,279,38)
             self.buttons[key] = action(self.view,self,rect,key,"choosePlacement:")
+        for i,key in enumerate(("tabletMain","otherMain")):
+            self.buttons[key] = action(self.view,self,R(106+i*181,205,176,36),key,"choosePlacement:")
         for key,x,width in (("recall",21,265),("save",292,101),("forget",399,64)):
-            self.buttons[key] = action(self.view,self,R(x,431,width,34),key,"choosePlacement:")
+            self.buttons[key] = action(self.view,self,R(x,477,width,34),key,"choosePlacement:")
         self.refresh()
         return self
 
@@ -221,9 +233,11 @@ class MDPPlacementPanel(A.NSObject):
                    usable and can_recall and fav!=match)
         self.state("save","替换常用" if fav else "记住组合",usable and match and match!=fav)
         self.state("forget","清除",usable and fav)
-        self.buttons["recall"].setToolTip_("载入预览，仍需手动试用。" if can_recall else
+        role = ("保持当前主屏" if not fav or fav.tablet_primary is None else
+                "平板作主屏" if fav.tablet_primary else "另一屏作主屏")
+        self.buttons["recall"].setToolTip_(f"{role}。载入仅更新预览，仍需手动试用。" if can_recall else
             "当前没有完全匹配的分辨率或刷新率。" if fav else "可以按屏幕方向分别记住组合。")
-        self.buttons["save"].setToolTip_("在本机保存平板方向、位置、对齐和档位，接线时不会自动应用。"
+        self.buttons["save"].setToolTip_("记住主屏、平板方向、位置、对齐和档位，接线时不会自动应用。"
             if match else "连接平板后请选择边缘对齐方式和系统可选的 HiDPI 档位。")
         self.buttons["forget"].setToolTip_("仅清除当前方向的常用组合。")
 
@@ -300,31 +314,37 @@ class MDPPlacementPanel(A.NSObject):
         horizontal = d.edge in ("left","right")
         choices = ("顶部","居中","底部") if horizontal else ("左端","居中","右端")
         mode_change = self.book and self.mode!=self.book.current
+        main_change = self.current and d.tablet_primary!=self.current.tablet_primary
         same = d==self.current and not mode_change
         editable = not session.busy
         if not quick:
             self.sync_modes(editable)
+            other = _companion_label(self.current)
+            self.state("tabletMain","小米平板",editable,d.tablet_primary)
+            self.state("otherMain",other if len(other)<=16 else other[:15]+"…",editable,not d.tablet_primary)
+            self.buttons["tabletMain"].setToolTip_("将小米平板设为主屏。单独切换主屏会保留相对位置。")
+            self.buttons["otherMain"].setToolTip_(f"将{other}设为主屏。单独切换主屏会保留相对位置。")
         for edge,label in zip(ARR.SIDES,ARR.LABELS):
             self.state(edge,label,editable,d.edge==edge)
         axis = int(horizontal)
         for i,label in enumerate(choices):
             self.state("align"+str(i),label,editable and d.main[axis]!=d.panel[axis],d.alignment==i)
-        reason = _blocker(self.app) or (MODE_TRIAL.blocker(self.app) if mode_change else "")
+        reason = _blocker(self.app) or (MODE_TRIAL.blocker(self.app) if mode_change or main_change else "")
         if own:
             heading = "平板位于"+("另一屏" if d.tablet_primary else "主屏")+ARR.LABELS[ARR.SIDES.index(d.edge)]
             badge = {"starting":"正在试用","preview":"试用中","confirming":"正在确认",
-                     "kept":"本次连接有效","stopping":"正在恢复"}[phase]
+                     "stopping":"核对保存" if session.committed else "正在恢复"}[phase]
             tip = {"starting":"正在核对新位置，暂时不要更改系统显示设置。",
-                   "preview":"请移动鼠标试试跨屏，倒计时结束将自动恢复。",
-                   "confirming":"正在确认位置和两块屏幕的身份。",
-                   "kept":"断开、暂停桥接或退出 App 后结束本次排列。",
-                   "stopping":"正在核对系统是否已恢复原排列。"}[phase]
-            self.state("reset","恢复原排列" if phase=="kept" else "结束试用",phase!="stopping")
-            label = f"保留本次排列  ·  {session.seconds} 秒" if phase=="preview" else badge
+                   "preview":"确认后将主屏和排列保存到系统。超时或关闭会恢复。",
+                   "confirming":"正在核对两块屏幕并保存到系统。",
+                   "stopping":"正在核对系统保存的排列。" if session.committed else "正在核对系统是否已恢复原排列。"}[phase]
+            self.state("reset","立即恢复",phase in ("starting","preview"))
+            label = f"保存到系统  ·  {session.seconds} 秒" if phase=="preview" else badge
             self.state("apply",label,phase=="preview" and session.seconds>0)
         else:
             heading = ("平板主屏与扩展屏" if d.tablet_primary else "主屏与平板") if self.current else "双屏摆放示意"
-            badge = ("当前排列" if same else "组合预览" if mode_change else "位置预览") if self.current else "仅供预览"
+            badge = ("当前排列" if same else "组合预览" if mode_change else
+                     "主屏预览" if main_change else "位置预览") if self.current else "仅供预览"
             if session.busy:
                 tip = "请先结束其他临时显示模式。"
             elif reason:
@@ -340,9 +360,11 @@ class MDPPlacementPanel(A.NSObject):
                 else:
                     tip = "请仅连接平板和另一屏，唤醒两屏并使用扩展桌面。示例档位仅供预览。"
             elif mode_change:
-                tip = "档位和位置将一起试用。平板可能短暂黑屏，请在另一屏确认。"
+                tip = "档位、主屏和位置将一起试用。请在平板以外的屏幕确认保存。"
+            elif main_change:
+                tip = "白条标出所选主屏。试用时菜单栏和窗口可能移动，确认后保存。"
             elif d.tablet_primary:
-                tip = ("选择平板相对另一屏的位置。试用时平板仍是主屏。" if same else
+                tip = ("白条标出当前主屏。可切换主屏或调整平板相对另一屏的位置。" if same else
                        "平板保持主屏，试用会移动另一屏。15 秒内未确认会恢复。")
             elif same:
                 tip = "选择平板的实际位置，预览不会移动屏幕。"
@@ -374,8 +396,9 @@ class MDPPlacementPanel(A.NSObject):
             if isinstance(session.before,ARR.Change):
                 if key=="reset":
                     session.stop()
-                elif key=="apply" and session.phase=="preview":
-                    session.keep()
+                elif (key=="apply" and session.phase=="preview" and self.controlled and
+                      self.current==session.before.before and self.proposal==session.before.opposite()):
+                    session.save()
         elif key=="apply":
             if self.fresh() and not _blocker(self.app):
                 if self.book and self.mode!=self.book.current:
@@ -386,10 +409,13 @@ class MDPPlacementPanel(A.NSObject):
                         self.message = str(e)
                     if not self.message:
                         self.win.orderOut_(None)
-                else:
-                    if self.proposal!=self.current:
+                elif self.proposal!=self.current:
+                    d = self.proposal
+                    switch = d.tablet_primary!=self.current.tablet_primary
+                    self.message = MODE_TRIAL.blocker(self.app) if switch else ""
+                    if not self.message:
                         self.app.brightness_probe.cancel()
-                        session.start(ARR.Change(self.current,self.proposal.edge,self.proposal.alignment))
+                        session.start(ARR.Change(self.current,d.edge,d.alignment,switch))
                         if session.busy:
                             self.app._disp_tick = 0
                         else:
@@ -405,6 +431,8 @@ class MDPPlacementPanel(A.NSObject):
         elif key=="reset":
             self.proposal = self.current or DEMO
             self.mode = self.book.current if self.book else None
+        elif key in ("tabletMain","otherMain"):
+            self.proposal = self.proposal.with_main(key=="tabletMain")
         elif key in ARR.SIDES:
             align = self.proposal.alignment
             self.proposal = self.proposal.place(key,align if align is not None else 1)
@@ -437,7 +465,7 @@ class MDPPlacementPanel(A.NSObject):
     def windowWillClose_(self,notification):
         self.drag = None
         session = self.app.mirror_preview
-        if isinstance(session.before,ARR.Change) and session.phase!="kept":
+        if isinstance(session.before,ARR.Change):
             session.stop()
 
     @objc.python_method

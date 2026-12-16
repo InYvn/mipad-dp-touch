@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock,patch
 
 from preview_extensions_ui import A, click, render, validate_buttons
-from selftest_placement import START, END
+from selftest_placement import START, END, backend, snapshot as screen_state
 import dptouch_placement_ui as UI
 
 M = UI.M
@@ -20,7 +20,8 @@ def exercise(out,style):
                           _plug_ctls={},win=SimpleNamespace(mode_panel=None),brightness_probe=Mock())
     with patch.object(M,"placement",return_value=None) as read, \
             patch.object(M,"current",side_effect=AssertionError("live display read")), \
-            patch.object(M,"Q",Mock(spec=[])),patch.object(M,"_launch") as launch:
+            patch.object(M,"resolution",side_effect=lambda **_:screen_state(read.return_value)), \
+            patch.object(M,"Q",backend()) as q,patch.object(M,"_launch") as launch:
         c = UI.MDPPlacementPanel.alloc().init().configure(app)
         app._placement_panel = c
         v,b = c.view,c.buttons
@@ -52,6 +53,11 @@ def exercise(out,style):
             read.return_value = replace(START,tablet_primary=True)
             c.refresh()
             assert "平板主屏" in v.heading and not b["apply"].isEnabled()
+            click(b["otherMain"])
+            assert c.proposal==START and c.proposal.alignment is None and b["apply"].isEnabled()
+            snapshot("SwitchMain")
+            click(b["tabletMain"])
+            assert not b["apply"].isEnabled()
             click(b["bottom"])
             assert c.proposal.tablet_primary and c.proposal.secondary_origin[0]==START.primary
             assert b["apply"].isEnabled() and "移动另一屏" in v.message
@@ -65,20 +71,20 @@ def exercise(out,style):
             snapshot("Left")
             pickup()
             with patch.object(M,"placement",side_effect=AssertionError("poll during drag")):
-                mouse(v.mouseDragged_,(249,416))
+                mouse(v.mouseDragged_,(249,UI.DROP_ZONE[1]+178))
                 assert c.proposal==END.place("top",1)
             assert not b["apply"].isEnabled()
             mouse(v.mouseUp_,(-1,307))
             assert c.proposal==END.place("left",0)
             pickup()
-            mouse(v.mouseUp_,(140,242))
+            mouse(v.mouseUp_,(140,UI.DROP_ZONE[1]+4))
             assert c.proposal==END.place("bottom",0)
             snapshot("Bottom")
             pickup()
             read.return_value = START
             c.refresh()
             assert c.drag is None and c.current==c.proposal==START
-            mouse(v.mouseUp_,(140,242))
+            mouse(v.mouseUp_,(140,UI.DROP_ZONE[1]+4))
             assert c.proposal==START and not b["apply"].isEnabled()
             click(b["right"])
             assert c.proposal==END and b["apply"].isEnabled()
@@ -97,8 +103,14 @@ def exercise(out,style):
             read.return_value = START
             c.refresh()
             launch.assert_not_called()
-            for finish in ("keep","close","timeout","changed"):
-                click(b["right"])
+            for finish in ("save","close","timeout","changed","saveMain","reject"):
+                initial = read.return_value
+                if finish=="saveMain":
+                    click(b["tabletMain"])
+                else:
+                    click(b["right" if finish=="save" else "top"])
+                target = c.proposal
+                assert target!=initial
                 proc = Mock()
                 proc.poll.return_value = None
                 local,peer = socket.socketpair()
@@ -108,25 +120,25 @@ def exercise(out,style):
                     launch.return_value = proc,local
                     click(b["apply"])
                     assert session.phase=="starting" and not b["left"].isEnabled()
-                    assert session.before.opposite()==END and app._disp_tick==0
-                    read.return_value = END
+                    assert not b["tabletMain"].isEnabled() and not b["otherMain"].isEnabled()
+                    assert session.before.before==initial and session.before.opposite()==target
+                    read.return_value = target
                     peer.sendall(b"R")
                     session.tick()
                     assert peer.recv(1)==b"V"
                     c.refresh()
                     assert session.phase=="preview" and b["apply"].isEnabled()
-                    if finish=="keep":
+                    assert "保存到系统" in b["apply"].title()
+                    saved = finish in ("save","saveMain")
+                    if saved or finish=="reject":
                         snapshot("Trial")
+                        q.CGCompleteDisplayConfiguration.return_value = int(not saved)
                         click(b["apply"])
                         assert peer.recv(1)==b"K"
                         peer.sendall(b"K")
                         session.tick()
                         c.refresh()
-                        assert session.phase=="kept"
-                        c.windowWillClose_(None)
-                        assert session.phase=="kept"
-                        snapshot("Kept")
-                        click(b["reset"])
+                        assert session.committed==saved
                     elif finish=="close":
                         c.windowWillClose_(None)
                     elif finish=="timeout":
@@ -137,11 +149,20 @@ def exercise(out,style):
                         click(b["apply"])
                     assert session.phase=="stopping" and peer.recv(1)==b""
                     proc.poll.return_value = 0
-                    read.return_value = START
+                    read.return_value = target if saved else initial
                     session.tick()
                     c.refresh()
-                    assert not session.busy and c.proposal==START and not b["apply"].isEnabled()
-            assert launch.call_count==4
+                    assert not session.busy and c.current==c.proposal==read.return_value
+                    assert b["left"].isEnabled() and b["otherMain"].isEnabled() and not b["apply"].isEnabled()
+                    if saved:
+                        assert "已保存到系统" in v.message
+                        snapshot("Saved")
+                        pickup()
+                        mouse(v.mouseUp_,(-1,307))
+                    elif finish=="reject":
+                        assert "未接受" in v.message
+            assert launch.call_count==6 and q.CGCompleteDisplayConfiguration.call_count==3
+            assert all(args.args[1]==2 for args in q.CGCompleteDisplayConfiguration.call_args_list)
             app.enabled = False
             c.refresh()
             assert c.current is None and not b["apply"].isEnabled()
@@ -150,7 +171,7 @@ def exercise(out,style):
             UI.close(app)
             c.win.setDelegate_(None)
             c.win.close()
-    print("PASS placement",style,"drag, stale screens, other tools, keep, cancel, timeout, hot unplug")
+    print("PASS placement",style,"drag, stale screens, main selection, repeated saves, cancel, timeout, rejection, hot unplug")
 
 
 def main():

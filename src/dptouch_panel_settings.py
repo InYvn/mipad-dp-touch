@@ -227,7 +227,7 @@ def refresh_mirror(owner):
     session = owner.app.mirror_preview
     action, keep = owner.c["mirror_action"], owner.c["mirror_keep"]
     phase = session.phase
-    trial = isinstance(session.before,MIRROR.RES.Change)
+    trial = isinstance(session.before,(MIRROR.RES.Change,MIRROR.ARR.Change))
     keep.setHidden_(trial or phase not in ('preview', 'confirming'))
     keep.setEnabled_(not trial and phase == 'preview' and session.seconds > 0)
     if not session.busy:
@@ -250,6 +250,10 @@ def refresh_mirror(owner):
                 "confirming": "正在确认当前布局…",
                 "kept": mode + "中 · 断开、暂停或退出时结束",
                 "stopping": "正在检查系统是否恢复原模式…"}.get(phase, "")
+        if MIRROR.is_placement(session.before):
+            hint = ("请在摆放或组合试用窗口确认保存" if phase=="preview" else
+                    "正在核对双屏排列…")
+            action.setEnabled_(phase in ("starting","preview"))
     if action.title() != title:
         action.setTitle_(title)
     owner.c["mirror_detail"].setStringValue_(hint)

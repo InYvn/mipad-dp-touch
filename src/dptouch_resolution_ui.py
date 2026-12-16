@@ -77,7 +77,8 @@ class MDPModeReadback(A.NSView):
             x = 21+i*224
             box(R(x,96,198,64),10,color(0x3984CD,.12) if i else color(0x8992A4,.1))
             if state.layout:
-                label += "  ·  "+DESK.position(state.layout.edge,state.layout.alignment)
+                role = "平板为主" if state.layout.tablet_primary else "另一屏为主"
+                label = ("原" if not i else "新")+" · "+role+" · "+DESK.position(state.layout.edge,state.layout.alignment)
             text(label,R(x+13,131,175,20),11.5,fg=dim)
             text(state.mode.label,R(x+13,105,175,23),13.5,bold=True)
         text("→",R(218,110,28,36),18,fg=dim,align="center")
@@ -170,17 +171,22 @@ class MDPModeTrial(A.NSObject):
             note = "试用不会覆盖「退回切换前的档位」记录。"
         old,new = self.request.before,self.request.opposite()
         if old.layout:
-            title = {"starting":"正在核对平板的位置和档位…","confirming":"正在确认位置和档位…",
-                     "kept":"本次连接已保留试用组合","stopping":"正在核对原档位和排列…"}.get(phase,title)
+            title = {"starting":"正在核对主屏、排列和档位…","confirming":"正在保存到系统…",
+                     "stopping":"正在核对保存结果…" if session.committed else "正在核对原档位和排列…"}.get(phase,title)
+            note = "确认后将主屏、排列和档位保存到系统。超时或关闭会恢复。"
+            if phase in ("confirming","stopping"):
+                note = "核对完成后可继续调整。请稍候。"
         progress = 1. if phase=="kept" else seconds/M.PREVIEW_SECONDS
         self.view.picture = (title,note,old,new,progress)
         self.view.setAccessibilityElement_(True)
         self.view.setAccessibilityRole_(A.NSAccessibilityGroupRole)
-        self.view.setAccessibilityLabel_(f"{title}。原档位 {old.mode.label}。试用档位 {new.mode.label}。{note}")
+        role = ("新主屏为"+("平板" if new.layout.tablet_primary else "另一屏")+"。") if new.layout else ""
+        self.view.setAccessibilityLabel_(f"{title}。{role}原档位 {old.mode.label}。试用档位 {new.mode.label}。{note}")
         self.view.setNeedsDisplay_(True)
         self.restore.update_label("恢复"+self.request.name if phase=="kept" else "立即恢复",
-                                  phase in PENDING+("kept",))
-        self.confirm.update_label({"idle":"关闭","kept":"收起"}.get(phase,"本次保留"),
+                                  phase in PENDING+("kept",) and not (old.layout and phase=="confirming"))
+        label = "保存到系统" if old.layout else "本次保留"
+        self.confirm.update_label({"idle":"关闭","kept":"收起"}.get(phase,label),
                                   phase in ("kept","idle") or seconds>0)
         self.restore.setHidden_(phase=="idle")
         self.restore.setKeyEquivalent_("" if phase=="idle" else "\x1b")
@@ -198,7 +204,10 @@ class MDPModeTrial(A.NSObject):
                     self.win.orderOut_(None)
                     return
                 if session.phase=="preview" and self.on_main() and session.seconds>0:
-                    session.keep()
+                    if self.request.before.layout:
+                        session.save()
+                    else:
+                        session.keep()
                 else:
                     session.stop()
             self.paint(session.phase)
@@ -219,6 +228,17 @@ class MDPModeTrial(A.NSObject):
         if not self.request:
             return
         if not self.matches():
+            if self.request.before.layout:
+                editor = getattr(self.app,"_placement_panel",None)
+                reopen = (editor and self.win.isVisible() and not session.busy and
+                          self.app.enabled and not self.app._quitting)
+                self.win.orderOut_(None)
+                self.request = None
+                if reopen:
+                    self.app._sync_display(force=True)
+                    editor.controlled = True
+                    editor.show()
+                return
             if not session.busy and self.on_main():
                 self.paint("idle")
             else:
@@ -226,7 +246,11 @@ class MDPModeTrial(A.NSObject):
                 self.request = None
             return
         if session.phase in PENDING and not self.on_main():
-            session.stop()
+            # A main-display change translates the coordinate system. Keep
+            # confirmation on the companion whose mode isn't changing.
+            if not (self.request.switch_main and self.win.isVisible() and
+                    session.phase in ("starting","preview") and self.present()):
+                session.stop()
         if self.win.isVisible():
             self.paint(session.phase)
 

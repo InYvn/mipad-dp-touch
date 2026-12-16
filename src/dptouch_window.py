@@ -3899,7 +3899,8 @@ class SettingsWindow(_Pane):
                 session = self.app.mirror_preview
                 if MODE_TRIAL.owns(session):
                     self.c["disp_summary"].setStringValue_("试用  ·  "+session.before.selected.label)
-                    self.c["disp_hint"].setStringValue_("可随时恢复原档位，断开、暂停或退出后结束")
+                    self.c["disp_hint"].setStringValue_("在组合试用窗口确认后保存到系统" if session.before.before.layout
+                                                       else "可随时恢复原档位，断开、暂停或退出后结束")
                     self.c["mode_change"].setTitle_("查看试用…")
                     self.c["mode_change"].setEnabled_(session.phase!="stopping")
                 self.c["mode_status"].setStringValue_("已暂停档位切换")

@@ -28,8 +28,11 @@ def exercise(style,out):
           patch.object(DP,"current",return_value=mode()) as current,
           patch.object(DP,"displays",return_value=[dict(PANEL)]),
           patch.object(DP,"switch") as switch,patch.object(DP,"apply") as apply,
+          patch.object(DP,"options",return_value=[dict(m,ref=str(i)) for i,m in enumerate(OPTIONS)]),
           patch.object(M,"_launch") as launch,patch.object(D,"save_cfg",return_value=True) as save,
           patch.object(TRIAL,"_primary",return_value=main)):
+        M.Q.kCGConfigurePermanently = 2
+        M.Q.CGConfigureDisplayOrigin.return_value = 0
         c = app._placement_panel = UI.MDPPlacementPanel.alloc().init().configure(app)
         trial = app._mode_trial = TRIAL.MDPModeTrial.alloc().init().configure(app)
         buttons = c.buttons
@@ -57,7 +60,9 @@ def exercise(style,out):
             c.refresh()
             assert not buttons["save"].isEnabled()
             click(buttons["align0"])
+            click(buttons["tabletMain"])
             select(3)
+            assert c.proposal.tablet_primary
             assert c.proposal.origin==(-1368,0) and c.mode.hz==120
             assert c.proposal.common==900 and buttons["apply"].isEnabled()
             shot("Preview")
@@ -66,7 +71,7 @@ def exercise(style,out):
             assert not c.favorite() and "失败" in c.message
             save.return_value = True
             click(buttons["save"])
-            assert app.cfg["desk_favorites"]=={"0":["left",0,1368,912,1200]}
+            assert app.cfg["desk_favorites"]=={"0":["left",0,1368,912,1200,True]}
             assert not buttons["save"].isEnabled()
             click(buttons["reset"])
             assert c.proposal==START and c.mode.hz==60
@@ -101,31 +106,32 @@ def exercise(style,out):
                 assert session.phase=="starting" and session.before.before.layout==START
                 assert session.before.selected.hz==120
                 layout.return_value = session.before.opposite().layout
+                assert layout.return_value.tablet_primary
+                M.Q.CGDisplayIsMain.side_effect = lambda did:did==22
                 current.side_effect = lambda did:OPTIONS[3] if did==22 else mode()
                 session.tick()
                 TRIAL.tick(app)
                 assert session.phase=="preview" and trial.confirm.isEnabled()
                 shot("Confirm",trial.view)
+                assert trial.confirm.title()=="保存到系统"
                 click(trial.confirm)
+                M.Q.CGBeginDisplayConfiguration.assert_not_called()
                 session.tick()
                 TRIAL.tick(app)
-                assert session.phase=="kept"
-                assert "档位和排列" in trial.restore.title()
-                click(trial.confirm)
-                win.makeKeyAndOrderFront_.reset_mock()
-                UI.open_panel(app)
-                win.makeKeyAndOrderFront_.assert_called_once()
-                click(trial.restore)
+                assert session.phase=="stopping" and session.committed
                 sock.close.assert_called_once()
                 proc.poll.return_value = 0
-                layout.return_value = START
-                current.side_effect = None
                 session.tick()
-                TRIAL.tick(app)
-                assert not session.busy and session.message=="已恢复原档位和排列"
+                with patch.object(c,"show") as reopen:
+                    TRIAL.tick(app)
+                    reopen.assert_called_once()
+                assert not session.busy and "已保存到系统" in session.message
             c.refresh()
-            assert c.proposal==START
-            select(1)
+            assert c.proposal==layout.return_value and c.menu.isEnabled()
+            assert c.current.tablet_primary and buttons["otherMain"].isEnabled()
+            assert c.mode==c.book.current and c.mode.w==1368
+            shot("Saved")
+            select(next(i for i,m in enumerate(c.book.items) if m.w==1704 and m.hz==120))
             assert c.proposal.panel==START.panel and c.mode.hz==120
             click(buttons["align1"])
             click(buttons["save"])
@@ -136,7 +142,9 @@ def exercise(style,out):
             launch.assert_called_once()
             apply.assert_not_called()
             switch.assert_not_called()
-            M.Q.CGBeginDisplayConfiguration.assert_not_called()
+            M.Q.CGCompleteDisplayConfiguration.assert_called_once_with("txn",2)
+            M.Q.CGConfigureDisplayWithDisplayMode.assert_called_once_with("txn",22,"3",None)
+            assert M.Q.CGConfigureDisplayOrigin.call_count==2
         finally:
             UI.close(app)
             TRIAL.close(app)

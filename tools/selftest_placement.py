@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 import dptouch_arrangement as A
@@ -23,6 +23,7 @@ END = TRIAL.opposite()
 
 def backend(layout=START):
     q = quartz()
+    q.kCGConfigurePermanently = 2
     def frame(did):
         if layout.tablet_primary:
             x,y = layout.origin
@@ -35,7 +36,28 @@ def backend(layout=START):
     return q
 
 
+def snapshot(layout):
+    if not layout:
+        return None
+    w,h = layout.panel
+    return M.RES.State(layout.primary,layout.tablet,b"x"*32,layout.rotations[1],
+                       M.RES.Mode(w,h,2*w,2*h,120,True),layout)
+
+
 class Geometry(unittest.TestCase):
+    def test_main_only_switch_never_snaps_a_custom_offset(self):
+        for old in (START,START.with_main(True)):
+            change = A.Change(old,old.edge,None,True)
+            self.assertEqual(change.opposite(),old.with_main(not old.tablet_primary))
+            self.assertEqual(A.Change.decode(11,22,change.encode()),change)
+            self.assertRaises(ValueError,A.Change,old,old.edge,None,False)
+            self.assertRaises(ValueError,A.Change,old,"right",None,True)
+            self.assertRaises(ValueError,A.Change,old,"right",0,1)
+            for index in (-1,-2):
+                bad = bytearray(change.encode())
+                bad[index] = 3
+                self.assertRaises(ValueError,A.Change.decode,11,22,bytes(bad))
+
     def test_drop_zones_use_fixed_appkit_edges_and_keep_invalid_drags_out(self):
         box = (30,50,400,200)
         for i,(u,v) in enumerate(((130,200),(230,150),(330,100))):
@@ -95,6 +117,47 @@ class Geometry(unittest.TestCase):
 
 
 class HardwareGuards(unittest.TestCase):
+    def test_switch_main_sets_both_origins_atomically_and_never_mirrors(self):
+        for old in (START,START.with_main(True)):
+            for side in A.SIDES:
+                for align in A.ALIGN:
+                    request = A.Change(old,side,align,True)
+                    new = request.opposite()
+                    self.assertEqual(new.origin,old.place(side,align).origin)
+                    self.assertNotEqual(new.main_id,old.main_id)
+                    with patch.object(M,"Q",backend(old)) as q:
+                        self.assertTrue(M._configure(request))
+                        self.assertEqual(q.CGConfigureDisplayOrigin.call_args_list,[
+                            call('txn',new.main_id,0,0),call('txn',*new.secondary_origin)])
+                        q.CGCompleteDisplayConfiguration.assert_called_once_with('txn',0)
+                        q.CGConfigureDisplayMirrorOfDisplay.assert_not_called()
+                        q.CGConfigureDisplayWithDisplayMode.assert_not_called()
+                    with patch.object(M,"Q",backend(new)) as q, \
+                            patch.object(M,"resolution",return_value=snapshot(new)):
+                        self.assertTrue(M._save_placement(request,snapshot(new)))
+                        q.CGCompleteDisplayConfiguration.assert_called_once_with('txn',2)
+                        self.assertEqual(q.CGConfigureDisplayOrigin.call_args_list,[
+                            call('txn',new.main_id,0,0),call('txn',*new.secondary_origin)])
+        for errors in ([1],[0,1]):
+            with patch.object(M,"Q",backend()) as q:
+                q.CGConfigureDisplayOrigin.side_effect = errors
+                self.assertFalse(M._configure(A.Change(START,"left",None,True)))
+                q.CGCancelDisplayConfiguration.assert_called_once_with('txn')
+                q.CGCompleteDisplayConfiguration.assert_not_called()
+
+    def test_save_requires_both_displays_and_exact_identity_until_commit(self):
+        target = snapshot(END)
+        with patch.object(M,"Q",backend()) as q:
+            self.assertFalse(M._save_placement(BASE,target))
+            self.assertFalse(M._save_placement(TRIAL,snapshot(START)))
+            q.CGBeginDisplayConfiguration.assert_not_called()
+        for other in (None,replace(target,identity=b"y"*32),snapshot(END.with_main(True)),
+                      replace(target,mode=replace(target.mode,hz=60)),snapshot(START)):
+            with patch.object(M,"Q",backend()) as q,patch.object(M,"resolution",side_effect=[target,other]):
+                self.assertFalse(M._save_placement(TRIAL,target))
+                q.CGCancelDisplayConfiguration.assert_called_once_with('txn')
+                q.CGCompleteDisplayConfiguration.assert_not_called()
+
     def test_tablet_main_keeps_zero_and_moves_companion_only(self):
         layout = A.Layout(11,22,(2560,1440),(1704,1136),(-1704,71),(0,0),True)
         self.assertRaises(ValueError,replace,layout,tablet_primary=1)
@@ -177,6 +240,41 @@ class HardwareGuards(unittest.TestCase):
 
 
 class Worker(unittest.TestCase):
+    def test_no_save_on_unacknowledged_cancelled_late_or_stale_confirmations(self):
+        for case in ("no-click","close","worker-exit","late","changed","unplug","expired"):
+            with self.subTest(case=case):
+                proc = Mock()
+                proc.poll.return_value = None
+                ch = Mock()
+                ch.recv.side_effect = [b"R",b"K"]
+                session = M.Preview()
+                with patch.object(M,"placement",return_value=START) as live, \
+                        patch.object(M,"Q",backend()) as q, \
+                        patch.object(M,"resolution",return_value=snapshot(START)) as details, \
+                        patch.object(M,"_launch",return_value=(proc,ch)):
+                    session.start(TRIAL)
+                    live.return_value = END
+                    details.return_value = snapshot(END)
+                    session.tick()
+                    self.assertEqual(session.phase,"preview")
+                    if case=="expired":
+                        session.deadline = 0
+                    if case!="no-click":
+                        session.save()
+                    if case=="close":
+                        session.stop()
+                    if case=="worker-exit":
+                        proc.poll.return_value = 4
+                    if case=="late":
+                        session.deadline = 0
+                    if case=="changed":
+                        details.return_value = replace(snapshot(END),identity=b"z"*32)
+                    if case=="unplug":
+                        details.return_value = None
+                    session.tick()
+                    q.CGBeginDisplayConfiguration.assert_not_called()
+                    self.assertFalse(session.committed)
+
     def test_malformed_or_truncated_messages_cannot_open_transaction(self):
         request = M._pack(TRIAL)
         extra = M._REQUEST.size
@@ -217,12 +315,14 @@ class Worker(unittest.TestCase):
                     self.assertEqual(stream.recv(1),b"")
             self.assertEqual(proc.wait(timeout=5),exitcode)
 
-    def test_parent_keeps_only_exact_readback_and_checks_origin_on_restore(self):
+    def test_only_explicit_system_save_then_check_after_child_exit(self):
         session = M.Preview()
         proc = Mock()
         proc.poll.return_value = None
         a,b = socket.socketpair()
         with a,b,patch.object(M,"placement",return_value=START) as read, \
+                patch.object(M,"resolution",side_effect=lambda **_:snapshot(read.return_value)), \
+                patch.object(M,"Q",backend()) as q, \
                 patch.object(M,"_launch",return_value=(proc,a)) as launch, \
                 patch.object(M.time,"monotonic",return_value=1.) as clock:
             a.setblocking(False)
@@ -238,18 +338,22 @@ class Worker(unittest.TestCase):
             self.assertEqual(session.phase,"preview")
             self.assertEqual(b.recv(1),b"V")
             session.keep()
+            self.assertEqual(session.phase,"preview")
+            session.save()
+            session.save()
+            q.CGBeginDisplayConfiguration.assert_not_called()
             self.assertEqual(b.recv(1),b"K")
             b.sendall(b"K")
             session.tick()
-            self.assertEqual(session.phase,"kept")
-            read.return_value = END.place("right",2)
-            session.tick()
             self.assertEqual(session.phase,"stopping")
+            q.CGCompleteDisplayConfiguration.assert_called_once_with("txn",2)
             self.assertEqual(b.recv(1),b"")
             proc.poll.return_value = 0
+            read.return_value = END.place("right",2)
             clock.return_value = 7.
             session.tick()
             self.assertFalse(session.busy)
+            self.assertFalse(session.committed)
             self.assertIn("未确认",session.message)
             launch.assert_called_once_with(TRIAL)
 
@@ -259,13 +363,14 @@ class Worker(unittest.TestCase):
         proc.poll.return_value = None
         a,b = socket.socketpair()
         with a,b,patch.object(M,"placement",return_value=START) as read, \
+                patch.object(M,"resolution",return_value=snapshot(START)), \
                 patch.object(M,"_launch",return_value=(proc,a)):
             session.start(TRIAL)
             read.return_value = END.place("right",0)
             b.sendall(b"R")
             session.tick()
             self.assertEqual(session.phase,"stopping")
-            session.keep()
+            session.save()
             self.assertEqual(b.recv(1),b"")
 
 

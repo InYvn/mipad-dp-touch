@@ -81,6 +81,7 @@ class Change:
     selected: Mode
     edge: str | None = None
     align: int | None = None
+    switch_main: bool = False
 
     def __post_init__(self):
         m = self.selected
@@ -90,7 +91,7 @@ class Change:
             raise ValueError("请选择与面板比例一致的其他 HiDPI 档位。")
         if self.before.layout:
             self.opposite()  # Validate the proposed edge, alignment and resulting geometry.
-        elif self.edge is not None or self.align is not None:
+        elif self.edge is not None or self.align is not None or self.switch_main is not False:
             raise ValueError("未核对原排列，无法同时调整位置。")
 
     @property
@@ -100,27 +101,29 @@ class Change:
     def opposite(self):
         layout = self.before.layout
         if layout:
-            layout = layout.place(self.edge,self.align,panel=self.before.size_for(self.selected))
+            layout = layout.proposed(self.edge,self.align,self.switch_main,
+                                     panel=self.before.size_for(self.selected))
         return replace(self.before,mode=self.selected,layout=layout)
 
     def encode(self):
         data = DETAILS.pack(self.before.identity,self.before.rotation,
                             *_fields(self.before.mode),*_fields(self.selected))
         if self.before.layout:
-            data += ARR.encode(self.before.layout,self.edge,self.align)
+            data += ARR.encode(self.before.layout,self.edge,self.align,self.switch_main)
         return data
 
     @classmethod
     def decode(cls,primary,tablet,data,*,combined=False):
         layout = edge = align = None
+        switch = False
         if combined:
-            layout,edge,align = ARR.decode(primary,tablet,data[DETAILS.size:])
+            layout,edge,align,switch = ARR.decode(primary,tablet,data[DETAILS.size:])
             data = data[:DETAILS.size]
         if len(data)!=DETAILS.size:
             raise ValueError("无法识别档位请求。")
         identity,angle,*fields = DETAILS.unpack(data)
         return cls(State(primary,tablet,identity,angle,_mode(fields[:6]),layout),
-                   _mode(fields[6:]),edge,align)
+                   _mode(fields[6:]),edge,align,switch)
 
 
 def snapshot(pair,q,device=None,layout=None):

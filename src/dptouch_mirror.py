@@ -1,8 +1,8 @@
 """Temporary, user-initiated DP-in mirror, extend, placement or HiDPI preview.
 
-The tiny worker owns one kCGConfigureForAppOnly transaction. Exiting drops its
-temporary configuration. There is no persistent display write, reverse
-transaction or replay of a possibly stale desktop layout.
+The worker only owns an app-scoped preview. The host alone can save a
+placement, after an explicit confirmation and a second readback. Closing
+the worker without saving falls back to the last system configuration.
 """
 from dataclasses import dataclass, replace
 import math
@@ -125,32 +125,54 @@ def _baseline(request):
     return request.before if isinstance(request,(ARR.Change,RES.Change)) else request
 
 
+def is_placement(request):
+    return isinstance(request,ARR.Change) or (
+        isinstance(request,RES.Change) and request.before.layout is not None)
+
+
 def _configure(expected):
-    """Worker only. Check identity before opening and immediately before commit."""
-    if not isinstance(expected, (Pair,ARR.Change,RES.Change)) or _read(expected) != _baseline(expected):
+    """Worker entry. There is no scope flag in the socket protocol."""
+    if not isinstance(expected,(Pair,ARR.Change,RES.Change)):
+        return False
+    return _transaction(expected,lambda: _read(expected)==_baseline(expected),Q.kCGConfigureForAppOnly)
+
+
+def _save_placement(request,target):
+    """Host only. Re-check both displays, main role, placement and exact modes."""
+    if not is_placement(request) or not isinstance(target,RES.State) or not target.layout:
+        return False
+    if (target.layout if isinstance(request,ARR.Change) else target)!=request.opposite():
+        return False
+    return _transaction(request,lambda: resolution(combined=True)==target,Q.kCGConfigurePermanently)
+
+
+def _transaction(expected,unchanged,option):
+    if not unchanged():
         return False
     if isinstance(expected,RES.Change):
         mode = RES.resolve(expected)
-        if mode is None or _read(expected)!=expected.before:
+        if mode is None or not unchanged():
             return False
     err, cfg = Q.CGBeginDisplayConfiguration(None)
     if err or cfg is None:
         return False
     try:
+        error = 0
         if isinstance(expected,RES.Change):
             error = Q.CGConfigureDisplayWithDisplayMode(cfg,expected.before.tablet,mode,None)
-            if not error and expected.before.layout:
-                target = expected.opposite().layout
-                error = Q.CGConfigureDisplayOrigin(cfg,*target.secondary_origin)
-        elif isinstance(expected,ARR.Change):
+        if is_placement(expected) and not error:
             target = expected.opposite()
-            error = Q.CGConfigureDisplayOrigin(cfg,*target.secondary_origin)
-        else:
+            if isinstance(target,RES.State):
+                target = target.layout
+            if expected.switch_main:
+                error = Q.CGConfigureDisplayOrigin(cfg,target.main_id,0,0)
+            if not error:
+                error = Q.CGConfigureDisplayOrigin(cfg,*target.secondary_origin)
+        elif isinstance(expected,Pair):
             master = Q.kCGNullDirectDisplay if expected.mirrored else expected.primary
             error = Q.CGConfigureDisplayMirrorOfDisplay(cfg, expected.tablet, master)
-        if error or _read(expected) != _baseline(expected):
+        if error or not unchanged():
             return False
-        option = Q.kCGConfigureForAppOnly
         transaction, cfg = cfg, None  # Complete consumes the handle, including on failure.
         return Q.CGCompleteDisplayConfiguration(transaction, option) == 0
     finally:
@@ -272,13 +294,15 @@ def _launch(pair):
 
 
 class Preview:
-    """AppKit-thread controller. Nothing is started by tick() or by reconnect."""
+    """One trial at a time. Only save() can arm a permanent placement."""
     def __init__(self):
         self.phase = 'idle'
         self.proc = self.channel = self.before = None
         self.deadline = self.started = 0.
         self.message = ""
         self._ready = False
+        self._target = None
+        self._save_requested = self.committed = False
 
     @property
     def busy(self):
@@ -291,9 +315,21 @@ class Preview:
     def start(self, expected):
         if self.busy:
             return
+        self._target = None
+        self._save_requested = self.committed = False
         if not isinstance(expected,(Pair,ARR.Change,RES.Change)) or _read(expected) != _baseline(expected):
             self.message = "屏幕已变化，请重新检查"
             return
+        if isinstance(expected,ARR.Change):
+            # Position-only trials also need to bind a subsequent save to
+            # both hardware identities and the original resolution/refresh.
+            state = resolution(combined=True)
+            if not state or state.layout!=expected.before:
+                self.message = "无法核对双屏和当前档位，请重新扫描。"
+                return
+            self._target = replace(state,layout=expected.opposite())
+        elif is_placement(expected):
+            self._target = expected.opposite()
         try:
             self.proc, self.channel = _launch(expected)
         except Exception:
@@ -305,14 +341,25 @@ class Preview:
         self.phase, self.message = 'starting', ""
 
     def keep(self):
+        if not is_placement(self.before):
+            self._confirm(False)
+
+    def save(self):
+        if is_placement(self.before) and self._target is not None:
+            self._confirm(True)
+
+    def _confirm(self,save):
         if self.phase != 'preview':
             return
-        if not self.seconds or _read(self.before) != self.before.opposite():
+        if (not self.seconds or _read(self.before) != self.before.opposite() or
+                (save and resolution(combined=True)!=self._target)):
             self.stop()
             return
         try:
             self.channel.sendall(b'K')
+            self._save_requested = save
             self.phase = 'confirming'
+            self.deadline = time.monotonic() + START_LIMIT
         except OSError:
             self.stop()
 
@@ -320,6 +367,7 @@ class Preview:
         if not self.busy or self.phase == 'stopping':
             return
         self.phase, self.message = 'stopping', reason
+        self._save_requested = False
         self.started = time.monotonic()
         self.channel.close()
         self.channel = None
@@ -351,16 +399,22 @@ class Preview:
                         pass
                     self.started = now
                 return
-            actual = _read(self.before)
-            if actual != _baseline(self.before) and now - self.started < 4:
+            # Only call a save successful after the preview process exits.
+            desired = self._target if self.committed else _baseline(self.before)
+            actual = resolution(combined=True) if self.committed else _read(self.before)
+            if actual != desired and now - self.started < 4:
                 return
-            if actual != _baseline(self.before):
+            if self.committed:
+                self.committed = actual==desired
+                self.message = ("已保存到系统，可继续调整。" if self.committed else
+                                "未确认系统已保存，请在「显示器」中核对。")
+            elif actual != desired:
                 self.message = ("未确认"+self.before.name+"，请检查显示器设置" if isinstance(self.before,RES.Change)
                                 else "未确认原布局，请检查显示器设置")
             elif not self.message:
                 self.message = "已恢复" + self.before.name
             self.phase = 'idle'
-            self.proc = self.before = None
+            self.proc = self.before = self._target = None
             return
         if rc is not None:
             self.stop("系统未接受临时切换" if rc in (1, 2) else "")
@@ -377,6 +431,17 @@ class Preview:
         if response == b'R' and self.phase == 'starting':
             self._ready = True
         if response == b'K' and self.phase == 'confirming':
+            if self._save_requested:
+                self._save_requested = False
+                if now>=self.deadline:
+                    self.stop("保存确认已超时，请重新试用。")
+                    return
+                try:
+                    self.committed = _save_placement(self.before,self._target)
+                except Exception:
+                    self.committed = False
+                self.stop("" if self.committed else "系统未接受保存，请核对屏幕后重试。")
+                return
             self.phase = 'kept'
         actual = _read(self.before)
         if self.phase == 'starting':

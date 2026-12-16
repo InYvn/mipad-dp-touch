@@ -86,7 +86,7 @@ class Geometry(unittest.TestCase):
         fav = BOOK.favorite(shown,new)
         self.assertIn("左侧底部",fav.label)
         payload = DESK.update({},0,fav)
-        self.assertEqual(payload,{"0":["left",2,1368,912,1200]})
+        self.assertEqual(payload,{"0":["left",2,1368,912,1200,False]})
         payload = DESK.update(payload,90,DESK.Favorite("right",1,PLAN.current))
         loaded = DESK.Favorite.read(json.loads(json.dumps(payload))["0"])
         self.assertEqual(loaded,fav)
@@ -97,10 +97,29 @@ class Geometry(unittest.TestCase):
         self.assertIsNone(replace(newbook,choices=(PLAN.choices[4],)).recall(loaded))
         self.assertIsNone(DESK.Catalog.sample(START).recall(loaded))
         for bad in (None,{},[],3,"left",["left",1],["right",False,1368,912,600],
+                    ["left",2,1368,912,1200,1],["left",2,1368,912,1200,None],
                     ["top",2,1200,912,600.01],["left",2,10**2000,912,600],
                     ["right",3,1704,1136,600],["right",0,1704,1136,-1]):
             self.assertEqual(DESK.clean({"0":bad,"360":fav.record()}),{})
         self.assertRaises(ValueError,DESK.update,payload,True,fav)
+
+    def test_main_survives_mode_edits_and_presets_keep_old_format_compatible(self):
+        new = PLAN.choices[3]
+        shown = BOOK.resize(START.place("top",2).with_main(True),new)
+        self.assertTrue(shown.tablet_primary)
+        request = BOOK.trial(shown,new)
+        self.assertEqual(request.opposite().layout,shown)
+        self.assertEqual(T.Change.decode(11,22,request.encode(),combined=True),request)
+        self.assertRaises(ValueError,T.Change,replace(STATE,layout=None),new,switch_main=True)
+        self.assertRaises(ValueError,T.Change,STATE,new,"top",None,True)
+        favorite = BOOK.favorite(shown,new)
+        data = favorite.record()
+        self.assertIs(data[-1],True)
+        self.assertEqual(BOOK.recall(DESK.Favorite.read(data)),shown)
+        legacy = DESK.Favorite.read(data[:5])
+        self.assertEqual(legacy.record(),data[:5])
+        self.assertFalse(BOOK.recall(legacy).tablet_primary)
+        self.assertTrue(replace(BOOK,layout=START.with_main(True)).recall(legacy).tablet_primary)
 
 
 class Transaction(unittest.TestCase):

@@ -12,7 +12,8 @@ SIDES = ("left","right","top","bottom")
 LABELS = ("左侧","右侧","上方","下方")
 ALIGN = (0,1,2)
 OPERATION = 0x50
-DETAILS = struct.Struct("!BBHHHHiiHHB")
+DETAILS = struct.Struct("!BBHHHHiiHHBB")
+KEEP_OFFSET = 255
 
 
 def _ints(values):
@@ -44,9 +45,30 @@ class Layout:
 
     @property
     def secondary_origin(self):
-        """Only the non-main display moves. Never transfer the menu bar."""
+        """Origin of the non-main display in the proposed coordinate system."""
         x,y = self.origin
         return (self.primary,-x,-y) if self.tablet_primary else (self.tablet,x,y)
+
+    @property
+    def main_id(self):
+        return self.tablet if self.tablet_primary else self.primary
+
+    def with_main(self,tablet_primary):
+        """Translate the desktop as a unit, including any custom offset."""
+        return replace(self,tablet_primary=tablet_primary)
+
+    def proposed(self,edge,align,switch_main,*,panel=None):
+        if type(switch_main) is not bool:
+            raise ValueError("主屏选项无效。")
+        if align is None:
+            # An arbitrary origin can never be supplied by the client. A
+            # main-only change reuses the independently verified geometry.
+            if not switch_main or edge!=self.edge or panel is not None:
+                raise ValueError("请选择边缘对齐方式。")
+            target = self
+        else:
+            target = self.place(edge,align,panel=panel)
+        return target.with_main(not self.tablet_primary) if switch_main else target
 
     @property
     def edge(self):
@@ -129,26 +151,29 @@ class Layout:
         return self.place(edge,0 if offset<-.33 else 2 if offset>.33 else 1)
 
 
-def encode(layout,edge,align):
-    return DETAILS.pack(SIDES.index(edge),align,*layout.main,*layout.panel,
-                        *layout.origin,*layout.rotations,layout.tablet_primary)
+def encode(layout,edge,align,switch_main):
+    return DETAILS.pack(SIDES.index(edge),KEEP_OFFSET if align is None else align,
+                        *layout.main,*layout.panel,*layout.origin,*layout.rotations,
+                        layout.tablet_primary,switch_main)
 
 
 def decode(primary,tablet,data):
     if len(data)!=DETAILS.size:
         raise ValueError("排列参数不完整。")
-    side,align,mw,mh,pw,ph,x,y,r1,r2,role = DETAILS.unpack(data)
-    if side>=len(SIDES) or align not in ALIGN or role not in (0,1):
+    side,align,mw,mh,pw,ph,x,y,r1,r2,role,switch = DETAILS.unpack(data)
+    if (side>=len(SIDES) or align not in (*ALIGN,KEEP_OFFSET) or
+            role not in (0,1) or switch not in (0,1)):
         raise ValueError("排列方向无效。")
     layout = Layout(primary,tablet,(mw,mh),(pw,ph),(x,y),(r1,r2),bool(role))
-    return layout,SIDES[side],align
+    return layout,SIDES[side],None if align==KEEP_OFFSET else align,bool(switch)
 
 
 @dataclass(frozen=True)
 class Change:
     before: Layout
     edge: str
-    align: int
+    align: int | None
+    switch_main: bool = False
 
     def __post_init__(self):
         if not isinstance(self.before,Layout) or self.before==self.opposite():
@@ -159,10 +184,10 @@ class Change:
         return "原排列"
 
     def opposite(self):
-        return self.before.place(self.edge,self.align)
+        return self.before.proposed(self.edge,self.align,self.switch_main)
 
     def encode(self):
-        return encode(self.before,self.edge,self.align)
+        return encode(self.before,self.edge,self.align,self.switch_main)
 
     @classmethod
     def decode(cls,primary,tablet,data):

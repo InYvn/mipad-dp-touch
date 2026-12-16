@@ -107,10 +107,15 @@ class Worker(unittest.TestCase):
               patch.object(M, 'current', return_value=actual),
               patch.object(M, 'PREVIEW_SECONDS', .12)):
             thread = threading.Thread(target=serve)
-            thread.start()
             parent.settimeout(1)
             parent.sendall(data)
-            if data == M._REQUEST.pack(11, 22, 0) and success:
+            preview = data == M._REQUEST.pack(11, 22, 0) and success
+            if not preview:
+                # Supply EOF before the worker can reject the packet and
+                # close its end, which races shutdown() on macOS.
+                parent.shutdown(socket.SHUT_WR)
+            thread.start()
+            if preview:
                 self.assertEqual(parent.recv(1), b'R')
                 parent.sendall(b'V')
                 if reply is not None:
@@ -119,10 +124,6 @@ class Worker(unittest.TestCase):
                         if reply == b'K' and actual == MIRRORED:
                             self.assertEqual(parent.recv(1), b'K')
                     parent.close()
-            elif not data:
-                parent.close()
-            else:
-                parent.shutdown(socket.SHUT_WR)
             thread.join(1)
             self.assertFalse(thread.is_alive())
             return results, switch.call_args_list
