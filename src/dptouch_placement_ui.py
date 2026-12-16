@@ -254,6 +254,33 @@ class MDPPlacementPanel(A.NSObject):
         self.message = "连接、档位或排列刚刚变化，请重新确认。"
         return False
 
+    @objc.python_method
+    def ready_for_trial(self):
+        if not self.fresh() or _blocker(self.app):
+            return False
+        if self.proposal.tablet_primary == self.current.tablet_primary:
+            return True
+        self.message = MODE_TRIAL.blocker(self.app)
+        if self.message:
+            return False
+        # Both plain placement and a recalled mode combination change the
+        # desktop as soon as the trial starts, before the later Save button.
+        selection = self.current, self.proposal, self.book, self.mode
+        target = "小米平板" if self.proposal.tablet_primary else _companion_label(self.current)
+        effect = ("轻点平板将直接操作平板上的内容。" if self.proposal.tablet_primary else
+                  "轻点平板将操作另一块屏幕上的内容。")
+        answer = self.app._ask(f"仍要将「{target}」设为主屏吗？",
+                               "使用 macOS 原生触控时，手指触控会切换到新主屏。"+effect,
+                               ("取消", "仍要切换"))
+        if answer != 1 or not self.win.isVisible():
+            return False
+        # AppKit's modal loop can outlive a connection or a display rescan.
+        if selection != (self.current, self.proposal, self.book, self.mode) or not self.fresh():
+            self.message = "连接、档位或排列刚刚变化，请重新确认。"
+            return False
+        self.message = _blocker(self.app) or MODE_TRIAL.blocker(self.app)
+        return not self.message
+
     def chooseMode_(self,sender):
         if sender is not self.menu or not self.menu.isEnabled() or not self.book or self.drag:
             return
@@ -362,7 +389,7 @@ class MDPPlacementPanel(A.NSObject):
             elif mode_change:
                 tip = "档位、主屏和位置将一起试用。请在平板以外的屏幕确认保存。"
             elif main_change:
-                tip = "白条标出所选主屏。试用时菜单栏和窗口可能移动，确认后保存。"
+                tip = "原生手指触控会随主屏切换，菜单栏和窗口也可能移动。"
             elif d.tablet_primary:
                 tip = ("白条标出当前主屏。可切换主屏或调整平板相对另一屏的位置。" if same else
                        "平板保持主屏，试用会移动另一屏。15 秒内未确认会恢复。")
@@ -400,7 +427,7 @@ class MDPPlacementPanel(A.NSObject):
                       self.current==session.before.before and self.proposal==session.before.opposite()):
                     session.save()
         elif key=="apply":
-            if self.fresh() and not _blocker(self.app):
+            if self.ready_for_trial():
                 if self.book and self.mode!=self.book.current:
                     try:
                         trial = self.book.trial(self.proposal,self.mode)
@@ -412,14 +439,12 @@ class MDPPlacementPanel(A.NSObject):
                 elif self.proposal!=self.current:
                     d = self.proposal
                     switch = d.tablet_primary!=self.current.tablet_primary
-                    self.message = MODE_TRIAL.blocker(self.app) if switch else ""
-                    if not self.message:
-                        self.app.brightness_probe.cancel()
-                        session.start(ARR.Change(self.current,d.edge,d.alignment,switch))
-                        if session.busy:
-                            self.app._disp_tick = 0
-                        else:
-                            self.message = session.message
+                    self.app.brightness_probe.cancel()
+                    session.start(ARR.Change(self.current,d.edge,d.alignment,switch))
+                    if session.busy:
+                        self.app._disp_tick = 0
+                    else:
+                        self.message = session.message
                 if session.busy:
                     SCALE.close(self.app.win)
                     mode = getattr(self.app.win,"mode_panel",None)

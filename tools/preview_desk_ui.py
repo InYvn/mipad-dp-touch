@@ -18,6 +18,7 @@ def exercise(style,out):
     app._disp_opts = list(OPTIONS)
     app._disp_tgt = dict(PANEL)
     app._sync_display = Mock()
+    app._ask = Mock(return_value=0)
     app.win = SimpleNamespace(mode_panel=None)
     app.remember_desk = lambda a,f:D.DPApp.remember_desk(app,a,f)
     session = app.mirror_preview
@@ -93,6 +94,26 @@ def exercise(style,out):
             assert not buttons["apply"].isEnabled()
             app._plug_ctls.clear()
             c.refresh()
+            app._ask.assert_not_called()
+            with patch.object(c,"win",wraps=c.win) as editor:
+                editor.isVisible.return_value = True
+                click(buttons["apply"])
+                app._ask.assert_called_once()
+                assert "小米平板" in app._ask.call_args.args[0]
+                assert not session.busy and c.proposal.tablet_primary and c.mode.hz==120
+                editor.orderOut_.assert_not_called()
+                # A new screen mode cannot piggyback on a pending confirmation.
+                def change_options(*args):
+                    app._disp_opts.pop(3)
+                    return 1
+                app._ask.side_effect = change_options
+                click(buttons["apply"])
+                assert c.proposal==START and "变化" in c.message and not session.busy
+                app._disp_opts = list(OPTIONS)
+                c.refresh()
+                click(buttons["recall"])
+                app._ask.side_effect = None
+                app._ask.return_value = 1
             launch.assert_not_called()
             proc,sock = Mock(),Mock()
             proc.poll.return_value = None
@@ -102,7 +123,9 @@ def exercise(style,out):
                 win.frame.return_value = A.NSMakeRect(488,318,464,264)
                 win.screen.return_value = main
                 win.isVisible.return_value = win.isOnActiveSpace.return_value = True
-                click(buttons["apply"])
+                with patch.object(c,"win",wraps=c.win) as editor:
+                    editor.isVisible.return_value = True
+                    click(buttons["apply"])
                 assert session.phase=="starting" and session.before.before.layout==START
                 assert session.before.selected.hz==120
                 layout.return_value = session.before.opposite().layout
@@ -134,11 +157,18 @@ def exercise(style,out):
             select(next(i for i,m in enumerate(c.book.items) if m.w==1704 and m.hz==120))
             assert c.proposal.panel==START.panel and c.mode.hz==120
             click(buttons["align1"])
+            # A mode-only trial on the same main display needs no touch warning.
+            assert c.proposal.tablet_primary==c.current.tablet_primary
+            with patch.object(TRIAL,"begin",return_value="模拟试用") as begin:
+                click(buttons["apply"])
+                begin.assert_called_once()
+                assert not begin.call_args.args[1].switch_main
             click(buttons["save"])
             assert c.favorite().mode.hz==120 and c.favorite().mode.w==1704
             click(buttons["forget"])
             assert not c.favorite() and not app.cfg["desk_favorites"]
             assert save.call_count==4
+            assert app._ask.call_count==3
             launch.assert_called_once()
             apply.assert_not_called()
             switch.assert_not_called()

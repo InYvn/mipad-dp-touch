@@ -16,7 +16,7 @@ M = UI.M
 
 def exercise(out,style):
     session = M.Preview()
-    app = SimpleNamespace(enabled=True,_quitting=False,mirror_preview=session,
+    app = SimpleNamespace(enabled=True,_quitting=False,mirror_preview=session,_ask=Mock(return_value=0),
                           _plug_ctls={},win=SimpleNamespace(mode_panel=None),brightness_probe=Mock())
     with patch.object(M,"placement",return_value=None) as read, \
             patch.object(M,"current",side_effect=AssertionError("live display read")), \
@@ -56,6 +56,34 @@ def exercise(out,style):
             click(b["otherMain"])
             assert c.proposal==START and c.proposal.alignment is None and b["apply"].isEnabled()
             snapshot("SwitchMain")
+            app._ask.assert_not_called()
+            with patch.object(UI,"_companion_label",return_value="G27q-30"), patch.object(c,"win",wraps=c.win) as win:
+                win.isVisible.return_value = True
+                click(b["apply"])
+                title,body,choices = app._ask.call_args.args
+                assert "G27q-30" in title and "手指触控会切换到新主屏" in body and "另一块屏幕" in body
+                assert choices==("取消","仍要切换")
+                assert c.proposal==START and not session.busy and b["apply"].isEnabled()
+                # No answer, an aborted alert, or a closed panel must never count as consent.
+                for answer,visible in ((None,True),(-1,True),(1,False)):
+                    app._ask.return_value = answer
+                    win.isVisible.return_value = visible
+                    click(b["apply"])
+                win.isVisible.return_value = True
+                def unplug(*args):
+                    read.return_value = None
+                    return 1
+                app._ask.side_effect = unplug
+                click(b["apply"])
+                assert c.current is None and not b["apply"].isEnabled()
+                app._ask.side_effect = None
+                read.return_value = START.with_main(True)
+                c.refresh()
+                click(b["otherMain"])
+            launch.assert_not_called()
+            app.brightness_probe.cancel.assert_not_called()
+            app._ask.reset_mock()
+            app._ask.return_value = 1
             click(b["tabletMain"])
             assert not b["apply"].isEnabled()
             click(b["bottom"])
@@ -118,7 +146,9 @@ def exercise(out,style):
                     local.setblocking(False)
                     peer.settimeout(1)
                     launch.return_value = proc,local
-                    click(b["apply"])
+                    with patch.object(c,"win",wraps=c.win) as win:
+                        win.isVisible.return_value = True
+                        click(b["apply"])
                     assert session.phase=="starting" and not b["left"].isEnabled()
                     assert not b["tabletMain"].isEnabled() and not b["otherMain"].isEnabled()
                     assert session.before.before==initial and session.before.opposite()==target
@@ -162,6 +192,8 @@ def exercise(out,style):
                     elif finish=="reject":
                         assert "未接受" in v.message
             assert launch.call_count==6 and q.CGCompleteDisplayConfiguration.call_count==3
+            app._ask.assert_called_once()
+            assert "小米平板" in app._ask.call_args.args[0] and "直接操作平板" in app._ask.call_args.args[1]
             assert all(args.args[1]==2 for args in q.CGCompleteDisplayConfiguration.call_args_list)
             app.enabled = False
             c.refresh()
@@ -171,7 +203,7 @@ def exercise(out,style):
             UI.close(app)
             c.win.setDelegate_(None)
             c.win.close()
-    print("PASS placement",style,"drag, stale screens, main selection, repeated saves, cancel, timeout, rejection, hot unplug")
+    print("PASS placement",style,"drag, stale screens, main touch alert, repeated saves, cancel, timeout, rejection, hot unplug")
 
 
 def main():
