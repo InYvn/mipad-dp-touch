@@ -67,7 +67,7 @@ def exercise(family, theme, folder):
         A.NSAppearanceNameDarkAqua if theme == 'dark' else A.NSAppearanceNameAqua)
     A.NSApp.setAppearance_(appearance)
     app = App()
-    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app, 'Mipad DP Touch', '2.4.1')
+    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app, 'Mipad DP Touch', '2.5.0')
     w.win.setAppearance_(appearance)
     w._sync_display = lambda: None
     art = w.c['wb_art']

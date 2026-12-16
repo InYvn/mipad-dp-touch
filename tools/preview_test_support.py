@@ -15,7 +15,7 @@ def plugin(pid, root):
     if meta != P.preview(pid):
         raise AssertionError("run tools/package_dp_plugins.py --refresh after changing a preview")
     with patch.dict(os.environ, DPTOUCH_PLUGINS_DIR=str(root)):
-        P.install_from_zip(blob, "preview", "2.4.1", base=root, pid=pid)
+        P.install_from_zip(blob, "preview", "2.5.0", base=root, pid=pid)
         return P.load(pid, base=root)
 
 

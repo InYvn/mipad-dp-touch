@@ -29,12 +29,8 @@ def require_arm64_dso(data):
         raise ValueError('Expected an ELF64 AArch64 shared object')
 
 
-def package(base, dso, directory):
-    base_bytes = base.read_bytes()
-    if sha(base_bytes) != BASE_SHA:
-        raise ValueError('Wrong v2.2.5 rollback ZIP')
-    with zipfile.ZipFile(base) as archive:
-        legacy = archive.read('lib/fullsplit-v4.so')
+def module_files(dso, legacy):
+    """Expected runtime and installer, shared with the complete kit verifier."""
     if sha(legacy) != LEGACY_SHA:
         raise ValueError('Unexpected legacy v4 DSO')
     candidate = dso.read_bytes()
@@ -56,8 +52,31 @@ def package(base, dso, directory):
     contents['lib/fullsplit-pen-guard.so'] = guard
     contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
                                       sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
+    return versions[0].decode(), contents
+
+
+def verify_archive(archive, contents):
+    if (archive.namelist() != sorted(contents) or
+            any(archive.read(k) != v for k, v in contents.items())):
+        raise ValueError('Module ZIP does not match this build')
+    for member in archive.infolist():
+        if member.external_attr >> 16 != file_mode(member.filename):
+            raise ValueError('Wrong file type or permissions for ' + member.filename)
+
+
+def file_mode(name):
+    return stat.S_IFREG | (0o755 if name.endswith('.sh') or name == 'bin/hal-patch' else 0o644)
+
+
+def package(base, dso, directory):
+    base_bytes = base.read_bytes()
+    if sha(base_bytes) != BASE_SHA:
+        raise ValueError('Wrong v2.2.5 rollback ZIP')
+    with zipfile.ZipFile(base) as archive:
+        legacy = archive.read('lib/fullsplit-v4.so')
+    version, contents = module_files(dso, legacy)
     directory.mkdir(parents=True, exist_ok=True)
-    output = directory / f'mipad-dp-touch-module-v{versions[0].decode()}.zip'
+    output = directory / f'mipad-dp-touch-module-v{version}.zip'
     with tempfile.NamedTemporaryFile(suffix='.zip', dir=directory, delete=False) as file:
         staged = Path(file.name)
     try:
@@ -65,13 +84,10 @@ def package(base, dso, directory):
             for name, data in sorted(contents.items()):
                 entry = zipfile.ZipInfo(name, (2026, 12, 2, 0, 0, 0))
                 entry.create_system = 3
-                mode = 0o755 if name.endswith('.sh') or name == 'bin/hal-patch' else 0o644
-                entry.external_attr = (stat.S_IFREG | mode) << 16
+                entry.external_attr = file_mode(name) << 16
                 archive.writestr(entry, data, zipfile.ZIP_DEFLATED, compresslevel=9)
         with zipfile.ZipFile(staged) as archive:
-            if (archive.testzip() or archive.namelist() != sorted(contents) or
-                    any(archive.read(k) != v for k, v in contents.items())):
-                raise ValueError('ZIP round trip failed')
+            verify_archive(archive, contents)
         staged.chmod(0o644)
         staged.replace(output)
     finally:

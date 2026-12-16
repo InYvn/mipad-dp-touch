@@ -19,7 +19,8 @@ def companion_dir(app):
         if (exe.is_absolute() and exe.parts[-4:] ==
                 ("Mipad DP Touch.app", "Contents", "MacOS", "MipadDPTouch")):
             root = exe.parents[3]
-            if re.fullmatch(r"Mipad-DP-Touch-Preview-[0-9a-f]{7,40}(?: (?:\d+|\(\d+\)))?", root.name):
+            if re.fullmatch(r"Mipad-DP-Touch-Preview-(?:[0-9]+\.[0-9]+\.[0-9]+-)?"
+                            r"[0-9a-f]{7,40}(?: (?:\d+|\(\d+\)))?", root.name):
                 return root / "Plugins"
     return None
 

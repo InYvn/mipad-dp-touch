@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# KernelSU Action enables standard split. Ink priority is opt-in via WebUI.
+# The manager's generic action only reports status. Mode changes are explicit.
 set -u
 umask 077
 MODDIR=${0%/*}
@@ -16,8 +16,8 @@ fi
 . "$MODDIR/interposer.sh"
 . "$MODDIR/activation.sh"
 
-case "${1:-split}" in
+case "${1:-status}" in
  status) act_status;;
- split|ink|compat) with_activation_lock activate "${1:-split}";;
+ split|ink|compat) with_activation_lock activate "$1";;
  *) exit 64;;
 esac

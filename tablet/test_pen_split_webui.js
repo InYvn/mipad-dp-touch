@@ -20,25 +20,41 @@ const context = {
   setTimeout: fn => pending.push(fn), atob, TextDecoder,
 };
 const source = fs.readFileSync(path.join(__dirname, 'module_svid/webroot/ui.js'), 'utf8');
-reply(0, '兼容模块已加载');
+function poll(message) {
+  assert.equal(pending.length, 1);
+  reply(0, 'Mipad DP Touch：' + message);
+  pending.shift()(); // scheduled refresh
+  pending.shift()(); // bridge execution
+  assert.match(calls.at(-1), /action\.sh status /);
+  assert.equal(nodes.status.textContent, message);
+}
+function reconnect() {
+  poll('当前版本的双接口模块已加载。');
+  assert.equal(pending.length, 0);
+}
+reply(0, '正在自动启用。');
 vm.runInNewContext(source, context);
 assert(nodes.split.disabled);
 pending.shift()();
 assert.match(calls[0], /action\.sh status /);
 assert.match(calls[0], /test -r [^ ]+\/activation\.sh && /);
-assert.equal(nodes.status.textContent, '兼容模块已加载');
+assert.equal(nodes.status.textContent, '正在自动启用。');
+poll('双接口已准备，请接回 Mac。');
+reconnect();
+assert(calls.every(cmd => /action\.sh status /.test(cmd)));
 assert(!nodes.split.disabled);
 reply(0, '已准备，请接回 Mac。');
 nodes.split.click();
 nodes.compat.click();
 assert.equal(pending.length, 1);
 pending.shift()();
-assert.match(calls[1], /action\.sh split /);
+assert.match(calls.at(-1), /action\.sh split /);
 assert.equal(nodes.status.textContent, '已准备，请接回 Mac。');
+reconnect();
 reply(1, '切换失败，回退未确认。');
 nodes.compat.click();
 pending.shift()();
-assert.match(calls[2], /action\.sh compat /);
+assert.match(calls.at(-1), /action\.sh compat /);
 assert.equal(nodes.status.textContent, '切换失败，回退未确认。');
 response = 'unrecognized response';
 nodes['status-button'].click();
@@ -59,7 +75,7 @@ reply(0, '双接口已准备，请接回 Mac。');
 pending.shift()();
 pending.shift()();
 assert.match(nodes.status.textContent, /双接口已准备/);
-assert.equal(pending.length, 0);
+reconnect();
 reply(0, '正在自动启用。');
 nodes['status-button'].click();
 pending.shift()();
@@ -68,7 +84,7 @@ reply(0, '兼容模式已准备。');
 pending.shift()();  // old refresh timer cannot supersede a manual action
 pending.shift()();
 assert.match(calls.at(-1), /action\.sh compat /);
-assert.equal(pending.length, 0);
+reconnect();
 reply(0, '笔优先双接口已准备。');
 nodes.ink.click();
 nodes.split.click();
@@ -78,6 +94,10 @@ pending.shift()();
 assert.match(calls.at(-1), /action\.sh ink /);
 assert.equal(nodes.status.textContent, '笔优先双接口已准备。');
 assert(!nodes.ink.disabled);
+for (let i = 0; i < 30; i++) poll('笔优先双接口已准备。');
+assert.equal(pending.length, 0);
+assert.equal(calls.filter(cmd => /action\.sh ink /.test(cmd)).length, 1);
+reply(0, '兼容模块已加载');
 vm.runInNewContext(source, { ...context, document: { ...context.document,
   getElementById: id => id === 'ink' ? null : nodes[id] } });
 pending.shift()();

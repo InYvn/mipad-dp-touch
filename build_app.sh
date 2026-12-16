@@ -15,7 +15,7 @@ APP_NAME="Mipad DP Touch"
 # bundle id 保持稳定 (改名字不改 id): TCC 的输入监控/辅助功能授权是按 id 匹配的,
 # 换了 id 用户就得重新授权一遍。
 BUNDLE_ID="io.github.inyvn.xiaomi-dptouch"
-VER="2.4.1"
+VER="2.5.0"
 ICON="AppIcon.icns"
 
 if [ ! -x "$VENV/bin/python" ]; then
@@ -119,7 +119,7 @@ fi
 
 # 模块必须能真正 import 再打 (含新加的 dptouch_edid) —— 打完了才炸就太晚了
 echo "==> import 检查 (打之前先能导入)"
-"$VENV/bin/python" - <<'PYEOF'
+"$VENV/bin/python" - "$VER" <<'PYEOF'
 import sys
 sys.path.insert(0, "src")
 import dptouch, dptouch_edid, dptouch_calibration, dptouch_engine, dptouch_display, dptouch_window
@@ -130,6 +130,8 @@ import dptouch_edid as ED
 from pathlib import Path
 from itertools import product
 import dptouch_host
+if dptouch.APP_VERSION != sys.argv[1]:
+    sys.exit("!! App 版本号与打包版本不一致，请核对 src/dptouch.py 和 build_app.sh")
 for family in dptouch_host.FAMILIES:
     for state in product((False, True), repeat=3):
         for name in dptouch_workbench._layers(family, *state):

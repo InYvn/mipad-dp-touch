@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 from unittest.mock import Mock,patch
 
-from selftest_settings_studio import A,DP,W,Host,draw
+from selftest_settings_studio import A,D,DP,W,Host,draw
 from selftest_scale_compare import TARGET,OPTIONS,mode
 import dptouch_scale_ui as UI
 from preview_extensions_ui import click,validate_buttons
@@ -16,7 +16,7 @@ def exercise(style,folder):
     app._sync_display = Mock()
     app.apply_display_index = Mock()
     app.screens[1].update(TARGET)
-    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app,"Mipad DP Touch","2.4.1")
+    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app,"Mipad DP Touch",D.APP_VERSION)
     w._last_st,w._disp_wh,w.page = app.st,(1704,1136),"display"
     w._relayout(animate=False)
     w._refresh(app.st,True)

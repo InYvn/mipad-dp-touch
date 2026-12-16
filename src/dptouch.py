@@ -82,7 +82,7 @@ import dptouch_window as UI
 import hid_bridge as HB
 
 APP_NAME = "Mipad DP Touch"
-APP_VERSION = "2.4.1"          # 发版时改这里 + build_app.sh 的 VER (两处要一致)
+APP_VERSION = "2.5.0"
 
 
 def _sync_system_appearance(mode=None):

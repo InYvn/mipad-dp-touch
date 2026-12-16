@@ -2,6 +2,7 @@
 """Build the independent local-preview ZIPs. App bundles carry only the catalog."""
 from pathlib import Path
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -30,6 +31,11 @@ def package(pid):
         files[entry + "/" + path.name] = path.read_bytes()
     if entry + "/__init__.py" not in files:
         raise ValueError("missing entry " + pid)
+    initializer = ast.parse(files[entry + "/__init__.py"])
+    versions = [node.value for node in initializer.body if isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets)]
+    if len(versions) != 1 or ast.literal_eval(versions[0]) != data["version"]:
+        raise ValueError("VERSION and plugin.json disagree in " + pid)
     if pid == "touchstage":
         files[entry + "/practice.pdf"] = (folder / entry / "practice.pdf").read_bytes()
     if pid == "touchproof":
@@ -70,7 +76,7 @@ def catalog(items):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true", help="Update host version and SHA-256 pins")
+    parser.add_argument("--refresh", action="store_true", help="Refresh the App catalog from each plugin's own version and SHA-256")
     parser.add_argument("--output", type=Path, default=ROOT / "build" / "dp-plugins")
     args = parser.parse_args()
     items = builds()

@@ -123,7 +123,7 @@ def example(c,out,style):
             fn(None)
             assert not c.timeline and not c.editor.string() and not c.report_text
     host._quitting = True
-    UI.open_panel(host,"2.4.1")
+    UI.open_panel(host,D.APP_VERSION)
     assert not c.timeline and not c.win.isVisible()
 
 

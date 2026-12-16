@@ -109,8 +109,9 @@ getprop() { if [ -e booting ]; then echo 0; else echo 1; fi; }
 act_module_current() {
  [ ! -e disable ] && [ ! -e remove ] && [ ! -e update ] && [ ! -e staged ]
 }
-pen_split_profile_check() { [ "$CASE" != legacy ]; }
-profile_check() { return 0; }
+pen_split_profile_check() { case "$CASE" in legacy|legacy_plugged|unsupported) return 1;; esac; return 0; }
+profile_check() { [ "$CASE" != unsupported ]; }
+diag_fail() { trace unsupported; }
 sha256sum() { return 0; }
 run_locked() { trace "svid:$1"; }
 interposer_reconcile() { trace legacy; }
@@ -118,7 +119,7 @@ act_preflight() { [ "$CASE" != rejected ]; }
 act_disconnected() { [ ! -e typec/port0-partner ] && [ ! -e cleaning ]; }
 act_mode_ready() { [ "$CASE" = active ] || [ "$CASE" = prepared ]; }
 act_loaded() { [ "$CASE" = active ]; }
-act_snapshot() { echo stopped; }
+act_snapshot() { [ ! -e starting ] || return 1; echo stopped; }
 with_activation_lock() (
  [ ! -e locked ] || exit 91
  touch locked
@@ -134,6 +135,7 @@ activate() {
 sleep() {
  [ ! -e locked ] || exit 93
  if [ -e booting ]; then rm booting; trace booted; return 0; fi
+ if [ -e starting ] && [ "$CASE" = starting ]; then rm starting; trace settled; return 0; fi
  if [ -e typec/port0-partner ]; then
   trace waiting
   rm typec/port0-partner
@@ -151,12 +153,13 @@ case "$CASE" in
  ink) echo ink > "$STATE/pen-mode";;
  invalid) echo unknown > "$STATE/pen-mode";;
  active|prepared|upgrade) echo split > "$STATE/pen-mode";;
- boot) touch booting;;
+ boot|boot_cable) touch booting;;
+ starting|unknown_hal) touch starting;;
  pending) touch update;;
  dirty) touch cleaning;;
 esac
 case "$CASE" in
- cable|disable|remove|update|staged|off|replaced|manual|cleanup|active) touch typec/port0-partner;;
+ cable|boot_cable|disable|remove|update|staged|off|replaced|manual|cleanup|active|legacy_plugged) touch typec/port0-partner;;
 esac
 rc=0
 auto_start || rc=$?
@@ -192,17 +195,23 @@ class AutoActivationTests(unittest.TestCase):
                              result.stdout + result.stderr)
             if message:
                 self.assertIn(message, result.stdout)
-            self.assertEqual((root / 'state/auto-error').exists(), case in ('invalid', 'failure', 'dirty'))
+            self.assertEqual((root / 'state/auto-error').exists(),
+                             case in ('invalid', 'failure', 'dirty', 'unknown_hal'))
 
     def test_first_install_and_upgrade(self):
         for case in ('fresh', 'upgrade'):
             self.run_case(case, ['activate:split'], message='已准备')
         self.run_case('boot', ['booted', 'activate:split'])
+        self.run_case('boot_cable', ['booted', 'waiting', 'activate:split'])
 
     def test_unplug_and_cleanup(self):
         self.run_case('cable', ['waiting', 'activate:split'], message='已安排自动启用')
         self.run_case('cleanup', ['waiting', 'cleaned', 'activate:split'])
         self.run_case('dirty', [])
+
+    def test_wait_for_factory_startup_but_never_modify_an_unknown_service(self):
+        self.run_case('starting', ['settled', 'activate:split'])
+        self.run_case('unknown_hal', [])
 
     def test_manual_preference_is_read_again_after_waiting(self):
         self.run_case('compat', ['activate:compat'])
@@ -225,6 +234,8 @@ class AutoActivationTests(unittest.TestCase):
 
     def test_previous_firmware_retains_compatibility_path(self):
         self.run_case('legacy', ['svid:apply', 'legacy'])
+        self.run_case('legacy_plugged', ['waiting', 'svid:apply', 'legacy'])
+        self.run_case('unsupported', ['unsupported'], 1, '已保留系统原状')
 
 
 if __name__ == '__main__':

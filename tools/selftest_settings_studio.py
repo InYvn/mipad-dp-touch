@@ -92,7 +92,7 @@ class SettingsStudio(unittest.TestCase):
                         patch.object(DP, "current", lambda did: self.app._disp_modes[1])):
             fixture.start()
             self.addCleanup(fixture.stop)
-        self.w = W.SettingsWindow.alloc().initWithApp_appName_version_(self.app, "Mipad DP Touch", "2.4.1")
+        self.w = W.SettingsWindow.alloc().initWithApp_appName_version_(self.app, "Mipad DP Touch", D.APP_VERSION)
         self.w._last_st = self.app.st
         self.w._disp_wh = (1704, 1136)
         self.addCleanup(self.w.win.orderOut_, None)

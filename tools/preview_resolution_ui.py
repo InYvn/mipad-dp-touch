@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 
-from selftest_settings_studio import A,DP,Host,W,draw
+from selftest_settings_studio import A,D,DP,Host,W,draw
 from selftest_resolution import setup_quartz, M, PANEL, OPTIONS, mode
 from preview_extensions_ui import click
 import dptouch_resolution_ui as UI
@@ -19,7 +19,7 @@ def exercise(style,folder):
     app.apply_display_index = Mock()
     app.screens[1].update(PANEL)
     session = app.mirror_preview
-    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app,"Mipad DP Touch","2.4.1")
+    w = W.SettingsWindow.alloc().initWithApp_appName_version_(app,"Mipad DP Touch",D.APP_VERSION)
     w._last_st,w._disp_wh,w.page = app.st,(1704,1136),"display"
     w._relayout(animate=False)
     w._refresh(app.st,True)

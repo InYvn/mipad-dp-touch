@@ -12,7 +12,12 @@ auto_legacy() {
  local rc=0
  auto_current && ! pen_split_profile_check &&
  (cd "$MODDIR" && sha256sum -c files.sha256 >/dev/null) || return 1
- profile_check || diag_fail
+ profile_check || {
+  diag_fail
+  act_msg '未匹配已验证的平板和固件，已保留系统原状。'
+  return 1
+ }
+ act_disconnected || return 75
  run_locked apply || return 1
  interposer_reconcile || rc=$?
  case "$rc" in
@@ -33,14 +38,19 @@ auto_remember_error() {
 
 auto_timeout() {
  auto_current && act_preflight || return 1
- auto_remember_error '未确认 USB-C 已断开或 DP-in 已清理，请检查连接后手动重试。'
+ auto_remember_error '未确认 USB-C 断开或 DP-in 服务就绪。请先检查连接和固件。'
 }
 
-# Return 75 only for a cable or pending gadget cleanup. All other failures
-# end this attempt. Never retry a failed transaction behind the user's back.
+# Retry only before a transaction, while the cable, gadget or factory
+# service is still settling. Do not retry any failed switch or rollback.
 auto_try() {
  local mode=split ACT_MESSAGE=
- auto_current && act_preflight || return 1
+ auto_current || return 1
+ if ! pen_split_profile_check; then
+  auto_legacy
+  return $?
+ fi
+ act_preflight || return 1
  rm -f "$STATE/auto-error" || return 1
  if [ -s "$STATE/pen-mode" ]; then
   mode=$(cat "$STATE/pen-mode") || return 1
@@ -54,6 +64,7 @@ auto_try() {
   if [ "$(act_snapshot)" = stopped ]; then act_msg '已准备，请接回 Mac。'; return 0; fi
  fi
  act_disconnected || return 75
+ act_snapshot >/dev/null || return 75
  if activate "$mode"; then return 0; fi
  auto_remember_error "${ACT_MESSAGE:-请检查模块状态。}"
  return 1
@@ -85,7 +96,7 @@ auto_wait() {
  done
 }
 
-auto_start() {
+auto_after_boot() {
  local rc=0 n=0
  while [ "$(getprop sys.boot_completed)" != 1 ]; do
   auto_current && [ "$n" -lt 120 ] || return 1
@@ -93,14 +104,29 @@ auto_start() {
   sleep 1
  done
  auto_current || return 0
- if ! pen_split_profile_check; then
-  with_activation_lock auto_legacy
-  return
- fi
  with_activation_lock auto_try || rc=$?
  [ "$rc" = 75 ] || return "$rc"
- act_msg '已安排自动启用。请拔掉 USB-C 线，待准备完成后再接回 Mac。'
+ if [ -e "$ACT_TYPEC/port0-partner" ]; then
+  act_msg '已安排自动启用。当前连接保持不变，拔线后将自动切换。'
+ else
+  act_msg '正在等待 DP-in 服务就绪，随后自动启用。'
+ fi
  # KernelSU hot install waits for its script. Do not block the installer
  # or hold its output pipe open while the cable remains connected.
- auto_wait </dev/null >/dev/null 2>&1 &
+ if [ "${1:-}" = detached ]; then
+  auto_wait
+ else
+  auto_wait </dev/null >/dev/null 2>&1 &
+ fi
+}
+
+auto_start() {
+ # An installer can run before boot completion. Never spend the hot-install
+ # script's 30 s budget waiting for Android to finish booting.
+ if [ "$(getprop sys.boot_completed)" != 1 ]; then
+  act_msg '正在等待系统启动完成，随后自动启用。'
+  auto_after_boot detached </dev/null >/dev/null 2>&1 &
+  return 0
+ fi
+ auto_after_boot
 }

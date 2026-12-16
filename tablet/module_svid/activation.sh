@@ -49,29 +49,46 @@ act_auto_running() (
 )
 
 act_status() {
- local previous reason
- act_preflight || return 1
- if act_auto_running; then
-  act_msg '正在自动启用。请拔掉 USB-C 线，等待所选模式准备完成后再接回 Mac。'
+ local previous reason ACT_LEGACY=0
+ if act_module_current && act_auto_running; then
+  if [ -e "$ACT_TYPEC/port0-partner" ]; then
+   act_msg '正在自动启用。当前连接保持不变，拔线后会自动切换。'
+  else
+   act_msg '正在自动启用，请稍候，准备完成后即可接回 Mac。'
+  fi
+  return 0
+ fi
+ act_preflight status || return 1
+ if [ "$ACT_LEGACY" = 1 ]; then
+  if owned && [ -n "$(act_mount_root "$HAL")" ] && [ -n "$(act_mount_root "$DSO_TARGET")" ] &&
+     _i_ours "$DSO_TARGET" "$DSO"; then
+   case "$(interposer_hal_state)" in
+    active:*) act_msg '此固件使用兼容模式，模块已加载。';;
+    stopped) act_msg '此固件使用兼容模式，已准备，请接回 Mac。';;
+    *) act_msg '此固件使用兼容模式，尚未确认加载。';;
+   esac
+  else
+   act_msg '此固件仅支持兼容模式，未确认模块已加载。'
+  fi
  elif act_loaded ink && act_mode_ready ink; then
   act_msg '笔优先双接口已加载。笔靠近时拦截新增触点，移开笔并抬手后恢复。'
  elif act_prepared ink; then
   act_msg '笔优先双接口已准备，请接回 Mac。'
  elif act_loaded split && act_mode_ready split; then
-  act_msg '当前版本的双接口模块已加载，请在 Mac 验证接口和功能键。'
+  act_msg '当前版本的双接口模块已加载。'
  elif act_prepared split; then
   act_msg '双接口已准备，请接回 Mac。'
  elif act_prepared compat; then
   act_msg '兼容模式已准备，请接回 Mac。'
  elif act_loaded compat && act_mode_ready compat; then
-  act_msg '兼容模块已加载；可以拔线后启用双接口。'
+  act_msg '兼容模式已加载。单按 F1–F6 需要普通双接口或笔优先模式。'
  elif [ -n "${STATE:-}" ] && [ -f "$STATE/auto-error" ] && [ ! -L "$STATE/auto-error" ] &&
       IFS= read -r reason < "$STATE/auto-error"; then
   act_msg "自动启用未完成。$reason"
  elif previous=$(act_upgrade_from); then
-  act_msg "新包已安装，仍挂载旧版 ${previous}。自动启用未完成时，可拔线后手动启用双接口。"
+  act_msg "新包已安装，仍挂载旧版 ${previous}。请保持拔线并查看安装结果。"
  else
-  act_msg '未确认模块已加载；拔线后可选择模式。'
+  act_msg '未确认模块已加载。请检查安装结果和 USB-C 连接。'
  fi
 }
 
@@ -83,11 +100,15 @@ act_module_current() {
 
 act_preflight() {
  act_module_current || {
-  act_msg '请确认模块已启用，新包已切进当前模块目录；若仍待更新，先按现有方式热重启。'; return 1;
+  act_msg '模块尚未生效。若管理器显示「待更新」，请拔线后按原方式热重启。'; return 1;
  }
  [ "$(id -u)" = 0 ] && [ "$(id -Z)" = u:r:ksu:s0 ] &&
  [ "$(getenforce)" = Enforcing ] && [ "$(getprop sys.boot_completed)" = 1 ] &&
- global_check && pen_split_profile_check || { act_msg '系统环境或固件不匹配，未修改。'; return 1; }
+ global_check || { act_msg '系统环境未就绪，未修改。'; return 1; }
+ if ! pen_split_profile_check; then
+  [ "${1:-}" = status ] && profile_check || { act_msg '固件不匹配，未修改。'; return 1; }
+  ACT_LEGACY=1
+ fi
  [ -x "$PATCH" ] && (cd "$MODDIR" && sha256sum -c files.sha256 >/dev/null) || {
   act_msg '模块文件校验未通过，未修改。'; return 1;
  }
@@ -371,9 +392,9 @@ activate() {
  case "$mode" in split|ink|compat) ;; *) return 64;; esac
  act_preflight || return 1
  if act_loaded "$mode" && act_mode_ready "$mode"; then
-  act_msg '已加载请求的模块；接口与触控请在 Mac 上确认。'; return 0
+  act_msg '所选模式已加载。'; return 0
  fi
- act_disconnected || { act_msg '请拔掉平板 USB‑C 线；如果已拔线，等待 DP‑in 退出后再试。未修改。'; return 1; }
+ act_disconnected || { act_msg '请拔掉平板 USB‑C 线，等 DP‑in 退出后再试。当前模式未变。'; return 1; }
  if act_prepared "$mode"; then act_msg '已准备，请接回 Mac。'; return 0; fi
  previous=$(act_snapshot) || { act_msg '无法确认 DP‑in 服务状态，未修改。'; return 1; }
  trap act_interrupted HUP INT TERM
@@ -384,7 +405,7 @@ activate() {
  fi
  if act_install "$mode" && act_disconnected && act_save_mode "$mode"; then
   ACT_COMMITTED=1
-  act_cleanup; act_msg '已准备，请接回 Mac。此时尚未确认已加载。'; return 0
+  act_cleanup; act_msg '已准备，请接回 Mac 并进入 DP-in。'; return 0
  fi
  if act_restore; then
   act_msg "切换失败（${ACT_STEP}），已恢复本轮改动前的覆盖。可接回 Mac 检查。"

@@ -128,6 +128,44 @@ fi
 
 
 class ActivationTests(unittest.TestCase):
+    def test_read_only_status_during_startup_and_on_legacy_firmware(self):
+        script = r'''
+set -eu
+. "$1/activation.sh"
+MODDIR=$1; ACT_TYPEC=$2; STATE=$2; PATCH=$1/bin/hal-patch
+HAL=hal; DSO_TARGET=target; DSO=compat
+act_module_current() { [ "$CASE" != staged ]; }
+act_auto_running() { case "$CASE" in boot|cable) return 0;; *) return 1;; esac; }
+id() { if [ "$1" = -u ]; then echo 0; else echo u:r:ksu:s0; fi; }
+getenforce() { echo Enforcing; }
+getprop() { echo 1; }
+global_check() { return 0; }
+pen_split_profile_check() { return 1; }
+profile_check() { [ "$CASE" != unknown ]; }
+sha256sum() { return 0; }
+entry() { echo 42; }
+owned() { return 0; }
+act_mount_root() { echo "ours/$1"; }
+_i_ours() { [ "$CASE" != other ]; }
+interposer_hal_state() { echo "$CASE"; }
+act_status
+'''
+        for case, code, message in (
+            ('boot', 0, '正在自动启用，请稍候'), ('cable', 0, '拔线后会自动切换'),
+            ('staged', 1, '待更新'), ('unknown', 1, '固件不匹配'),
+            ('stopped', 0, '兼容模式，已准备'), ('active:12', 0, '兼容模式，模块已加载'),
+            ('pending:12', 0, '尚未确认加载'), ('other', 0, '未确认模块已加载'),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                if case == 'cable':
+                    (Path(folder) / 'port0-partner').touch()
+                before = list(Path(folder).iterdir())
+                result = subprocess.run(['/bin/sh', '-c', script, 'test', str(HERE / 'module_svid'), folder],
+                                        env=dict(os.environ, CASE=case), capture_output=True, text=True, timeout=3)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+                self.assertEqual(list(Path(folder).iterdir()), before)
+
     def check(self, case, mode, success, ops, msg=None):
         env = dict(os.environ, CASE=case, MODE=mode)
         result = subprocess.run(['/bin/sh', '-c', HARNESS, 'test',

@@ -6,7 +6,7 @@ const actions = {
   compat: document.getElementById('compat'),
   status: document.getElementById('status-button'),
 };
-// A cached test4 page may not have the ink button yet.
+// A cached page may not have the ink button yet.
 const inkButton = document.getElementById('ink');
 if (inkButton) actions.ink = inkButton;
 const mod = '/data/adb/modules/mipad_dptouch_fullsplit_local';
@@ -17,6 +17,7 @@ const verbs = Object.freeze({ split: 'split', ink: 'ink', compat: 'compat', stat
 let busy = false;
 let request = 0;
 let waiting = false;
+let readyPolls = 0;
 
 function run(mode) {
   if (busy || !Object.hasOwn(verbs, mode)) return;
@@ -35,16 +36,21 @@ function run(mode) {
       const match = result.match(/^__MIPAD__(\d+):([A-Za-z0-9+/=]*)\s*$/);
       if (!match) throw new Error('missing exit status');
       const output = new TextDecoder().decode(Uint8Array.from(atob(match[2]), c => c.charCodeAt(0))).trim();
-      statusBox.textContent = output || (match[1] === '0' ? '操作结束，请检查状态。' : '操作未完成；请确认 KernelSU 授权和模块状态。');
-      // Only refresh a pending status. Never repeat an action or an error.
-      if (mode === 'status' && match[1] === '0' && output.includes('正在自动启用')) {
+      const message = output.replace(/^Mipad DP Touch：/, '') ||
+        (match[1] === '0' ? '操作完成。' : '操作未完成，请确认 KernelSU 授权和模块状态。');
+      if (statusBox.textContent !== message) statusBox.textContent = message;
+      // Observe a waiting install and the first reconnect. Only ever repeat
+      // read-only status, never a mode change or a failed transaction.
+      const preparing = message.includes('正在自动启用');
+      if (!refresh || preparing) readyPolls = 0;
+      if (match[1] === '0' && (preparing || (message.includes('已准备') && readyPolls++ < 30))) {
         waiting = true;
         setTimeout(() => {
           if (id === request && !document.hidden) run('status');
         }, 2000);
       }
     } catch {
-      statusBox.textContent = '未能确认结果。请不要整机重启，先点击「检查状态」。';
+      statusBox.textContent = '未能确认结果。请不要整机重启，可稍后刷新状态。';
     } finally {
       busy = false;
       for (const button of Object.values(actions)) button.disabled = false;

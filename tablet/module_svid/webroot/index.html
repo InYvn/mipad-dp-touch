@@ -6,28 +6,60 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Mipad DP Touch</title>
 <style>
-:root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
-body { margin: 0; background: Canvas; color: CanvasText; }
-main { max-width: 36rem; margin: auto; padding: 24px; }
-h1 { margin: 0; font-size: 1.5rem; }
-p { line-height: 1.65; }
-button { font: inherit; min-height: 46px; padding: .55rem .9rem; border-radius: .65rem; }
-.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
-#status { margin: 18px 0; padding: 12px; min-height: 3rem; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid GrayText; border-radius: .65rem; }
+:root { color-scheme: light dark; font: 16px/1.6 system-ui,sans-serif;
+  --bg: #f7f7f9; --surface: #fff; --ink: #222226; --muted: #55565f; --line: #dedfe4; --accent: #b33917; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151518; --surface: #202024; --ink: #fcfcfd; --muted: #c0c0ca; --line: #42424b; --accent: #ff9d78; }
+}
+body { margin: 0; background: var(--bg); color: var(--ink); }
+main { max-width: 36rem; margin: auto; padding: 28px clamp(16px, 5vw, 32px); }
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.6rem; letter-spacing: -.03em; }
+h2, summary { font-size: 1rem; font-weight: 650; }
+header { display: flex; gap: .75rem; align-items: center; }
+header svg { color: var(--accent); flex: none; }
+p { margin-top: .65rem; color: var(--muted); font-size: .92rem; }
+section, details { border: 1px solid var(--line); border-radius: 1rem; background: var(--surface);
+  margin: 1.2rem 0; padding: 1rem 1.15rem; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+button, summary { cursor: pointer; }
+button { font: inherit; font-size: .94rem; min-height: 44px; color: var(--accent);
+  background: var(--bg); border: 1px solid var(--line); padding: .5rem .75rem; border-radius: .7rem; }
+button:disabled { opacity: .55; cursor: default; }
+#status-button { border: 0; padding: 0 .25rem; background: transparent; }
+#status { margin-top: .5rem; min-height: 3rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+summary { padding: .6rem 0; }
+.actions { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1rem 0 .6rem; }
+.actions button { flex: 1 0 auto; }
 </style>
 <script src="ui.js" defer></script>
 </head>
 <body><main>
+<header>
+<svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="2" y="6" width="30" height="23" rx="4"/><path d="M14 25h6M22 15l8-8"/><circle cx="17" cy="18" r="3.2"/></svg>
 <h1>Mipad DP Touch</h1>
-<p>模块文件生效后会自动启用。首次默认双接口，升级保留上次选择。若仍待更新，请按原方式热重启，不要整机重启。</p>
-<p>请拔掉 USB-C 线，等显示「已准备」后再接回 Mac。进入 DP-in 后可点「检查状态」。下方按钮仅用于手动切换或重试。</p>
-<div id="status" role="status" aria-live="polite">正在检查模块状态…</div>
-<div class="actions">
-<button id="split" type="button" disabled>启用双接口</button>
-<button id="ink" type="button" disabled>启用笔优先</button>
-<button id="compat" type="button" disabled>恢复兼容模式</button>
-<button id="status-button" type="button" disabled>检查状态</button>
+</header>
+<p>让小米平板 9 Pro Max 成为 Mac 的触控副屏，支持压感笔、悬浮键盘和触控板。</p>
+<section aria-labelledby="state-title">
+<div class="row">
+<h2 id="state-title">模块状态</h2>
+<button id="status-button" type="button" disabled>刷新</button>
 </div>
-<p><strong>笔优先</strong>适合写字或画画。笔靠近屏幕时，已有手势可以继续，新触点会被忽略。请先移开笔并抬手，再用手指缩放。此设置对所有应用生效。选择「启用双接口」即可恢复普通触控。</p>
+<div id="status" role="status" aria-live="polite">正在检查模块状态…</div>
+</section>
+<h2>连接 Mac</h2>
+<p>首次安装自动启用普通双接口，升级沿用上次选择。准备好后，用全功能 USB-C 线连接 Mac，打开平板的 DP-in 即可。</p>
+<p>只有管理器显示「待更新」时，才需要拔线后按原方式热重启。不要整机重启。</p>
+<details>
+<summary>切换触控模式（可选）</summary>
+<p>日常使用保留普通双接口即可。切换前请先拔线，准备好后再接回。</p>
+<div class="actions">
+<button id="split" type="button" disabled>普通双接口</button>
+<button id="ink" type="button" disabled>笔优先</button>
+<button id="compat" type="button" disabled>兼容模式</button>
+</div>
+<p><strong>笔优先</strong>适合写字和绘画。笔先靠近屏幕，再放下手掌。已有手势可以继续，新触点会被忽略。移开笔并抬手后即可恢复缩放。此设置对所有应用生效。</p>
+<p><strong>兼容模式</strong>用于排查触控问题。单按 F1–F6 请使用普通双接口或笔优先。</p>
+</details>
 </main></body>
 </html>

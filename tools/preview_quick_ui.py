@@ -62,7 +62,7 @@ def check(out):
             patch.object(UI.PLUG,"installed",lambda pid="touchkeys",**kw:installed.get(pid)), \
             patch.object(D,"save_cfg",return_value=True) as save:
         win = app.win = W.SettingsWindow.alloc().initWithApp_appName_version_(
-            app,"Mipad DP Touch","2.4.1")
+            app,"Mipad DP Touch",D.APP_VERSION)
         win.show = show = Mock(return_value=True)
         win.toast = toast = Mock()
         win._last_st = app.st

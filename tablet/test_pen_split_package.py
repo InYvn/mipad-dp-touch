@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,7 +14,7 @@ def check_installer(root):
     script = r'''
 rm() { :; }  # Do not touch the host's /data/adb.
 set_perm_recursive() { :; }
-set_perm() { :; }
+set_perm() { printf 'perm=%s %s\n' "${1##*/}" "$4"; }
 ui_print() { printf '%s\n' "$*"; }
 getprop() { printf 'unexpected install-time getprop: %s\n' "$*" >&2; return 1; }
 sha256sum() { printf 'unexpected install-time sha256sum\n' >&2; return 1; }
@@ -21,19 +22,42 @@ sha256sum() { printf 'unexpected install-time sha256sum\n' >&2; return 1; }
 printf 'hot_install=%s\n' "${MODULE_HOT_INSTALL_REQUEST:-false}"
 printf 'hot_run=%s\n' "${MODULE_HOT_RUN_SCRIPT:-none}"
 '''
-    for hot in ('false', 'true'):
-        env = dict(os.environ, MODPATH=str(root), KSU_HAS_HOT_INSTALL=hot)
+    for hot in (None, 'false', 'true'):
+        env = dict(os.environ, MODPATH=str(root))
+        env.pop('KSU_HAS_HOT_INSTALL', None)
+        if hot is not None:
+            env['KSU_HAS_HOT_INSTALL'] = hot
         env.pop('MODULE_HOT_INSTALL_REQUEST', None)
         env.pop('MODULE_HOT_RUN_SCRIPT', None)
         result = subprocess.run(['/bin/sh', '-c', script], env=env,
                                 capture_output=True, text=True, check=True, timeout=5)
         if result.stderr or '未审计' in result.stdout:
             raise AssertionError('Installer consulted the device profile:\n' + result.stdout + result.stderr)
-        if f'hot_install={hot}' not in result.stdout.splitlines():
-            raise AssertionError('Installer changed the hot install request:\n' + result.stdout)
-        script_name = 'service.sh' if hot == 'true' else 'none'
-        if f'hot_run={script_name}' not in result.stdout.splitlines():
-            raise AssertionError('Incorrect live install entry point:\n' + result.stdout)
+        expected = {'hot_install=true', 'hot_run=service.sh',
+                    'perm=service.sh 0755', 'perm=action.sh 0755',
+                    'perm=uninstall.sh 0755', 'perm=hal-patch 0755'}
+        if not expected.issubset(result.stdout.splitlines()) or '无需打开模块页' not in result.stdout:
+            raise AssertionError('Missing live activation request or executable:\n' + result.stdout)
+        if ('已请求热安装' in result.stdout) != (hot == 'true'):
+            raise AssertionError('Do not promise hot installation on legacy managers')
+
+
+def check_action(root):
+    # Do not enter the Android-specific namespace setup on the build host.
+    script = (root / 'action.sh').read_text()
+    dispatch = script[script.index('\ncase "${1:'):]
+    hooks = r'''
+set -eu
+act_status() { echo status; }
+with_activation_lock() { printf '%s %s\n' "$1" "$2"; }
+'''
+    for argv, code, expected in (([], 0, 'status'), (['status'], 0, 'status'),
+                                 (['ink'], 0, 'activate ink'), (['split'], 0, 'activate split'),
+                                 (['compat'], 0, 'activate compat'), (['other'], 64, '')):
+        result = subprocess.run(['/bin/sh', '-c', hooks + dispatch, 'test', *argv],
+                                capture_output=True, text=True, timeout=3)
+        if result.returncode != code or result.stdout.strip() != expected:
+            raise AssertionError('Unexpected manager action: ' + repr(argv) + result.stdout + result.stderr)
 
 
 def check(package):
@@ -44,7 +68,19 @@ def check(package):
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(package) as archive:
         root = Path(tmp)
         archive.extractall(root)
+        props = dict(line.split('=', 1) for line in (root / 'module.prop').read_text().splitlines())
+        if props['id'] != 'mipad_dptouch_fullsplit_local':
+            raise AssertionError('Existing installations must be upgradable in place')
+        if re.fullmatch(r'\d+\.\d+\.\d+', props['version']):
+            major, minor, patch = map(int, props['version'].split('.'))
+            if int(props['versionCode']) != major*10000 + minor*100 + patch:
+                raise AssertionError('Version code must follow the release version')
+        desc = props['description']
+        if (not all(word in desc for word in ('DP-in', 'Mac', '触控', '笔', '悬浮键盘')) or
+                re.search(r'test\d|\d+\.\d+\.\d+|热重启|待更新|上次选择|拔线', desc)):
+            raise AssertionError('The module summary must describe the product, not an update')
         check_installer(root)
+        check_action(root)
         (root / 'customize.sh').unlink()
         subprocess.run([*command, '-c', 'files.sha256'], cwd=root, check=True)
         manifest = (root / 'files.sha256').read_text(encoding='ascii').splitlines()

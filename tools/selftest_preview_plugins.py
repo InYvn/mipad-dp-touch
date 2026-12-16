@@ -17,7 +17,7 @@ import dptouch_extensions as X
 import package_dp_plugins as B
 
 PID = "dpfixture"
-HOST = "2.4.1"
+HOST = "2.5.0"
 
 
 class PreviewTests(unittest.TestCase):
@@ -73,10 +73,12 @@ class PreviewTests(unittest.TestCase):
         suffix = "Mipad DP Touch.app/Contents/MacOS/MipadDPTouch"
         with patch.object(sys, "frozen", True, create=True), patch.object(Path, "is_file") as read:
             for name in ("Mipad-DP-Touch-Preview-abcdef1", "Mipad-DP-Touch-Preview-abcdef1 2",
+                         "Mipad-DP-Touch-Preview-2.5.0-abcdef1", "Mipad-DP-Touch-Preview-2.5.0-abcdef1 (2)",
                          "Mipad-DP-Touch-Preview-abcdef1 (2)", "Mipad-DP-Touch-Preview-" + "7"*40):
                 with patch.object(sys, "executable", str(self.root / name / suffix)):
                     self.assertEqual(X.companion_dir(self.app), self.root / name / "Plugins")
             for folder in ("Applications", "Downloads", "Mipad-DP-Touch-Preview-abcdef",
+                           "Mipad-DP-Touch-Preview-2.5.0", "Mipad-DP-Touch-Preview-2-5-0-abcdef1",
                            "Mipad-DP-Touch-Preview-abcdefg", "Mipad-DP-Touch-Preview-abcdef1.old"):
                 with patch.object(sys, "executable", str(self.root / folder / suffix)):
                     self.assertIsNone(X.companion_dir(self.app))
@@ -346,6 +348,23 @@ class PreviewTests(unittest.TestCase):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_plugin_version_is_independent_of_host_and_matches_entry(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(B, "SOURCE", Path(tmp)):
+            root = Path(tmp) / PID
+            entry = root / (PID + "_plugin")
+            entry.mkdir(parents=True)
+            manifest = dict.fromkeys(B.FIELDS, "fixture")
+            manifest.update(id=PID, api=1, entry=entry.name, version="0.3.7", min_host="2.4.1")
+            (root / "plugin.json").write_text(json.dumps(manifest))
+            source = entry / "__init__.py"
+            source.write_text("VERSION = '0.3.7'\n")
+            item, _ = B.package(PID)
+            self.assertEqual(item["asset"], PID + "-plugin-0.3.7.zip")
+            self.assertEqual(item["min_host"], "2.4.1")
+            source.write_text("VERSION = '2.5.0'\n")
+            with self.assertRaisesRegex(ValueError, "VERSION and plugin.json"):
+                B.package(PID)
+
     def test_gallery_entries_fit_offscreen_preview(self):
         import plugin_icons
         for meta in P.PREVIEWS:
