@@ -66,8 +66,11 @@ class Timer:
         self.seconds = 0
         self.started = self.now() if self.running else None
 
+    def elapsed(self):
+        return self.seconds + (max(0, self.now()-self.started) if self.running else 0)
+
     def label(self):
-        seconds = self.seconds + (max(0, self.now()-self.started) if self.running else 0)
+        seconds = self.elapsed()
         minutes, seconds = divmod(int(seconds),60)
         hours, minutes = divmod(minutes,60)
         prefix = f"{hours}:" if hours else ""

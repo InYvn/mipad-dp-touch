@@ -25,6 +25,7 @@ ACTIONS = {
     "pages": ("跳至页面", "ghost"), "marked": ("批注索引", "plain"),
     "blank": ("暂黑", "plain"), "hold": ("定格", "plain"),
     "time": ("开始计时", "plain"), "reset": ("归零", "ghost"),
+    "pace": ("复盘", "plain"),
     "focus": ("局部精写", "plain"),
     "hands": ("双指控页", "plain"),
     "smaller": ("−", "plain"), "larger": ("＋", "plain"),
@@ -63,7 +64,8 @@ def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None,steps=False):
                  prev=(mid,round(sh/2)+1,(mw-6)//2,32),
                  next=(mid+(mw-6)//2+6,round(sh/2)+1,(mw-6)//2,32),
                  blank=(mid,24,mw,32),
-                 time=(last,round(sh/2)+1,rw,32), reset=(last,24,rw,32))
+                 time=(last,round(sh/2)+1,rw,32), reset=(last,24,(rw-6)//2,32),
+                 pace=(last+(rw-6)//2+6,24,(rw-6)//2,32))
     else:
         sw = max(206,min(278,round(w*.221)))
         sx = w-16-sw
@@ -78,7 +80,8 @@ def layout(w,h,zoom=False,*,mode="pdf",live=False,note_sizes=None,steps=False):
         r.update(pages=(ax,ty-44,aw,38),
                  prev=(ax,ty-87,(aw-6)//2,38),
                  next=(ax+(aw-6)//2+6,ty-87,(aw-6)//2,38),
-                 blank=(ax,31,aw,40), time=(ax,86,aw-54,36), reset=(ax+aw-50,86,50,36))
+                 blank=(ax,31,aw,40), time=(ax,86,aw-102,36),
+                 reset=(ax+aw-100,86,46,36),pace=(ax+aw-52,86,52,36))
         text["timer"] = (ax,125,aw,40)
         text["hint"] = (ax,173,aw,32) if ty-87 > 212 else None
         if ty-87 > 262:
@@ -181,7 +184,11 @@ class MDPStageWorkspace(A.NSView):
             C.box(C.R(*g["thumb"]),8,C.rgb(0x8D8FA8,.09))
             C.symbol("plus.rectangle" if ctl.can_append() else "checkmark.circle",
                      C.R(*g["thumb"]),28,quiet)
-        C.text(ctl.clock.label(),C.R(*text["timer"]),24,bold=True,mono=True,align="center")
+        value,warning = ctl.pace.display(ctl.clock.elapsed())
+        color = (A.NSColor.systemRedColor() if warning=="late" else
+                 A.NSColor.systemOrangeColor() if warning=="soon" else None)
+        C.text(value,C.R(*text["timer"]),18 if len(value)>8 else 22 if ctl.pace.minutes else 24,
+               color=color,bold=True,mono=True,align="center")
         if text["hint"]:
             tip = (("双指移动  ·  捏合缩小" if ctl.focus.active else "双指翻页  ·  张开放大")
                    if ctl.hands.active else "← → 分步    翻页键换页" if ctl.cues.active else

@@ -15,12 +15,14 @@ from . import focus as F
 from . import notebook as N
 from . import notes as Notes
 from . import session as S
+from . import pace as Pace
+from . import pace_ui as PaceUI
 from . import steps as Steps
 from . import views as V
 from .hands import Hands
 from .worksheet import Worksheet
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 
 class MDPTouchStage(A.NSObject):
@@ -31,6 +33,8 @@ class MDPTouchStage(A.NSObject):
         self.other = self.notes = self.board_choice = None
         self.layout = self.live = self.held = None
         self.clock = S.Timer()
+        self.pace = Pace.Session()
+        self.review = None
         self.focus = F.Focus()
         self.hands = Hands(self)
         self.cues = Steps.Editor()
@@ -75,6 +79,8 @@ class MDPTouchStage(A.NSObject):
                          for k,(title,style) in V.ACTIONS.items()}
         self.controls["hold"].setToolTip_("定格当前观众画面，此后的翻页、白板和批注只在控场屏显示")
         self.controls["blank"].setToolTip_("将观众画面暂时切到纯黑")
+        self.controls["reset"].setToolTip_("归零，保留本轮用时供下一轮对照")
+        self.controls["pace"].setToolTip_("暂停计时，设置演讲时长并查看各页用时。放映时请先结束。")
         self.controls["pages"].setToolTip_("打开缩略图总览，定位、筛选页面或编排本次放映清单")
         self.controls["marked"].setToolTip_("只列出有笔迹的页面，点选后跳至对应页")
         for key,tip in V.SV.TIPS.items():
@@ -129,6 +135,8 @@ class MDPTouchStage(A.NSObject):
             self.hands.guide.fit()
         if self.atlas:
             self.atlas.fit()
+        if self.review:
+            self.review.fit()
         self.reference.setHidden_(not g["reference"])
         if g["reference"]:
             rect = C.R(*g["reference"])
@@ -167,6 +175,7 @@ class MDPTouchStage(A.NSObject):
     def refresh(self):
         if not self.win:
             return
+        self.pace.sync(self.clock.elapsed(),Pace.scene(self))
         b, d = self.controls, self.deck
         self.focus.sync(d)
         if self.cues.active and (d.personal or self.focus.active):
@@ -232,6 +241,7 @@ class MDPTouchStage(A.NSObject):
         C.state(b["time"],enabled=ready,caption="暂停计时" if self.clock.running else
                 "继续计时" if self.clock.seconds else "开始计时")
         C.state(b["reset"],enabled=ready)
+        C.state(b["pace"],enabled=local,active=bool(self.pace.minutes))
         C.state(b["blank"],enabled=bool(self.live),active=self.blank,
                 caption="恢复" if self.blank else "暂黑")
         C.state(b["hold"],enabled=bool(self.live and not self.blank),active=self.held is not None,
@@ -410,6 +420,8 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def hide(self):
+        if self.review:
+            self.review.close()
         if self.atlas:
             self.atlas.close()
         if self.transcribing:
@@ -442,6 +454,8 @@ class MDPTouchStage(A.NSObject):
             self.win.close()
             self.deck = self.notes = self.other = self.screen = self.win = None
             self.focus = F.Focus()
+            self.pace = Pace.Session()
+            self.clock.reset()
 
     @objc.python_method
     def suspend(self, reason):
@@ -456,6 +470,8 @@ class MDPTouchStage(A.NSObject):
         self.hide()
 
     def windowWillMiniaturize_(self, notice):
+        if self.review:
+            self.review.close()
         if self.atlas:
             self.atlas.close()
         self.cancel_export()
@@ -519,7 +535,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def navigate(self,kind,event):
-        if self.job or self.atlas or self.modal or self.transcribing or not self.focus.active or self.hands.guide:
+        if self.job or self.atlas or self.review or self.modal or self.transcribing or not self.focus.active or self.hands.guide:
             return
         if kind=="begin":
             if self.live and (self.live!=SDK.dp_layout() or not self.located()):
@@ -534,7 +550,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def input(self, kind, event):
-        if self.job or self.atlas or self.modal or self.transcribing or self.hands.guide:
+        if self.job or self.atlas or self.review or self.modal or self.transcribing or self.hands.guide:
             return
         pressure = SDK.pen_pressure(event)
         if self.hands.active and pressure is None:
@@ -613,7 +629,7 @@ class MDPTouchStage(A.NSObject):
 
     @objc.python_method
     def go(self, index):
-        if (index is not None and not self.job and not self.atlas and not self.transcribing
+        if (index is not None and not self.job and not self.atlas and not self.review and not self.transcribing
                 and self.deck.goto(index)):
             self.stop_draw()
             self.note = ""
@@ -626,6 +642,16 @@ class MDPTouchStage(A.NSObject):
     def atlasAction_(self,sender):
         if self.atlas:
             self.atlas.change(sender)
+
+    @objc.python_method
+    def reset_time(self):
+        self.pace.sync(self.clock.elapsed(),Pace.scene(self))
+        self.pace.next_round()
+        self.clock.reset()
+
+    def paceAction_(self,sender):
+        if self.review and not self.live:
+            self.review.change(sender)
 
     def pickPage_(self, sender):
         self.go(sender.tag())
@@ -668,6 +694,13 @@ class MDPTouchStage(A.NSObject):
             return False
         if code==53 and repeated:
             return True
+        if self.review:
+            if not repeated:
+                if code==53:
+                    self.review.close()
+                elif code in (116,121,123,124):
+                    self.review.turn(1 if code in (121,124) else -1)
+            return code in (53,49,116,121,123,124)
         if self.atlas:
             if code==53 and not repeated:
                 self.atlas.close()
@@ -715,7 +748,7 @@ class MDPTouchStage(A.NSObject):
         return True
 
     def performAction_(self, sender):
-        if (self.modal or self.transcribing or self.atlas or self.hands.guide
+        if (self.modal or self.transcribing or self.atlas or self.review or self.hands.guide
                 or not sender.isEnabled() or sender.isHidden()):
             return
         key = str(sender.identifier())
@@ -779,7 +812,12 @@ class MDPTouchStage(A.NSObject):
             elif key == "time":
                 self.clock.toggle()
             elif key == "reset":
-                self.clock.reset()
+                self.reset_time()
+            elif key=="pace" and not self.live:
+                self.hands.stop()
+                self.clock.pause()
+                self.pace.sync(self.clock.elapsed(),Pace.scene(self))
+                self.review = PaceUI.Review(self)
             else:
                 self.bar.perform(sender,self.deck.board,self.stage.paper()[2:])
                 if key in ("selShrink","selGrow"):
@@ -1104,6 +1142,7 @@ class MDPTouchStage(A.NSObject):
         self.cues.close()
         self.clock.pause()
         self.clock.reset()
+        self.pace = Pace.Session()
         self.stage.cache.reset()
         self.thumb.cache.reset()
         self.reference.cache.reset()

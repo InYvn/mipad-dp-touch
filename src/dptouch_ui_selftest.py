@@ -293,7 +293,16 @@ def verify_preview_files(pid, mod, ctl):
             ctl.atlasAction_(atlas.buttons["run"])
             assert not ctl.atlas and source.order==(2,1) and source.index==2
             assert ctl.thumb.page_index(source)==1
-            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet + hand guide + order"
+            ctl.clock.seconds = 77
+            ctl.performAction_(ctl.controls["pace"])
+            review = ctl.review
+            assert review and ctl.pace.total()==77
+            ctl.paceAction_(review.buttons["plus5"])
+            ctl.paceAction_(review.buttons["pick0"])
+            ctl.paceAction_(review.buttons["replay"])
+            assert ctl.atlas.model.draft==(2,) and source.order==(2,1)
+            ctl.atlas.close()
+            return "ink copy + PDF + whiteboard + notes + handout + 8 steps + raster worksheet + hand guide + order + rehearsal"
         data = mod.Paint.png(board,size)
         image = mod.Paint.A.NSBitmapImageRep.imageRepWithData_(data)
         assert image and image.pixelsWide()==1280 and image.pixelsHigh()==960

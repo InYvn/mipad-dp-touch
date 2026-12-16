@@ -55,14 +55,14 @@ PREVIEWS = [
         "version": "0.4.0"
     },
     {
-        "access": "读取自选讲稿、白板、步骤、笔迹、对照笔记和内置练习。确认后放映。双指控页需另行开启，限平板前台控场窗口。个人笔记仅随「导出对照」写入 PDF。本机取字只处理选中的画笔笔迹。主动复制时写入本机剪贴板。",
-        "asset": "touchstage-plugin-0.8.0.zip",
-        "blurb": "在平板上按缩略图挑页编排，观众看选定的页面。支持白板、个人笔记、双指控页、分步讲解与取字。",
+        "access": "读取自选讲稿、白板、步骤、笔迹、对照笔记和内置练习。确认后放映。双指控页需另行开启，限平板前台控场窗口。个人笔记仅随「导出对照」写入 PDF。本机取字只处理选中的画笔笔迹。本次保留两轮用时汇总。主动复制时写入本机剪贴板。",
+        "asset": "touchstage-plugin-0.9.0.zip",
+        "blurb": "在平板上挑页和分步讲解，支持白板、笔记和双指控页。演讲倒计时，按观众页复盘两轮用时。",
         "brand": "TouchStage",
         "entry": "touchstage_plugin",
         "files": {
-            "plugin.json": "ae91f841723dda4d1e33e66d80382cd7e31c86e4aa97e6403f49cffb86fa273e",
-            "touchstage_plugin/__init__.py": "40738519979517443b24b09b842cf4595ebdbd259082245e0941f545bdafb19d",
+            "plugin.json": "581a0aebac9c30083edbcbf29047421f598024b1cdf21b9dc488dd4c07d480ca",
+            "touchstage_plugin/__init__.py": "2e1dabf3130a96901af06b57960131dc667343658bb9e21dccaf26263752b58b",
             "touchstage_plugin/_chrome.py": "d694c82227d9363f88f7c3bc6bc00db20ed7a9e269be76b32e9893a75f696ac5",
             "touchstage_plugin/_draft.py": "da3612dc8dc14affe4cfb82fd207bb603a20a5091836c032deba9d5e0ef06357",
             "touchstage_plugin/_ink.py": "614c064212a88dc6ac21c939f3bbfcfd9a78d74b40c659d6c8163119ac628b88",
@@ -77,21 +77,23 @@ PREVIEWS = [
             "touchstage_plugin/notebook.py": "a1d61e7a03310cafa98e68650ab9c79221152273af2ed71fb53dffa5beb59b8c",
             "touchstage_plugin/notes.py": "b65d3a70f9e2ff4dae76e4810c2d48b911a3412e76c05ef9100e33c8077fcf91",
             "touchstage_plugin/outline.py": "029d8a8af58f410bf32a0d77fecafb0512100cee26024a377b15d98125138872",
+            "touchstage_plugin/pace.py": "42246d0502cbcda8b43f21a36df1c08f44423e9393c654f58dcce2c47a8a6a1e",
+            "touchstage_plugin/pace_ui.py": "4f619ace55b976b6fd65779fadc1e4d5d24feeea9d9a9c50965b57b20ccd65fa",
             "touchstage_plugin/practice.pdf": "0287205899ce589a9ce2291f0b25b71f4f4237960d9429341e8953b7b7bf5a8c",
-            "touchstage_plugin/session.py": "e97d9ee66d3b5183f6a51684f9e7908d7c9d3165e4478306e82555048d4abddb",
+            "touchstage_plugin/session.py": "67d8cdadbb8d0f4da6b3f61aadb427615c606a18f6f4c265703db88a9537657f",
             "touchstage_plugin/step_views.py": "70b6879f702e12a90c98eed4f592b580c70f45ff53c9f62f1b03fd5b93b4d0c5",
             "touchstage_plugin/steps.py": "ddfcacdefaa56e2a1d3bdd735ed6228fcd41ef62b0f87d78e665028a4c8a4811",
-            "touchstage_plugin/views.py": "04ca27e390e53cdb991b59321b32f9e4c11e211c5c21fb72d4ee8e2aa77b3408",
+            "touchstage_plugin/views.py": "4d9c71a7a3aef6701194d2beabb469f08ca9f9435df6b8763f4d1da13b579678",
             "touchstage_plugin/worksheet.py": "70bce59f6a59f4020cc30005c3cbddac9dad384004a81e97ba80736ec74ec257"
         },
         "id": "touchstage",
         "min_host": "2.4.1",
         "name": "双屏演示",
-        "sha256": "aca588d00764d9005fbaa8288706df784c733f7119c3f9e19eec6d8e8b47db54",
-        "size": 263056,
+        "sha256": "e86a5dc9a8b78083052fc6b88b69b0abc18249107dc0c666a455ab32f05b81e9",
+        "size": 282063,
         "source": "preview",
         "symbol": "play.rectangle",
-        "version": "0.8.0"
+        "version": "0.9.0"
     },
     {
         "access": "只读取你选的 PNG、JPEG 或内置线稿。手动显示在平板上，底图不接收操作。不会截屏或保存副本，屏幕共享时可能看见底图。",
