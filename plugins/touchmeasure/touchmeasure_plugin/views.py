@@ -14,12 +14,15 @@ NAMES = {**G.KINDS,"edit":"编辑","snap":"吸附","step":"退点","finish":"完
          "undo":"撤回","redo":"重做","delete":"删除","clear":"清空",
          "left":"←","right":"→","up":"↑","down":"↓",
          "start":"平板测量","stop":"结束","switch":"看记录","dock":"上移",
-         "prev":"上页","next":"下页","copy":"复制记录","base":"设为基准"}
+         "prev":"上页","next":"下页","copy":"复制记录","base":"设为基准",
+         "tilted":"斜拍练习","front":"正视图"}
 HELP = {
     "left":"所选测点左移 1 pt","right":"所选测点右移 1 pt",
     "up":"所选测点上移 1 pt","down":"所选测点下移 1 pt",
     "snap":"吸附到已有端点及近似水平、竖直的方向",
-    "base":"使用已选线段的实际长度换算本轮所有记录。解除定标后可再修改。",
+    "base":"选择已知长度线段，或用面积工具依次标出已知矩形的四角。",
+    "tilted":"切换斜拍垫板和庭院两份独立练习",
+    "front":"只在 Mac 显示还原比例后的测点，平板仍按原画面测量",
     "edit":"点端点或边线选中，拖动端点调整，拖边线整体移动",
     "copy":"复制表格到本机，包含测量值、折线与面积各边的分段和分类合计",
     "step":"移除尚未完成的最后一个点",
@@ -72,15 +75,17 @@ class MDPMeasurePanel(A.NSView):
             return
         s = ctl.session
         plan = s.plan
-        title = "庭院练习" if ctl.example else "平板测量中" if ctl.live else "上次平板记录"
+        title = ("斜拍练习" if ctl.is_tilted else "庭院练习" if ctl.example else
+                 "平板测量中" if ctl.live else "上次平板记录")
         sub = A.NSColor.secondaryLabelColor()
         shade = C.rgb(0x8EA4AE,.115)
         A.NSColor.windowBackgroundColor().setFill()
         A.NSRectFill(self.bounds())
         C.text("双屏量尺",C.R(20,492,110,32),20,bold=True)
         C.text(title,C.R(122,494,128,28),13,bold=True,color=C.rgb(0x54D7BC if C.dark() else TINT))
-        C.text("只同步测点，底图留在平板。" if ctl.live else "示例比例  6 m  ·  可直接试画" if ctl.example
-               else "只保留这一轮数值与测点。",C.R(244,494,286,28),12,color=sub)
+        info = ("正视图只读" if ctl.front else "只同步测点" if ctl.live else "60 × 40 cm 垫板" if ctl.is_tilted
+                else "参照线长 6 m" if ctl.example else "仅本次保留")
+        C.text(info,C.R(227,494,121,28),12,color=sub)
         C.box(A.NSInsetRect(C.R(*SHEET),-1,-1),2,shade,C.rgb(0x8294A3,.4))
         C.box(C.R(554,16,272,456),14,shade)
         chosen = plan.chosen
@@ -96,14 +101,19 @@ class MDPMeasurePanel(A.NSView):
         if not plan.items:
             C.text("完成后在此选取记录",C.R(570,235,238,32),13,color=sub,align="center")
         C.box(C.R(570,188,238,1),0,C.rgb(0x818B98,.22))
-        label = (f"基准  #{plan.scale.no}  ·  {plan.scale.length:.12g} {plan.scale.unit}" if plan.scale
-                 else "选线段，填入已知长度")
+        label = ("四角  ·  "+plan.plane.label() if plan.plane else
+                 f"基准  #{plan.scale.no}  ·  {plan.scale.length:.12g} {plan.scale.unit}" if plan.scale else
+                 "用已知矩形校正斜拍画面" if ctl.quad else "选线段或四边形定标")
         C.text(label,C.R(570,157,240,25),13,bold=True)
-        C.text("缩放或移动底图后需重新测量。",C.R(570,83,242,27),12,color=sub)
-        explanation = ("点选记录查看位置。新一轮测量将替换上次结果。" if ctl.read_only else s.hint)
+        C.text("仅估算框内同平面的尺寸。" if plan.plane else "缩放或移动底图后需重新测量。",
+               C.R(570,83,242,27),12,color=sub)
+        explanation = ("点选记录查看位置。新一轮测量将替换上次结果。" if ctl.read_only else
+                       "在平板上继续测量。Mac 正视图只显示校正后的测点。" if ctl.front and ctl.live else
+                       "正视图可查看结果。点「原测点」返回练习。" if ctl.front else s.hint)
         C.text(ctl.message or explanation,C.R(20,29,516,26),13,
                color=A.NSColor.systemOrangeColor() if ctl.warning or s.notice else A.NSColor.labelColor())
-        C.text("pt 是逻辑点。要换算图上距离，请先测一条已知长度的线段。" if not plan.scale else
+        C.text("用面积工具沿已知矩形依次点四角，或测一条已知长度的线段。" if not plan.scale else
+               "四角定标只适用于静止平面。透视和点位误差会影响结果。" if plan.plane else
                "按基准线同比换算，适用于同一比例的平面图。实际尺寸请另行核实。",
                C.R(20,9,516,21),12,color=sub)
 
@@ -120,6 +130,10 @@ class MDPMeasureStrip(A.NSView):
         C.box(A.NSInsetRect(self.bounds(),1,1),14,A.NSColor.windowBackgroundColor(),
               C.rgb(0x79889A,.3))
         s = c.session
+        if c.setup_open:
+            C.text("正在定标   ·   请在 Mac 确认 1 → 2 和 2 → 3 的长度",C.R(14,h-32,w-28,28),
+                   13,bold=True,align="center")
+            return
         value,extra = s.readout()
         detail = value+("  ·  "+extra if extra and w>560 else "")
         C.text(detail,C.R(15,h-32,w*.36,28),14,bold=True,mono=True)
@@ -160,6 +174,8 @@ def controls(ctl):
         b[key] = create_button(ctl,panel,key,area)
     add("switch",570,489,110,36)
     add("start",684,489,142,36)
+    add("tilted",350,489,100,36)
+    add("front",455,489,104,36)
     for row,keys in enumerate((TOOLS,(*EDIT,"clear"))):
         for i,key in enumerate(keys):
             add(key,17+i*87.3,110-row*44,84,38)

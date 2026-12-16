@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import math
 import re
+from .plane import Plane
 
 KINDS = {"line":"线段","path":"折线","angle":"夹角","area":"面积"}
 UNITS = ("mm","cm","m")
@@ -120,15 +121,22 @@ class Scale:
     factor: float
 
 
+def measured(points,scale):
+    if isinstance(scale,Plane):
+        return scale.points(points)
+    if not scale:
+        return points
+    return tuple((x*scale.factor,y*scale.factor) for x,y in points)
+
+
 def quantities(item,scale):
-    kind,pts = item.kind,item.points
+    kind,pts = item.kind,measured(item.points,scale)
     unit = scale.unit if scale else "pt"
-    k = scale.factor if scale else 1.
     if kind=="angle":
         return math.degrees(angle_radians(pts)),"°",None
-    distance = k*length(kind,pts)
+    distance = length(kind,pts)
     if kind=="area":
-        return k*k*polygon_area(pts),unit+"²",distance
+        return polygon_area(pts),unit+"²",distance
     return distance,unit,None
 
 
@@ -154,11 +162,11 @@ def report(items,scale,example=False):
                               unit if perimeter is not None else "","定标基准" if base else "")))
         if item.kind in ("line","path") and not base:
             distances.append(n)
-        if item.kind=="area":
+        if item.kind=="area" and not base:
             areas.append(n)
         if item.kind in ("path","area"):
-            for i,(a,b) in enumerate(edges(item.kind,item.points),1):
-                d = math.dist(a,b)*(scale.factor if scale else 1.)
+            for i,(a,b) in enumerate(edges(item.kind,measured(item.points,scale)),1):
+                d = math.dist(a,b)
                 detail.append(f"{item.no}\t第 {i} 段\t{d:.10g}\t{unit}")
     if len(distances)>1:
         rows.append(f"合计\t线段和折线\t{math.fsum(distances):.10g}\t{unit}\t\t\t不含基准")
@@ -166,9 +174,12 @@ def report(items,scale,example=False):
         rows.append(f"合计\t面积\t{math.fsum(areas):.10g}\t{unit}²\t\t\t含重叠部分")
     if detail:
         rows += ["","原编号\t分段\t长度\t单位",*detail]
-    rows += ["","双屏量尺"+(" · 练习图" if example else " · 平板"),
-             (f"基准 #{scale.no} = {scale.length:.12g} {scale.unit}，仅适用于同一图面及缩放。"
-              if scale else "pt 为 macOS 逻辑点，与像素和物理尺寸不同。")]
+    rows += ["","双屏量尺"+(" · 练习图" if example else " · 平板")]
+    if isinstance(scale,Plane):
+        rows.append(f"四角定标 #{scale.no} = {scale.label()}，仅估算框内同一平面。分类合计不含基准。")
+    else:
+        rows.append(f"基准 #{scale.no} = {scale.length:.12g} {scale.unit}，仅适用于同一图面及缩放。"
+                    if scale else "pt 为 macOS 逻辑点，与像素和物理尺寸不同。")
     return "\n".join(rows)
 
 
@@ -185,6 +196,14 @@ class Plan:
     @property
     def chosen(self):
         return next((s for s in self.items if s.no==self.selected),None)
+
+    @property
+    def plane(self):
+        return self.scale if isinstance(self.scale,Plane) else None
+
+    def check_points(self,pts):
+        if self.plane:
+            self.plane.points(pts)
 
     def locked(self,no):
         return self.scale is not None and no==self.scale.no
@@ -207,6 +226,7 @@ class Plan:
             raise ValueError(f"一轮最多记录 {MAX_ITEMS} 项。请先复制或删除。")
         pts = tuple(tuple(p) for p in pts)
         validate(kind,pts,self.size)
+        self.check_points(pts)
         self._save()
         self.selected = self.next_id
         self.next_id += 1
@@ -220,6 +240,7 @@ class Plan:
             raise ValueError("基准已锁定。请先解除定标。")
         pts = tuple(tuple(p) for p in pts)
         validate(old.kind,pts,self.size)
+        self.check_points(pts)
         self._save()
         new = Figure(old.no,old.kind,pts)
         self.items = tuple(new if item is old else item for item in self.items)
@@ -258,6 +279,27 @@ class Plan:
         if self.scale:
             self._save()
             self.scale = None
+
+    def propose(self,width,height,unit):
+        item = self.chosen
+        if self.scale:
+            raise ValueError("请先解除原有定标。")
+        if not item or item.kind!="area" or len(item.points)!=4:
+            raise ValueError("请选择沿矩形四角量出的四边形。")
+        plane = Plane.build(item.no,item.points,numeric(width),numeric(height),unit)
+        for figure in self.items:
+            try:
+                plane.points(figure.points)
+            except ValueError:
+                raise ValueError(f"第 {figure.no} 项在框外。请先调整该项或改选更大的矩形。") from None
+        return plane
+
+    def apply_plane(self,proposal):
+        if not isinstance(proposal,Plane) or self.propose(
+                format(proposal.width,".4f"),format(proposal.height,".4f"),proposal.unit)!=proposal:
+            raise ValueError("基准已变，请重新确认四角。")
+        self._save()
+        self.scale = proposal
 
     def find(self,p,radius):
         """Prefer selected handles at shared vertices, then nearest movable edge."""

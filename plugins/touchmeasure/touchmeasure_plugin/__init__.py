@@ -7,8 +7,9 @@ from . import _chrome as C
 from . import geometry as G
 from . import session as S
 from . import views as V
+from . import plane_ui as Setup
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def publish(text,pasteboard=None):
@@ -31,6 +32,10 @@ class MDPTouchMeasure(A.NSObject):
     def configure(self,log,on_hide):
         self.log,self.on_hide = log,on_hide
         self.practice = self.session = S.Session(S.example())
+        self.tilted = S.Session(S.tilted())
+        self.front = self.setup_open = False
+        self.proposal = self.plane_start = None
+        self.problem = ""
         self.layout = self.live = self.last = self.copied = self.observing = None
         self.win = self.overlay = None
         self.page = 0
@@ -44,7 +49,16 @@ class MDPTouchMeasure(A.NSObject):
 
     @property
     def example(self):
-        return self.session is self.practice
+        return self.session is self.practice or self.is_tilted
+
+    @property
+    def is_tilted(self):
+        return self.session is self.tilted
+
+    @property
+    def quad(self):
+        item = self.session.plan.chosen
+        return bool(item and item.kind=="area" and len(item.points)==4)
 
     @property
     def read_only(self):
@@ -60,6 +74,7 @@ class MDPTouchMeasure(A.NSObject):
         if self.win:
             return
         self.win,self.view,self.canvas,self.buttons = V.controls(self)
+        self.setup,self.lengths,self.plane_unit,self.plane_buttons = Setup.create(self,V.MDPMeasureButton)
         self.overlay,self.layer,self.strip,self.pad_buttons = V.overlay(self)
         V.place(self)
         self.refresh()
@@ -70,6 +85,8 @@ class MDPTouchMeasure(A.NSObject):
             return
         b,s = self.buttons,self.session
         plan = s.plan
+        if not plan.plane:
+            self.front = False
         count = len(plan.items)
         item = plan.chosen
         if item and follow:
@@ -79,6 +96,11 @@ class MDPTouchMeasure(A.NSObject):
         active = bool(self.live)
         edit = not self.read_only
         current = bool(s.pending or s.origin is not None)
+        b["tilted"].setHidden_(not self.example)
+        C.state(b["tilted"],caption="庭院练习" if self.is_tilted else "斜拍练习",enabled=not current and self.example)
+        b["front"].setHidden_(not bool(plan.plane))
+        C.state(b["front"],enabled=not current and bool(plan.plane),active=self.front,
+                caption="原测点" if self.front else "正视图")
         stable = edit and not current
         adjust = edit and s.kind=="edit"
         V.edit_row(b,False,0,adjust)
@@ -103,12 +125,20 @@ class MDPTouchMeasure(A.NSObject):
         C.state(b["start"],enabled=active or ready,caption="结束平板测量" if active else
                 "新一轮测量" if ready and self.last else "平板测量" if ready else "等待扩展副屏")
         can = stable and bool(item and item.kind=="line")
-        C.state(b["base"],enabled=stable and (can or bool(plan.scale)),caption="解除定标" if plan.scale else "设为基准")
+        wide = bool(plan.plane or (self.quad and not plan.scale))
+        C.state(b["base"],enabled=stable and (can or bool(plan.scale) or self.quad),
+                caption="解除定标" if plan.scale else "四角定标…" if self.quad else "设为基准")
+        b["base"].setFrame_(C.R(569,114,242,36) if wide else C.R(718,114,93,36))
         for ctrl in (self.value,self.unit):
+            ctrl.setHidden_(wide)
             ctrl.setEnabled_(can and not plan.scale)
-        if plan.scale:
+        if plan.scale and not plan.plane:
             self.value.setStringValue_(f"{plan.scale.length:.12f}".rstrip("0").rstrip("."))
             self.unit.selectItemAtIndex_(G.UNITS.index(plan.scale.unit))
+        if self.setup_open:
+            for key,button in self.pad_buttons.items():
+                if key not in ("stop","dock"):
+                    C.state(button,enabled=False)
         for i in range(S.COLS):
             n = self.page*S.COLS+i
             btn = b[str(i)]
@@ -156,13 +186,19 @@ class MDPTouchMeasure(A.NSObject):
     def close(self):
         self.hide()
         if self.win:
-            for view in (self.layer,self.canvas,self.view,self.strip):
+            for view in (self.layer,self.canvas,self.view,self.strip,self.setup):
                 view.owner = None
+            for field in self.lengths:
+                field.setDelegate_(None)
+            self.plane_unit.setTarget_(None)
+            for button in self.plane_buttons.values():
+                button.setTarget_(None)
             self.win.setDelegate_(None)
             self.win.close()
             self.overlay.close()
             self.win = self.overlay = None
         self.practice = self.session = S.Session(S.example())
+        self.tilted = S.Session(S.tilted())
         self.last = self.copied = None
 
     @objc.python_method
@@ -247,6 +283,8 @@ class MDPTouchMeasure(A.NSObject):
 
     @objc.python_method
     def stop(self,message=""):
+        if self.setup_open:
+            Setup.leave(self)
         if self.overlay:
             self.overlay.setIgnoresMouseEvents_(True)
             self.overlay.orderOut_(None)
@@ -265,8 +303,13 @@ class MDPTouchMeasure(A.NSObject):
 
     @objc.python_method
     def pointer(self,view,phase,position):
-        if (self.read_only or view not in (self.layer,self.canvas)
+        if (self.setup_open or self.read_only or view not in (self.layer,self.canvas)
                 or view is self.layer and not self.live):
+            return
+        if view is self.canvas and self.front:
+            if phase=="begin":
+                self.note("正视图只读。请回到原测点编辑，或在平板上操作。")
+                self.redraw()
             return
         if self.live and (not self.located() or phase!="move" and SDK.dp_layout()!=self.live):
             self.hide()
@@ -292,10 +335,32 @@ class MDPTouchMeasure(A.NSObject):
         else:
             self.refresh()
 
+    def controlTextDidChange_(self,notification):
+        if self.setup_open and notification.object() in self.lengths:
+            Setup.update(self)
+
+    def planeUnit_(self,sender):
+        if self.setup_open and sender is self.plane_unit:
+            Setup.update(self)
+
+    def planeAction_(self,sender):
+        key = str(sender.identifier())
+        if (not self.setup_open or self.plane_buttons.get(key) is not sender or
+                not sender.isEnabled() or sender.isHidden()):
+            return
+        if key=="stop":
+            self.stop()
+        elif self.live and (self.live!=SDK.dp_layout() or not self.located()):
+            self.hide()
+        else:
+            Setup.leave(self,key=="apply")
+
     def performAction_(self,sender):
         if sender.isHidden() or not sender.isEnabled():
             return
         key = str(sender.identifier())
+        if self.setup_open and key not in ("stop","dock"):
+            return
         if sender not in self.buttons.values() and (not self.live or sender not in self.pad_buttons.values()):
             return
         if self.live and key not in ("stop","start") and (
@@ -316,10 +381,16 @@ class MDPTouchMeasure(A.NSObject):
         if key=="dock":
             self.top = not self.top
             V.place(self)
-        elif key=="switch":
+        elif key in ("switch","tilted"):
             s.reset()
-            self.session = self.last if self.example else self.practice
+            self.front = False
+            if key=="tilted" and self.example:
+                self.session = self.practice if self.is_tilted else self.tilted
+            else:
+                self.session = self.last if self.example else self.practice
             self.page = 0
+        elif key=="front":
+            self.front = not self.front
         elif key in ("prev","next"):
             self.page += 1 if key=="next" else -1
             self.refresh(follow=False)
@@ -334,7 +405,10 @@ class MDPTouchMeasure(A.NSObject):
             try:
                 if plan.scale:
                     plan.reset_scale()
-                    self.note("已恢复逻辑点，可重新选择线段定标。")
+                    self.note("已恢复逻辑点，可重新选择线段或四边形定标。")
+                elif self.quad:
+                    Setup.enter(self)
+                    return
                 else:
                     plan.calibrate(self.value.stringValue(),str(self.unit.titleOfSelectedItem()))
                     self.note("已按所选线段定标。基准线锁定，所有记录已换算。")
@@ -349,6 +423,8 @@ class MDPTouchMeasure(A.NSObject):
             except Exception:
                 self.note("复制没有完成，请重试。",True)
         elif not self.read_only:
+            if self.example and key in (*G.KINDS,"edit"):
+                self.front = False
             s.command(key)
         self.refresh()
 

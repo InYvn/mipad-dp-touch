@@ -24,7 +24,16 @@ def verify_preview_files(pid, mod, ctl):
         rep = view.bitmapImageRepForCachingDisplayInRect_(view.bounds())
         view.cacheDisplayInRect_toBitmapImageRep_(view.bounds(),rep)
         assert rep and rep.pixelsWide()>=mod.V.SIZE[0]
-        return "offline courtyard area, reference line and undo"
+        for key in ("tilted","front","0","base","base"):
+            ctl.performAction_(ctl.buttons[key])
+        assert ctl.setup_open and ctl.proposal
+        ctl.planeAction_(ctl.plane_buttons["apply"])
+        assert not ctl.setup_open and ctl.session.plan.plane
+        ctl.performAction_(ctl.buttons["1"])
+        assert ctl.session.readout()==("240 cm²","周长 64 cm")
+        ctl.performAction_(ctl.buttons["tilted"])
+        assert ctl.session.plan is plan
+        return "courtyard, rectangle preview and rectified memo area"
     if pid == "touchproof":
         assert not ctl.is_visible and not ctl.live
         assert not any(w.isVisible() for w,v in ctl.surfaces)

@@ -4,6 +4,7 @@ import math
 from . import geometry as G
 
 SAMPLE = (620.,370.)
+QUAD = ((126.,309.),(483.,285.),(590.,51.),(36.,80.))
 COLS = 4
 NUDGE = {"left":(-1.,0.),"up":(0.,1.),"down":(0.,-1.),"right":(1.,0.)}
 
@@ -14,6 +15,22 @@ def example():
     sheet.calibrate("6","m")
     sheet.add("angle",((355.,178.),(355.,110.),(480.,182.)))
     sheet.add("area",((65.,111.),(305.,111.),(305.,271.),(65.,271.)))
+    sheet.before.clear()
+    return sheet
+
+
+def tilted():
+    """A desk mat, 60 × 40 cm, with an inset 20 × 12 cm memo."""
+    sheet = G.Plan(SAMPLE)
+    sheet.add("area",QUAD)
+    frame = sheet.propose("60","40","cm")
+    sheet.apply_plane(frame)
+    def piece(kind,*points):
+        sheet.add(kind,tuple(frame.observed(u/60,v/40) for u,v in points))
+    piece("area",(7,8),(27,8),(27,20),(7,20))
+    piece("line",(9,32),(33,32))
+    piece("angle",(49,8),(39,8),(39,21))
+    sheet.selected = 2
     sheet.before.clear()
     return sheet
 
@@ -106,6 +123,8 @@ class Session:
                 return f"已选第 {self.anchor[1]+1} 个点。点方向键微调，每次 1 pt。"
             return "点选线条。拖端点微调，拖边线平移整项。"
         if self.kind=="line":
+            if not self.pending and self.plan.scale:
+                return "在四角框内拖出线段或点两端。" if self.plan.plane else "拖出线段或点两端，按基准线换算。"
             return "点终点完成线段。" if self.pending else "拖出线段或点两端。在 Mac 选线段定标。"
         if self.kind=="angle":
             return ("点第一条边上的点。","点角的顶点。","点另一条边上的点，测量较小夹角。")[len(self.pending)]
@@ -123,7 +142,7 @@ class Session:
             if best is not None and math.dist(best,p)<=radius:
                 self.snapped = True
                 return best
-            if origin is not None:
+            if origin is not None and not self.plan.plane:
                 dx,dy = map(abs,G.subtract(p,origin))
                 small = min(radius,max(dx,dy)*.09)
                 if min(dx,dy)<=small and max(dx,dy)>=G.MIN_EDGE:
@@ -174,6 +193,7 @@ class Session:
         self.cursor,self.proposed = q,pts+(q,)
         if not ending:
             return
+        self.plan.check_points(self.proposed)
         if pts and math.dist(q,pts[-1])<G.MIN_EDGE:
             raise ValueError("点距过小，请换一点或关闭吸附。")
         if ((self.kind=="line" and len(pts)==1) or (self.kind=="angle" and len(pts)==2)):
@@ -230,6 +250,7 @@ class Session:
             return f"{len(pts)} 点",""
         try:
             G.validate(kind,pts,self.plan.size)
+            self.plan.check_points(pts)
         except ValueError:
             return "待调整",""
         return G.reading(G.Figure(0,kind,pts),self.plan.scale)

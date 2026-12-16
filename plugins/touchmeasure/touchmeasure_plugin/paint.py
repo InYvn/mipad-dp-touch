@@ -142,18 +142,28 @@ def draw(view,owner):
     s = owner.session
     plan = s.plan
     t = S.frame(plan.size,size)
+    if not view.overlay and owner.front and plan.plane:
+        A.NSColor.windowBackgroundColor().setFill()
+        A.NSRectFill(view.bounds())
+        projection(s,(0,0,*size),plan.plane,True,active=True)
+        return
     bg = C.rgb(0x0A1830,.012) if view.overlay else C.rgb(0x142436 if not owner.example else 0xE9EBE2)
     bg.setFill()
     A.NSRectFillUsingOperation(view.bounds(),A.NSCompositingOperationCopy)
     x,y,k = t
     paper = C.R(x,y,plan.size[0]*k,plan.size[1]*k)
-    if owner.example:
+    if owner.is_tilted:
+        tilted(t)
+    elif owner.example:
         garden(t)
     elif not view.overlay:
         C.box(paper,0,C.rgb(0x203447),C.rgb(0x476072))
         if not plan.items and not s.pending and not s.cursor:
             C.text("平板上点两处，测点会显示在这里",paper,13,
                    color=C.rgb(0xC5D7E6),align="center")
+    if plan.plane:
+        for a,b in plan.plane.guide():
+            line([S.project(a,t),S.project(b,t)],C.rgb(0x22786B,.46),1)
     order = sorted(plan.items,key=lambda i:i.no==plan.selected)
     labels = []
     for item in order:
@@ -182,3 +192,98 @@ def draw(view,owner):
              size,0x132B40,occupied,below=y>=size[1]-52)
     for badge in reversed(labels):
         pill(*badge,occupied)
+    if plan.plane or owner.setup_open:
+        quad = plan.plane.corners if plan.plane else plan.chosen.points
+        numbered([S.project(p,t) for p in quad],(0,0,*size))
+
+
+def tilted(t):
+    """Original stationery study on an oblique cutting mat, corners in logical points."""
+    plane = G.Plane.build(1,S.QUAD,60,40,"cm")
+    def project(u,v):
+        return S.project(plane.observed(u/60.,v/40.),t)
+    def mark(points,col,fill=None,width=1.):
+        line([project(u,v) for u,v in points],C.rgb(col),width,fill is not None,
+             C.rgb(fill) if fill is not None else None)
+    def sheet(x,y,w,h,fill):
+        mark(((x,y),(x+w,y),(x+w,y+h),(x,y+h)),0x405C58,fill)
+    sheet(0,0,60,40,0xD1E5D9)
+    for x in range(2,60,2):
+        mark(((x,0),(x,40)),0xA5CDBD,width=.55)
+    for y in range(2,40,2):
+        mark(((0,y),(60,y)),0xA5CDBD,width=.55)
+    sheet(7.7,9,20,12,0x8EADA0)
+    sheet(7,8,20,12,0xFFF5BD)
+    for i in range(3):
+        mark(((10,11+i*2),(23-i*2,11+i*2)),0xC49B64,width=1.4)
+    sheet(9,30,24,4,0xFEF6DC)
+    for i in range(1,24):
+        mark(((9+i,30),(9+i,30+(1.4 if i%5==0 else .75))),0x966C51,width=.7)
+    mark(((39,8),(55,8),(39,24)),0x95612D,0xF4B56E)
+    mark(((41,10),(50,10),(41,19)),0x95612D,0xDFEEE0)
+    for x,tone in ((49,0xB9463B),(52,0x287080)):
+        sheet(x,24,1.2,11,tone)
+        mark(((x,24),(x+.6,21),(x+1.2,24)),0x405C58,0xFFF1CB)
+
+
+def numbered(pts,bounds):
+    x,y,w,h = bounds
+    center = tuple(math.fsum(values)/4 for values in zip(*pts))
+    for i,p in enumerate(pts):
+        d = max(math.dist(center,p),1.e-5)
+        q = tuple(a+13*(a-b)/d for a,b in zip(p,center))
+        a,b = max(x+12,min(x+w-12,q[0])),max(y+12,min(y+h-12,q[1]))
+        dot((a,b),10.5,C.rgb(0xFFFFFF))
+        dot((a,b),9,C.rgb(0x0B6759 if i>=2 else 0x25569E))
+        C.text(str(i+1),C.R(a-9,b-9,18,18),11.5,bold=True,align="center",color=C.rgb(0xFFFFFF))
+
+
+def projection(session,area,plane,front,*,active=False):
+    """Draw point geometry, never the source image. The first edge is horizontal."""
+    x,y,w,h = area
+    C.box(C.R(*area),10,C.rgb(0xE3EBE8))
+    plan = session.plan
+    base = next((i for i in plan.items if plane and i.no==plane.no),plan.chosen)
+    if not base or (front and not plane):
+        C.text("填入两条边的长度后显示正视图",C.R(x+8,y+h/2-20,w-16,40),13,
+               align="center",color=C.rgb(0x476574))
+        return
+    dimensions = (plane.width,plane.height) if front else plan.size
+    a,b,k = S.frame(dimensions,(w-50,h-50))
+    transform = x+a+25,y+b+25,k
+    def points(pts):
+        coords = plane.points(pts) if front else pts
+        return tuple(S.project(p,transform) for p in coords)
+    pts = points(base.points)
+    line(pts,C.rgb(0x25816F),2,True,C.rgb(0xFCFBF0))
+    if plane:
+        for segment in plane.guide():
+            line(points(segment),C.rgb(0x84B9AD),1)
+    for item in plan.items:
+        if item.no==base.no or (active and item is session.target and session.proposed):
+            continue
+        ps = points(item.points)
+        ink = C.rgb(CODES[item.kind])
+        selected = item.no==plan.selected and active
+        if item.kind=="angle":
+            sector(ps,CODES[item.kind])
+        line(ps,ink,2.7 if selected else 1.7,item.kind=="area",
+             C.rgb(CODES[item.kind],.2) if item.kind=="area" else None)
+        for p in ps:
+            dot(p,4 if selected else 2.5,ink)
+        if selected or len(plan.items)<=5:
+            a,b = tuple(math.fsum(values)/len(ps) for values in zip(*ps))
+            title = f"#{item.no}"
+            if active and selected:
+                title += "   "+G.reading(item,plane)[0]
+            C.text(title,C.R(a-85,b+3,170,22),12,bold=True,color=ink,align="center")
+    if active and (session.proposed or session.pending):
+        try:
+            ps = points(session.proposed or session.pending)
+            if len(ps)>1:
+                line(ps,C.rgb(0xDE681C),2)
+            for p in ps:
+                dot(p,4,C.rgb(0xDE681C))
+        except ValueError:
+            pass
+    numbered(pts,area)
