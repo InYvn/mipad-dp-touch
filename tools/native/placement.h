@@ -30,8 +30,13 @@ static BOOL IndependentScreen(NSDictionary *s) {
 
 // Preserve custom offsets verbatim. If re-enumeration also changes the tablet's
 // logical size, retain edge and centre alignment without selecting a mode.
-static int32_t PlacementOffset(int32_t offset,int32_t oldSpan,int32_t span) {
+static int32_t PlacementOffset(int32_t offset,int32_t oldSpan,int32_t mainSize,int32_t subSize) {
+    int32_t span=mainSize-subSize;
     if (oldSpan==span || offset==0) return offset;
+    // The factory mode may temporarily make both screens the same size.
+    // Collapsing every alignment to zero here loses the user's position on
+    // the next launch. Keep the exact offset while the edges still overlap.
+    if (span==0 && abs(offset)<mainSize) return offset;
     if (offset==oldSpan) return span;
     if (abs(2*offset-oldSpan)<=1) return (int32_t)floor(span/2.);
     return offset;
@@ -74,11 +79,11 @@ static Placement PairPlacement(NSArray *before,NSArray *after,
           ((sy==-sh || sy==ah) && sx>-sw && sx<aw))) return skip;
     if ((x==-w || x==mw) && y>-h && y<mh) {
         x=x<0 ? -sw : aw;
-        y=PlacementOffset(y,mh-h,ah-sh);
+        y=PlacementOffset(y,mh-h,ah,sh);
         if (y<=-sh || y>=ah) return skip;
     } else if ((y==-h || y==mh) && x>-w && x<mw) {
         y=y<0 ? -sh : ah;
-        x=PlacementOffset(x,mw-w,aw-sw);
+        x=PlacementOffset(x,mw-w,aw,sw);
         if (x<=-sw || x>=aw) return skip;
     } else return skip;
     BOOL moved=x!=sx || y!=sy;

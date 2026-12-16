@@ -74,8 +74,42 @@ static void Reset(NSArray *after,uint32_t tid) {
     rejectOrigin=rejectCommit=noReadback=NO;
 }
 
+// During a real restart the 1704 x 1136 tablet passed through a factory
+// mode of 2560 x 1440, the very same dimensions as the external display.
+static void CheckEqualSizeCycle(void) {
+    for (int tabletMain=0;tabletMain<2;tabletMain++) {
+        int mw=tabletMain ? 1704 : 2560, mh=tabletMain ? 1136 : 1440;
+        int sw=tabletMain ? 2560 : 1704, sh=tabletMain ? 1440 : 1136;
+        for (int side=0;side<4;side++) {
+            int span=side<2 ? mh-sh : mw-sw;
+            int offsets[]={0,span/2,span,24,-19};
+            for (int k=0;k<5;k++) {
+                int x=side<2 ? (side==0 ? -sw : mw) : offsets[k];
+                int y=side<2 ? offsets[k] : (side==2 ? -sh : mh);
+                NSArray *before=Pair(2,tabletMain,x,y);
+                NSArray *factory=Pair(8,tabletMain,2560,0);
+                factory[0][@"w"]=@2560; factory[0][@"h"]=@1440;
+                Reset(factory,8);
+                RestoreResult reset=RestoreArrangement(before,2,8,123);
+                assert(reset.unchanged || reset.restored);
+                NSArray *onLaunch=desktop;
+                Reset(Pair(2,tabletMain,mw,0),2);
+                RestoreResult apply=RestoreArrangement(onLaunch,8,2,123);
+                assert(apply.unchanged || apply.restored);
+                NSDictionary *secondary=desktop[tabletMain ? 1 : 0];
+                assert([secondary[@"x"] intValue]==x && [secondary[@"y"] intValue]==y);
+            }
+        }
+    }
+    // If keeping the original offset would disconnect the two screens,
+    // a valid edge alignment takes precedence.
+    assert(PlacementOffset(1800,1800,900,900)==0);
+    assert(PlacementOffset(-1200,-2400,900,900)==0);
+}
+
 int main(void) {
     @autoreleasepool {
+        CheckEqualSizeCycle();
         // A user rearranges the desktop after launch. On exit and on the
         // following launch it is this latest position that must survive.
         for (int main=0;main<2;main++) {
@@ -139,7 +173,7 @@ int main(void) {
             assert(!result.restored && result.error);
             assert(commits==(k==5 || k==6) && cancels==(k>=2 && k<=4));
         }
-        puts("PASS EDID layout: both main roles, four sides, latest offsets, renumbering, scale and interruption");
+        puts("PASS EDID layout: 40 equal-size cycles, both main roles, four sides, latest offsets, renumbering, scale and interruption");
     }
     return 0;
 }
