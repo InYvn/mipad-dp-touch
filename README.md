@@ -45,6 +45,8 @@
 | [Mac App 2.5.0 · DMG](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/Mipad-DP-Touch-2.5.0.dmg) | Apple 芯片 Mac。只用触控笔、调整显示器或使用插件时，装这一项即可。 |
 | [平板模块 2.5.0 · ZIP](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.5.0/mipad-dp-touch-module-v2.5.0.zip) | 要用手指触控或悬浮键盘时，另在平板上通过 KernelSU 安装。先核对[机型与固件要求](tablet/README.md#安装与启用)。 |
 
+**只需要某个工具？** [10 款独立 Mac 应用及权限说明](docs/standalone-apps.md)提供各自的 DMG，普通显示器也能用。无需先安装主程序。
+
 > 从 2.4.1 升级时，无需先卸载插件。旧版卸载 TouchCanvas 会删除笔记和附件，请先备份 `~/Library/Application Support/MipadDPTouch/plugins/touchcanvas/data/`。2.5.0 卸载插件会保留数据目录。
 
 - 小米平板 9 Pro Max 和支持视频传输的 USB-C 全功能线。使用笔功能时另备小米焦点触控笔 Pro。
@@ -211,6 +213,8 @@ macOS 27.3 原生模式下，手指输入由系统处理。笔的动作、滚动
 卸载 Mac App 时，退出 App，再从「应用程序」删除。平板模块通过平板的模块管理器卸载，详见[平板侧说明](tablet/README.md#回退与卸载)。
 
 ## DP-in 插件
+
+这里介绍在宿主内安装的方式。也可以直接[下载独立 DMG](docs/standalone-apps.md)，每个应用分别管理权限和更新。
 
 打开「扩展 → 全部」，找到需要的插件，点「安装」。核对 GitHub 仓库、版本、大小和访问范围，确认「下载并安装」。安装完成后点「打开」。
 

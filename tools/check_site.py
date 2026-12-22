@@ -94,6 +94,30 @@ def check_downloads(pages):
     print(f'PASS: {tag} release, Mac DMG and tablet ZIP links')
 
 
+def check_standalone(pages):
+    """Each independent DMG link must match its release and checksum filename."""
+    url = 'https://github.com/InYvn/mipad-dp-touch/blob/main/docs/standalone-apps.md'
+    for name in ('index.html', 'settings.html'):
+        assert url in pages[DOCS / name].links, name
+    guide = (DOCS / 'standalone-apps.md').read_text(encoding='utf-8')
+    sums = 'standalone-SHA256SUMS.txt'
+    assert f']({sums})' in guide
+    expected = {'TouchKeys', 'TouchBar', 'TouchCanvas', 'TouchInk', 'TouchPort',
+                'TouchProof', 'TouchMeasure', 'TouchStage', 'TouchTrace', 'TouchView'}
+    found = set()
+    for line in (DOCS / sums).read_text(encoding='utf-8').splitlines():
+        match = re.fullmatch(r'[0-9a-f]{64}  (Touch[A-Za-z]+)-(\d+\.\d+\.\d+)\.dmg', line)
+        assert match, line
+        app, version = match.groups()
+        assert app not in found, app
+        found.add(app)
+        base = f'https://github.com/InYvn/{app}/releases/'
+        assert guide.count(f']({base}tag/v{version})') == 1, app
+        assert guide.count(f']({base}download/v{version}/{app}-{version}.dmg)') == 1, app
+    assert found == expected and guide.count('.dmg)') == len(expected), found
+    print(f'PASS: {len(found)} standalone release links, DMG versions and checksum entries')
+
+
 def check():
     pages = {f: Page(f) for f in DOCS.glob('*.html')}
     movies = [url for url in pages[DOCS/'index.html'].links if url.startswith('assets/film/one-cable-')]
@@ -118,6 +142,7 @@ def check():
                 assert (DOCS/name).is_file(), name
     check_screens(pages[DOCS / 'settings.html'])
     check_downloads(pages)
+    check_standalone(pages)
     print(f'PASS: {len(pages)} pages, {total} local links, labels, assets and anchors')
 
 

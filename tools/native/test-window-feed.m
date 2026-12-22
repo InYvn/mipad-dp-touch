@@ -411,6 +411,7 @@ static void tests(void) {
     CFRelease(sample);
 }
 
+#ifndef DPT_WINDOW_ONLY
 static Choice *canvasChoice(Fixture *f) {
     f.testPicker.canvas = YES;
     [f selectCanvasOnDisplay:19 bounds:CGRectMake(0,0,1920,1080) region:CGRectMake(60,32,120,96)];
@@ -584,13 +585,21 @@ static void testCanvas(void) {
 }
 
 
+#endif
+
 int main(void) {
     @autoreleasepool {
         tests();
+#ifdef DPT_WINDOW_ONLY
+        assert(![DPTSingleWindowFeed instancesRespondToSelector:NSSelectorFromString(@"selectCanvasOnDisplay:bounds:region:")]);
+        assert(![DPTSingleWindowFeed instancesRespondToSelector:NSSelectorFromString(@"showCanvasIn:crop:clockwise:")]);
+        puts("PASS TouchView: no display selection or canvas selectors");
+#else
         testCanvas();
         testExtendedCanvas();
         puts("PASS extended canvas: both primary roles, four origins, local crop and wrong-display rejection");
         puts("PASS canvas feed: cropped source, 12000 projections, 540 pixel checks and 8 fail-closed exits");
+#endif
         puts("PASS window feed: single & dual holds, cropped reference pixels, latest frame, privacy and stale callbacks");
     }
     return 0;

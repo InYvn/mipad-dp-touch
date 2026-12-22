@@ -92,9 +92,11 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 @property(nonatomic, readonly) CGSize imageSize;
 - (void)selectWindowForDisplay:(CGDirectDisplayID)display controlDisplay:(CGDirectDisplayID)control
                primaryDisplay:(CGDirectDisplayID)primary;
-- (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region;
 - (BOOL)startInView:(NSView *)surface displayNumber:(CGDirectDisplayID)display;
+#ifndef DPT_WINDOW_ONLY
+- (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region;
 - (BOOL)showCanvasIn:(CGRect)area crop:(CGRect)crop clockwise:(NSInteger)turn;
+#endif
 - (void)setPictureFrame:(CGRect)frame;
 - (BOOL)setPictureHeld:(BOOL)held;
 - (BOOL)showFirstPane:(CGRect)a frame:(CGRect)first secondPane:(CGRect)b frame:(CGRect)second;
@@ -200,12 +202,18 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
 
 - (BOOL)windowPairIsCurrent {
     return windowPair(_display,_control,_primary,CGMainDisplayID()) && NSScreen.screens.count == 2 &&
-           !CGDisplayIsBuiltin(_display) && CGDisplayIsActive(_display) &&
+#ifndef DPT_WINDOW_ONLY
+           !CGDisplayIsBuiltin(_display) &&
+#endif
+           CGDisplayIsActive(_display) &&
            !CGDisplayIsAsleep(_display) && !CGDisplayIsInMirrorSet(_display) &&
            CGDisplayIsActive(_control) && !CGDisplayIsAsleep(_control) && !CGDisplayIsInMirrorSet(_control);
 }
 
 - (BOOL)accepts:(SCContentFilter *)filter {
+#ifdef DPT_WINDOW_ONLY
+    return !_source && validChoice(filter);
+#else
     if (!_source) return validChoice(filter);
     if (![self sourceIsCurrent] || filter.style != SCShareableContentStyleDisplay ||
         filter.includedDisplays.count != 1) return NO;
@@ -215,6 +223,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     CGRect local = (CGRect){CGPointZero,_sourceBounds.size};
     return selected.displayID == _source && CGRectEqualToRect(selected.frame,_sourceBounds) &&
            (CGRectEqualToRect(filter.contentRect,_sourceBounds) || CGRectEqualToRect(filter.contentRect,local));
+#endif
 }
 
 - (void)present {
@@ -229,8 +238,12 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     _oldConfig = picker.defaultConfiguration;
     _oldCount = picker.maximumStreamCount;
     SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
+#ifdef DPT_WINDOW_ONLY
+    config.allowedPickerModes = SCContentSharingPickerModeSingleWindow;
+#else
     config.allowedPickerModes = _source ? SCContentSharingPickerModeSingleDisplay
                                         : SCContentSharingPickerModeSingleWindow;
+#endif
     config.allowsChangingSelectedContent = NO;
     if (!_source)
         config.excludedBundleIDs = @[NSBundle.mainBundle.bundleIdentifier ?: @"io.github.inyvn.xiaomi-dptouch"];
@@ -239,8 +252,12 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     picker.defaultConfiguration = config;
     picker.maximumStreamCount = @1;
     picker.active = YES;
+#ifdef DPT_WINDOW_ONLY
+    [picker presentPickerUsingContentStyle:SCShareableContentStyleWindow];
+#else
     [picker presentPickerUsingContentStyle:_source ? SCShareableContentStyleDisplay
                                                    : SCShareableContentStyleWindow];
+#endif
 
     __weak DPTSingleWindowFeed *weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -263,6 +280,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     [self present];
 }
 
+#ifndef DPT_WINDOW_ONLY
 - (void)selectCanvasOnDisplay:(CGDirectDisplayID)source bounds:(CGRect)bounds region:(CGRect)region {
     if (!NSThread.isMainThread || ![_state isEqualToString:@"idle"]) return;
     _source = source;
@@ -279,6 +297,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     }
     [self present];
 }
+#endif
 
 - (void)contentSharingPicker:(SCContentSharingPicker *)picker didCancelForStream:(SCStream *)stream {
     onMain(^{ if (picker == self->_picker) [self finish:@"cancelled"]; });
@@ -376,7 +395,11 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
             return NO;
         }
     }
+#ifdef DPT_WINDOW_ONLY
+    config.streamName = @"TouchView · 单窗镜像";
+#else
     config.streamName = _source ? @"Mipad DP Touch · 画布返显" : @"Mipad DP Touch · 单窗镜像";
+#endif
     SCStream *stream = [self makeStream:config];
     _choice = nil;
     if (![stream addStreamOutput:self type:SCStreamOutputTypeScreen
@@ -405,6 +428,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     return !_finished;
 }
 
+#ifndef DPT_WINDOW_ONLY
 - (BOOL)showCanvasIn:(CGRect)area crop:(CGRect)crop clockwise:(NSInteger)turn {
     if (!NSThread.isMainThread || !_source || !_pictures[0]) return NO;
     double span = crop.size.width;
@@ -437,6 +461,7 @@ static CGImageRef copyReference(CGSize pane, CGRect image, CGImageRef source) {
     });
     return YES;
 }
+#endif
 
 - (void)setPictureFrame:(CGRect)frame {
     if (!NSThread.isMainThread || _source || !_pictures[0]) return;
