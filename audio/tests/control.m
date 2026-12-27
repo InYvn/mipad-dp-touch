@@ -1,120 +1,93 @@
-// Fake USB inventory and a subprocess fixture. Never touches IOKit, the
-// system ADB daemon, the tablet, the network, or a microphone.
-#import "mic/Control.h"
+/* No live HID devices. Exercise the exact transport gates and tablet policy. */
+#import "../mic/Control.h"
+#include "../../tablet/microphone/listener.h"
 #include <assert.h>
-#include <signal.h>
-#include <unistd.h>
 
-@interface MicControl (Test)
-@property(atomic, readonly) NSTask *owned;
-@end
-
-static NSString *const match = @"pad123 device usb:1 product:pad model:M367FC device:yingtian transport_id:11\n";
-static NSString *const other = @"pad789 device usb:2 product:pad model:M367FC device:yingtian transport_id:22\n";
-static NSString *identifier = @"pad123";
-static BOOL key = YES, missing, cancelStart;
-static NSDictionary *existing;
-static unsigned probes;
-static NSTask *stalled;
-
-@interface TestControl : MicControl
-@end
-@implementation TestControl
-- (NSString *)findTool { return missing ? nil : NSBundle.mainBundle.executablePath; }
-- (NSString *)serial { return identifier; }
-- (BOOL)hasKey { return key; }
-- (BOOL)vacant:(NSString *)port {
-    if (stalled && self.owned == stalled) return YES;
-    return !existing[port] && !([port isEqual:@"5056"] && self.owned.running);
-}
-- (NSString *)devices:(NSArray *)server wanted:(BOOL (^)(void))wanted {
-    assert(server.count == 4 && [server[0] isEqual:@"-H"] && [server[1] isEqual:@"127.0.0.1"] &&
-           [server[2] isEqual:@"-P"]);
-    ++probes;
-    if (!wanted()) return nil;
-    if (existing[server[3]] == NSNull.null) return nil;
-    if (existing[server[3]]) return existing[server[3]];
-    assert([server[3] isEqual:@"5056"] && self.owned.running);
-    return match;
-}
-@end
-
-static NSString *prepare(TestControl *control) {
-    return [control prepareWhile:^BOOL{ return !cancelStart || control.owned == nil; }];
-}
-static void ready(TestControl *control, NSString *port) {
-    assert([prepare(control) isEqual:@"READY"]);
-    NSArray *expected = @[@"-H",@"127.0.0.1",@"-P",port,@"-t",@"11"];
-    assert([control.destination isEqual:expected]);
+static void interfaceTests(void) {
+    NSDictionary *d=@{@"Product":@"Xiaomi Pad 9 Pro Max", @"Transport":@"USB",
+        @"ProductID":@0x2d05, @"VendorID":@0x2717, @"PrimaryUsagePage":@(MP_HID_PAGE),
+        @"PrimaryUsage":@(MP_HID_USAGE), @"ReportDescriptor":[NSData dataWithBytes:MPDescriptor
+        length:sizeof MPDescriptor], @"MaxInputReportSize":@16, @"MaxOutputReportSize":@16};
+    assert(micInterface(d));
+    for (NSString *key in d) {
+        NSMutableDictionary *m=[d mutableCopy];
+        [m removeObjectForKey:key];assert(!micInterface(m));
+    }
+    NSMutableDictionary *p=[d mutableCopy];
+    p[@"VendorID"]=@0x18d1;assert(micInterface(p));
+    p[@"PrimaryUsagePage"]=@13;
+    p[@"PrimaryUsage"]=@2;assert(!micInterface(p));
+    p[@"PrimaryUsage"]=@4;assert(!micInterface(p));
+    p[@"PrimaryUsagePage"]=@1;p[@"PrimaryUsage"]=@6;assert(!micInterface(p));
+    p=[d mutableCopy];p[@"Transport"]=@"Bluetooth";assert(!micInterface(p));
+    p=[d mutableCopy];p[@"ReportDescriptor"]=[NSData data];assert(!micInterface(p));
 }
 
-// The only process that may be launched is a loopback-only foreground
-// server pinned to the single USB serial. Let a stranded fixture time out.
-static int fake(int argc, const char *argv[]) {
-    assert(argc==7 && !strcmp(argv[1],"-P") && !strcmp(argv[2],"5056"));
-    assert(!strcmp(argv[3],"--one-device") && !strcmp(argv[4],"pad123"));
-    assert(!strcmp(argv[5],"server") && !strcmp(argv[6],"nodaemon"));
-    assert(!strcmp(getenv("ADB_MDNS"),"0") && !strcmp(getenv("ADB_MDNS_AUTO_CONNECT"),"0"));
-    assert(!getenv("ADB_SERVER_SOCKET") && !getenv("ANDROID_SERIAL"));
-    sleep(8);
-    return 1;
+static void reports(void) {
+    MPReport probe=mp_request(MPProbe,micRequestID(),1), reply=probe;
+    assert(mp_valid(probe) && !mp_reply(probe,reply));
+    reply.state=MP_READY;
+    assert(mp_reply(probe,reply)==MP_READY && !mp_valid(reply));
+    for (size_t i=0;i<sizeof(MPReport);++i) {
+        MPReport stale=reply;
+        ((uint8_t *)&stale)[i]^=0x80;
+        assert(!mp_reply(probe,stale));
+    }
+    for (int i=0;i<=255;++i) {
+        MPReport r=mp_request(i,1,1);
+        assert(!!mp_valid(r)==(i>=MPProbe && i<=MPStatus));
+    }
+    assert(!mp_valid(mp_request(MPStart,1,0)));
+    assert(!mp_valid(mp_request(MPStart,0,1)));
+    assert(![micState(MP_LOST) isEqual:@""]);
 }
-int main(int argc, const char *argv[]) {
+
+static void lifecycle(void) {
+    struct MPListener s={0};
+    enum MPAction action;
+    #define run(op,id,n,t) mp_decide(&s,mp_request(op,id,n),t,&action)
+    assert(run(MPProbe,10,1,0)==MP_READY && action==MPNothing && !s.running);
+    assert(run(MPPulse,10,2,10)==MP_LOST && action==MPNothing);
+    assert(run(MPStart,10,2,10)==MP_LOST && action==MPNothing);
+    assert(run(MPStart,10,1,20)==MP_START && action==MPLaunch);
+    assert(run(MPStart,10,1,30)==MP_BUSY && action==MPNothing);
+    assert(run(MPStart,11,1,40)==MP_BUSY && action==MPNothing);
+    assert(run(MPEnd,11,2,50)==MP_LOST && action==MPNothing);
+    mp_status(&s,"WAIT");
+    assert(run(MPPulse,10,2,250)==MP_WAIT && action==MPRenew);
+    mp_status(&s,"LIVE");
+    assert(run(MPStatus,10,3,600)==MP_LIVE && action==MPNothing);
+    assert(run(MPPulse,10,2,900)==MP_LOST && action==MPNothing);
+    assert(!mp_expired(&s,1299));
+    // No message, replay or status query can extend the lease.
+    assert(run(MPPulse,10,4,1300)==MP_CLOSING && action==MPRelease);
+    assert(run(MPPulse,10,5,1310)==MP_CLOSING && action==MPNothing);
+    mp_status(&s,"STOP");
+    mp_finished(&s);
+    assert(run(MPStatus,10,6,1400)==MP_CHECK_OUTPUT);
+    assert(run(MPStart,10,1,1420)==MP_LOST);
+    // A new connection needs no pairing or secret.
+    assert(run(MPStart,24,1,1500)==MP_START && action==MPLaunch);
+    mp_status(&s,"LIVE");
+    assert(run(MPEnd,24,2,1600)==MP_CLOSING && action==MPRelease);
+    mp_status(&s,"RESTORED");mp_status(&s,"STOP");mp_finished(&s);
+    assert(run(MPStatus,24,3,1650)==MP_STOP);
+    assert(run(MPStart,27,1,2500)==MP_START && action==MPLaunch);
+    mp_status(&s,"PRIVACY");mp_status(&s,"STOP");mp_finished(&s);
+    assert(run(MPPulse,27,2,2560)==MP_PRIVACY && action==MPNothing);
+    assert(run(MPStart,33,1,3550)==MP_START);
+    mp_status(&s,"LIVE");mp_status(&s,"MUTED");mp_status(&s,"RESTORED");
+    mp_finished(&s);
+    assert(run(MPStatus,33,2,3800)==MP_MUTED);
+    assert(run(MPStart,34,1,4400)==MP_START);
+    s.expires=INT64_MAX;
+    assert(mp_expired(&s,4400+3610000));
+    #undef run
+}
+
+int main(void) {
     @autoreleasepool {
-        if (argc > 1) return fake(argc, argv);
-        TestControl *c = [TestControl new];
-        assert([[c prepareWhile:^BOOL{ return NO; }] isEqual:@"STOP"]);
-        for (NSString *invalid in @[@"", @"-fake", @"ip:5555", @"name\n", @"a b", @"x"]) {
-            identifier = invalid;
-            assert([prepare(c) isEqual:@"USB"] && !c.owned);
-        }
-        identifier = @"pad123";
-        missing = YES;
-        assert([prepare(c) isEqual:@"ADB"]);
-        missing = NO; key = NO;
-        assert([prepare(c) isEqual:@"NO_KEY"] && !c.owned && !probes);
-        existing = @{@"5037":match};
-        ready(c,@"5037");
-        assert(!c.owned);
-        existing = @{@"5056":match,@"5037":other};
-        ready(c,@"5056");
-        assert(!c.owned);
-        [c close];
-        key = YES;
-        existing = @{@"5056":NSNull.null};
-        assert([prepare(c) isEqual:@"PORT"] && !c.owned);
-        for (NSDictionary *inventory in @[@{@"5056":other}, @{@"5056":@""},
-              @{@"5037":@"pad123\tunauthorized usb:1\n"}, @{@"5037":@"pad123 offline usb:1\n"},
-              @{@"5056":[match stringByAppendingString:other]}]) {
-            existing = inventory;
-            assert([prepare(c) isEqual:@"USB"] && !c.owned && !c.destination);
-        }
-        existing = @{};
-        cancelStart = YES;
-        assert([prepare(c) isEqual:@"STOP"] && !c.owned);
-        cancelStart = NO;
-        ready(c,@"5056");
-        NSTask *original = c.owned;
-        assert(original.running && !c.lostServer);
-        ready(c,@"5056");
-        assert(original == c.owned);
-        [original terminate];
-        [original waitUntilExit];
-        assert(c.lostServer);
-        ready(c,@"5056");
-        NSTask *second = c.owned;
-        assert(second.running && second != original);
-        stalled = second;
-        ready(c,@"5056");
-        assert(!second.running && c.owned.running && c.owned != stalled);
-        second = c.owned;
-        identifier = nil;
-        assert([prepare(c) isEqual:@"USB"] && !second.running && !c.destination);
-        identifier = @"pad123";
-        ready(c,@"5056");
-        NSTask *last = c.owned;
-        [c close];
-        assert(!last.running && !c.owned && !c.destination);
-        puts("Wired service: exact identity, key, busy ports, reuse, cancellation, crash recovery, detach and cleanup OK");
+        interfaceTests();reports();lifecycle();
+        puts("USB control: exact vendor collection, stale messages, lease, stop, privacy and restoration OK");
     }
 }

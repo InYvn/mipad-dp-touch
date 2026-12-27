@@ -4,12 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
-/**
- * One manually or automatically authorized session, as the regular wired Android shell. USB audio
- * stays on the tablet until sent by the UAC2 gadget. ADB carries status only.
- */
+/** One module-local session. stdin is the writer's permission to continue,
+ * stdout only carries status. The PCM socket is private to this process pair. */
 public final class MicSession {
-    private static final String ENTRY="/data/adb/modules/mipad_dptouch_fullsplit_local/mic.sh";
+    private static final String SOURCE="/data/adb/modules/mipad_dptouch_fullsplit_local/lib/libmic-source.so";
     private static final String OWNER="com.milink.service";
     private static final String DISPLAY="dumpsys -t 2 activity activities | grep -q " +
         "'topResumedActivity=.*com.milink.service/com.milink.dpin.ui.display.DisplayModeActivity ' && echo display";
@@ -32,16 +30,16 @@ public final class MicSession {
         "else if(t==last[k]) row[k]=\"ambiguous\"} END {for(k in row) print row[k]}'";
     private static native boolean begin(int port);
     private static native boolean fill(byte[] block);
+    private static native boolean send(byte[] block);
     private static native void end();
 
     private static long ms() {return System.nanoTime()/1000000;}
     private volatile long heartbeat;
-    private volatile boolean stop, ready, done;
+    private volatile boolean stop, done;
     private volatile String stopReason="STOP";
     private String profile;
     private Object audio;
     private Method set;
-    private Process sink;
 
     private static void notifyMac(String code) {
         System.out.println("MIPAD "+code);
@@ -94,23 +92,6 @@ public final class MicSession {
         } catch(IOException ignored) {}
         terminate("STOP");
     }
-    private void watchSink() {
-        try(BufferedReader reader=new BufferedReader(new InputStreamReader(sink.getInputStream(),StandardCharsets.US_ASCII))) {
-            String s;
-            while ((s=reader.readLine())!=null) {
-                switch(s) {
-                case "WAIT": notifyMac("WAIT");break;
-                case "READY": ready=true; break;
-                case "SENDING": notifyMac("SENDING");break;
-                case "IDLE": case "MUTED": case "CONTROL": case "CARD":
-                case "NO_ENDPOINT": case "NO_CARD": case "BUSY": case "TIMEOUT": case "FORMAT":
-                    terminate(s);return;
-                default: terminate("MODULE");return;
-                }
-            }
-        } catch(IOException ignored) {}
-        terminate("MODULE");
-    }
     private void initRoute() throws Exception {
         Class.forName("android.os.Looper").getMethod("prepare").invoke(null);
         Class<?> am=Class.forName("android.media.AudioManager");
@@ -154,25 +135,17 @@ public final class MicSession {
         } catch(Exception e) {terminate("PRIVACY");}
     }
 
-    private void forward(boolean simulate, boolean brief, int input) throws Exception {
+    private void forward(int input) {
         byte[] data=new byte[960];
         long start=ms();
         boolean opened=false;
         try {
-            if (!simulate) {
-                if (!authorized() || !begin(input)) {terminate("INPUT");return;}
-                opened=true;
-                notifyMac("LIVE");
-            } else notifyMac("SIM");
-            OutputStream usb=sink.getOutputStream();
-            int tick=0, silent=0;
-            while (authorized() && ms()-start<(brief ? 3850L : 3600000L)) {
-                if (simulate) {
-                    if (tick>=400) break;
-                    SessionPolicy.marker(data,tick++);
-                    long wait=start+tick*10L-ms();
-                    if (wait>0) Thread.sleep(wait);
-                } else if (!fill(data)) {terminate("INPUT");break;}
+            if (!authorized() || !begin(input)) {terminate("INPUT");return;}
+            opened=true;
+            notifyMac("LIVE");
+            int silent=0;
+            while (authorized() && ms()-start<3600000L) {
+                if (!fill(data)) {terminate("INPUT");break;}
                 if (!authorized()) break;
                 int peak=0;
                 for (int i=0;i<data.length;i+=2) {
@@ -181,8 +154,7 @@ public final class MicSession {
                 }
                 if (peak>0) silent=0;
                 else if (++silent>=120) {terminate("SILENT");break;}
-                usb.write(data);
-                usb.flush();
+                if (!send(data)) {terminate("CONTROL");break;}
                 Arrays.fill(data,(byte)0);
             }
             if (!stop) terminate("STOP");
@@ -192,8 +164,7 @@ public final class MicSession {
         }
     }
 
-    private void drive(String option) throws Exception {
-        boolean simulate=option.equals("simulate"), brief=option.equals("brief");
+    private void drive() throws Exception {
         long starting=ms();
         daemon(this::watchMac);
         while (heartbeat==0 && !stop && ms()-starting<1800) Thread.sleep(15);
@@ -201,22 +172,9 @@ public final class MicSession {
         profile=query(PROFILE);
         int input=port();
         if (input==0) {terminate("PRIVACY");return;}
-        if (!simulate) {
-            initRoute();
-            // Only the two capture modes even load the native AAudio client.
-            File source=new File("libmic-source.so").getCanonicalFile();
-            if (!source.getPath().matches("/data/local/tmp/mipad-uac-[A-Za-z0-9]{8}/libmic-source\\.so"))
-                throw new IOException();
-            System.load(source.getPath());
-        }
-        if (!authorized()) return;
-        sink=new ProcessBuilder("/system/bin/su","-c",ENTRY).start();
-        sink.getErrorStream().close();
-        daemon(this::watchSink);
-        long waiting=ms();
-        while(authorized() && !ready && ms()-waiting<125000) Thread.sleep(25);
-        if (!authorized() || !ready) return;
-        if (simulate) {forward(true,false,0);return;}
+        initRoute();
+        if (!authorized() || !SOURCE.equals(new File(SOURCE).getCanonicalPath())) return;
+        System.load(SOURCE);
         SessionPolicy.Route before=route();
         if (before==null || !events().agreesWithStart(before) || port()!=input || !authorized()) {
             terminate("ROUTE");return;
@@ -232,10 +190,9 @@ public final class MicSession {
                 terminate("ROUTE");return;
             }
             daemon(()->watchRoute(input,paused));
-            forward(false,brief,input);
+            forward(input);
         } finally {
             stop=true;
-            if (sink!=null) {try {sink.getOutputStream().close();} catch(IOException ignored) {}}
             restore(before,earliest,latest);
         }
     }
@@ -247,8 +204,7 @@ public final class MicSession {
                    (heartbeat==0 ? ms()-born<3500 : authorized())) Thread.sleep(90);
             if (done) return;
             terminate("STOP");
-            // A blocked local USB pipe must not keep the microphone open.
-            if (sink!=null) sink.destroy();
+            // Allow a bounded interval for the owner of the pause to restore DP.
             for (int i=0;i<75 && !done;i++) Thread.sleep(50);
         } catch(Exception ignored) {}
         if (!done) Runtime.getRuntime().halt(74);
@@ -257,18 +213,14 @@ public final class MicSession {
     public static void main(String[] args) {
         MicSession session=new MicSession();
         try {
-            if (args.length!=1 || !args[0].matches("simulate|brief|live") ||
+            if (args.length!=0 ||
                 !Integer.valueOf(2000).equals(Class.forName("android.os.Process").getMethod("myUid").invoke(null)))
                 throw new IllegalArgumentException();
             daemon(session::watchdog);
-            session.drive(args[0]);
+            session.drive();
         } catch(Throwable e) {session.terminate("ERROR");}
         finally {
             session.stop=true;
-            if (session.sink!=null) {
-                try {session.sink.getOutputStream().close();} catch(IOException ignored) {}
-                session.sink.destroy();
-            }
             session.done=true;
             notifyMac(session.stopReason);
         }

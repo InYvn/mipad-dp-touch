@@ -165,7 +165,7 @@ def _mic_info(s, automatic, previous, error):
     if not automatic and s.get("available"):
         return "已关闭", "开麦时平板会暂停播放。应用释放输入后自动停麦。"
     if not s.get("device"):
-        return "未连接", s.get("micText") or "请检查 USB 连接和 2.6.0 或更高版本的平板模块。"
+        return "未连接", s.get("micText") or "请检查 USB 连接和 2.6.1 或更高版本的平板模块。"
     if s.get("micReady"):
         return "已就绪", "在应用中选择「%s」。开麦时平板会暂停播放。" % s["device"]
     return "未开麦", s.get("micText") or "正在检查有线连接…"

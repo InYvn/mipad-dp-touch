@@ -1,5 +1,5 @@
 // In-process audio controller for the main settings window. Only immutable
-// snapshots cross into AppKit. HAL operations never wait for the USB shell.
+// snapshots cross into AppKit. HAL operations never wait for USB reports.
 #import "Session.h"
 #import "mic/Input.h"
 #import "mic/Bridge.h"
@@ -8,8 +8,7 @@
     dispatch_queue_t _actions, _observer, _usb;
     dispatch_source_t _clock;
     dispatch_group_t _jobs;
-    NSURL *_payload;
-    BOOL _available, _enabled, _auto, _visible, _closed, _awake, _updating;
+    BOOL _enabled, _auto, _visible, _closed, _awake, _updating;
     NSUInteger _revision;
     MicInput _input;
     Demand _demand;
@@ -33,7 +32,7 @@
 @end
 
 @implementation DPTSoundHost
-- (instancetype)initWithResources:(NSString *)path {
+- (instancetype)init {
     if (!(self = [super init])) return nil;
     _actions = dispatch_queue_create("io.inyvn.dp.speakers", DISPATCH_QUEUE_SERIAL);
     _observer = dispatch_queue_create("io.inyvn.dp.input-status", DISPATCH_QUEUE_SERIAL);
@@ -44,12 +43,6 @@
     _code = @"OFF";
     _message = @"";
     _awake = YES;
-    _payload = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path.UTF8String] isDirectory:YES];
-    _available = YES;
-    for (NSString *file in @[@"classes.dex", @"mic-source.bin"]) {
-        NSURL *url = [_payload URLByAppendingPathComponent:file];
-        if (![NSFileManager.defaultManager isReadableFileAtPath:url.path]) _available = NO;
-    }
     _clock = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _observer);
     __weak DPTSoundHost *weak = self;
     dispatch_source_set_event_handler(_clock, ^{
@@ -64,7 +57,7 @@
 // disabled has no periodic microphone or speaker queries.
 - (void)reschedule {
     if (_closed) return;
-    BOOL quick = _bridge || (_enabled && _auto && _available) || _action;
+    BOOL quick = _bridge || (_enabled && _auto) || _action;
     uint64_t interval = quick ? 200*NSEC_PER_MSEC : NSEC_PER_SEC;
     dispatch_source_set_timer(_clock, quick || _visible ? DISPATCH_TIME_NOW : DISPATCH_TIME_FOREVER,
                               interval, 25*NSEC_PER_MSEC);
@@ -91,7 +84,7 @@
 }
 
 // The 200 ms observer only schedules work. Never make AppKit or the audio
-// observer wait for USB enumeration, a subprocess, or the user's approval.
+// observer wait for USB enumeration or the tablet's status report.
 - (void)watchControl:(Device)device {
     if (device != _controlDevice) {
         [self releaseControl];
@@ -99,9 +92,8 @@
         _nextCheck = 0;
     }
     if (!device || _checkingControl || _bridge) return;
-    BOOL lost = [_control lostServer];
-    if (!lost && NSProcessInfo.processInfo.systemUptime < _nextCheck) return;
-    if (!_controlStatus || lost) _controlStatus = @"PREPARING";
+    if (NSProcessInfo.processInfo.systemUptime < _nextCheck) return;
+    if (!_controlStatus) _controlStatus = @"PREPARING";
     _checkingControl = YES;
     NSUInteger epoch = _controlEpoch;
     dispatch_group_async(_jobs, _usb, ^{
@@ -117,9 +109,9 @@
                 self->_controlStatus = [status isEqual:@"STOP"] ? @"USB" : status;
                 BOOL ok = [status isEqual:@"READY"];
                 if (ok && !self->_bridge &&
-                    [@[@"USB",@"SERVER",@"PORT",@"NO_KEY",@"ADB"] containsObject:self->_code]) self->_code = @"OFF";
+                    [@[@"USB",@"NEED_MODULE",@"BUSY",@"LOST"] containsObject:self->_code]) self->_code = @"OFF";
                 self->_controlFailures = ok ? 0 : MIN(5u, self->_controlFailures + 1);
-                double delay = ok ? 60.0 : (double)(1u << (self->_controlFailures - 1));
+                double delay = ok ? 15.0 : (double)(1u << (self->_controlFailures - 1));
                 self->_nextCheck = NSProcessInfo.processInfo.systemUptime + delay;
             }
         }
@@ -162,7 +154,7 @@
 // The demand observer is the sole way to start a session. A click, a
 // connected device or an input already in use on launch is insufficient.
 - (void)startMicForDemand {
-    if (_closed || !_enabled || !_auto || !_awake || !_available || !_input.device ||
+    if (_closed || !_enabled || !_auto || !_awake || !_input.device ||
         _input.state != InputRead || _action || _bridge) return;
     _bound = _input.device;
     _code = @"START";
@@ -179,7 +171,11 @@
             NSString *result = @"STOP";
             if (!bridge.stopped && sessionUnlocked() && current.device == expected &&
                 current.state == InputRead) {
-                result = [bridge run:MicLive control:self->_control resources:self->_payload progress:^(NSString *code) {
+                result = [bridge runWithControl:self->_control wanted:^BOOL{
+                    if (bridge.stopped || !sessionUnlocked()) return NO;
+                    MicInput fresh = tabletInput(YES);
+                    return fresh.device == expected && fresh.state == InputRead;
+                } progress:^(NSString *code) {
                     @synchronized(self) {
                         if (!bridge.stopped) self->_code = code;
                     }
@@ -202,8 +198,8 @@
     BOOL watch;
     NSUInteger revision;
     @synchronized(self) {
-        if (_closed || (!_visible && !_bridge && !_action && (!_enabled || !_auto || !_available))) return;
-        watch = _enabled && _auto && _available;
+        if (_closed || (!_visible && !_bridge && !_action && (!_enabled || !_auto))) return;
+        watch = _enabled && _auto;
         revision = _revision;
     }
     BOOL awake = sessionUnlocked();
@@ -271,14 +267,13 @@
 - (NSDictionary *)snapshot {
     @synchronized(self) {
         NSMutableDictionary *r = [(_devices ?: @{}) mutableCopy];
-        BOOL autoReady = _auto && _enabled && _available && _awake;
+        BOOL autoReady = _auto && _enabled && _awake;
         BOOL ready = NO;
         NSString *text = micMessage(_code);
         BOOL idle = [@[@"OFF",@"STOP",@"IDLE"] containsObject:_code];
         if ([_code isEqual:@"CLOSING"]) text = @"正在停麦并检查平板扬声器…";
         else if (!_bridge && ![_code isEqual:@"CHECK_OUTPUT"]) {
-            if (!_available) text = @"此构建未包含平板采音组件。";
-            else if (!_enabled) text = @"桥接已暂停";
+            if (!_enabled) text = @"桥接已暂停";
             else if (!_input.device) text = @"等待平板 USB 输入 · 请检查连接和模块版本";
             else if (autoReady && ![_controlStatus isEqual:@"READY"])
                 text = micMessage(_controlStatus ?: @"PREPARING");
@@ -293,7 +288,7 @@
             }
         }
         [r addEntriesFromDictionary:@{
-            @"available":@(_available), @"device":_inputName ?: @"", @"mic":_code,
+            @"available":@YES, @"device":_inputName ?: @"", @"mic":_code,
             @"control":_controlStatus ?: @"", @"micReady":@(ready),
             @"micBusy":@(_bridge != nil), @"micText":text ?: @"", @"auto":@(_auto),
             @"busy":_action ?: @"", @"message":_message, @"sideVersion":@(_sideVersion)

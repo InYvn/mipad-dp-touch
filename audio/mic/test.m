@@ -1,108 +1,70 @@
+/* Exercise the Mac bridge against the actual module state machine. No USB. */
 #import "Bridge.h"
+#include "../../tablet/microphone/listener.h"
 #include <assert.h>
-#include <signal.h>
-#include <unistd.h>
 
-@interface FixtureControl : MicControl
+enum Scenario { Normal, Abort, Denied, Disconnect, LostReply, WrongModule, FailedRestore };
+@interface Harness : MicControl {
+    struct MPListener _tablet;
+}
+@property enum Scenario scenario;
+@property unsigned starts, releases, beats, probes, closes;
+@property BOOL wanted;
 @end
-@implementation FixtureControl
-- (NSString *)findTool { return NSBundle.mainBundle.executablePath; }
-- (NSString *)serial { return @"fake"; }
-- (BOOL)vacant:(NSString *)port { return ![port isEqual:@"5056"]; }
-- (BOOL)hasKey { return NO; }
+@implementation Harness
+- (int)exchange:(MPReport)r {
+    if (self.scenario==Disconnect && self.starts) return MP_UNKNOWN;
+    enum MPAction action;
+    int state=mp_decide(&_tablet,r,(int64_t)(NSProcessInfo.processInfo.systemUptime*1000),&action);
+    switch (action) {
+    case MPLaunch:
+        ++self.starts;
+        if (self.scenario==Denied) {mp_status(&_tablet,"PRIVACY");mp_finished(&_tablet);}
+        else mp_status(&_tablet,"LIVE");
+        if (self.scenario==LostReply) return MP_UNKNOWN;
+        break;
+    case MPRenew:
+        ++self.beats;
+        if (self.beats>=2) self.wanted=NO;
+        break;
+    case MPRelease:
+        ++self.releases;
+        if (self.scenario!=FailedRestore) mp_status(&_tablet,"RESTORED");
+        mp_status(&_tablet,"STOP");mp_finished(&_tablet);
+        break;
+    case MPNothing:break;
+    }
+    return state;
+}
+- (NSString *)openWhile:(BOOL (^)(void))wanted {
+    ++self.probes;
+    if (self.scenario==WrongModule) return @"NEED_MODULE";
+    if (!wanted()) return @"STOP";
+    if (self.scenario==Abort) self.wanted=NO;
+    return micState([self exchange:mp_request(MPProbe,7,1)]);
+}
+- (void)close {++self.closes;}
 @end
-
-static void reply(const char *s) {
-    fprintf(stdout,"MIPAD %s\n",s);fflush(stdout);
+static void check(enum Scenario scenario,NSString *expect,unsigned starts,unsigned releases) {
+    Harness *h=[Harness new];h.scenario=scenario;h.wanted=YES;
+    MicBridge *bridge=[MicBridge new];
+    __block BOOL live=NO;
+    NSString *result=[bridge runWithControl:h wanted:^BOOL{return h.wanted;}
+        progress:^(NSString *s){if ([s isEqual:@"LIVE"]) live=YES;}];
+    assert([result isEqual:expect]);
+    assert(h.probes==1 && h.closes==1 && h.starts==starts && h.releases==releases);
+    assert(live==(scenario==Normal || scenario==FailedRestore));
 }
-static int mock(int argc, const char *argv[]) {
-    assert(argc>=7 && !strcmp(argv[2],"127.0.0.1"));
-    if (!strcmp(argv[5],"devices")) {
-        puts("fake device usb:1 product:tablet model:M367FC device:yingtian transport_id:176");
-        puts("wifi:5555 device product:tablet model:M367FC device:yingtian transport_id:182");
-        return 0;
-    }
-    assert(argc==10 && !strcmp(argv[5],"-t") && !strcmp(argv[6],"176"));
-    assert(!strcmp(argv[7],"shell") && !strcmp(argv[8],"-T"));
-    const char *cmd=argv[9];
-    reply("DEX");
-    int scenario=getchar();
-    for(int i=0;i<17999;i++) assert(getchar()==0);
-    if (strstr(cmd,"MicSession simulate")) assert(scenario=='s');
-    else {
-        assert(scenario!='s');
-        reply("LIB");
-        for(int i=0;i<12000;i++) assert(getchar()==0);
-    }
-    reply("RUN");
-    assert(getchar()=='+');
-    reply("WAIT");
-    if (scenario=='x') return 0;
-    if (scenario=='p') {reply("PRIVACY");reply("CLEAN");return 0;}
-    reply(scenario=='s'?"SIM":"LIVE");
-    if (scenario=='d') return 0;
-    if (scenario=='c') assert(getchar()==EOF);
-    else {assert(getchar()=='+');assert(getchar()=='+');}
-    if (scenario!='s') reply(scenario=='f'?"CHECK_OUTPUT":"RESTORED");
-    reply(scenario=='m'?"MUTED":"STOP");
-    reply("CLEAN");
-    return 0;
-}
-
-static void testTransport(void) {
-    NSFileManager *fm=NSFileManager.defaultManager;
-    NSURL *temp=[fm.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
-    assert([fm createDirectoryAtURL:temp withIntermediateDirectories:NO attributes:nil error:NULL]);
-    NSData *fakeSource=[NSMutableData dataWithLength:12000];
-    assert([fakeSource writeToURL:[temp URLByAppendingPathComponent:@"mic-source.bin"] atomically:YES]);
-    NSDictionary *expect=@{@"s":@"STOP",@"c":@"STOP",@"m":@"MUTED",@"d":@"CHECK_OUTPUT",
-        @"p":@"PRIVACY",@"x":@"LOST",@"f":@"CHECK_OUTPUT",@"r":@"STOP"};
-    for (NSString *scenario in expect) {
-        NSMutableData *dex=[NSMutableData dataWithLength:18000];
-        ((char *)dex.mutableBytes)[0]=scenario.UTF8String[0];
-        assert([dex writeToURL:[temp URLByAppendingPathComponent:@"classes.dex"] atomically:YES]);
-        MicBridge *bridge=[MicBridge new];
-        MicMode mode=[scenario isEqual:@"s"]? MicSimulation : [scenario isEqual:@"r"]?MicBrief:MicLive;
-        NSMutableArray *received=[NSMutableArray new];
-        NSString *result=[bridge run:mode control:[FixtureControl new] resources:temp progress:^(NSString *s){
-            [received addObject:s]; if ([s isEqual:@"LIVE"] && [scenario isEqual:@"c"]) bridge.stopped=YES;
-        }];
-        assert([result isEqual:expect[scenario]]);
-        assert([received.firstObject isEqual:@"WAIT"]);
-        if (mode==MicSimulation) assert([received.lastObject isEqual:@"SIM"]);
-    }
-    assert([fm removeItemAtURL:temp error:NULL]);
-    puts("Mock USB lifecycle: idle, test-only, consent failure, cancel, heartbeat, mute, disconnect, restore OK");
-}
-
-int main(int argc, const char *argv[]) {
+int main(void) {
     @autoreleasepool {
-        signal(SIGPIPE,SIG_IGN);
-        if (argc>1 && !strcmp(argv[1],"-H")) return mock(argc,argv);
-        NSString *one=@"abc2134    device usb:0-1 product:pad model:M367FC device:yingtian transport_id:19\n";
-        NSString *wireless=@"test:5555  device product:pad model:M367FC device:yingtian transport_id:20\n";
-        assert([micTransportID([wireless stringByAppendingString:one],@"abc2134") isEqual:@"19"]);
-        assert(!micTransportID(wireless,@"test:5555"));
-        assert(!micTransportID(one,@"xyz2134"));
-        assert(!micTransportID([one stringByAppendingString:one],@"abc2134"));
-        for (NSString *s in @[@"device ",@"usb:",@"M367FC",@"yingtian ",@"19"])
-            assert(!micTransportID([one stringByReplacingOccurrencesOfString:s withString:@"x"],@"abc2134"));
-        NSData *dex=[@"fake-dex" dataUsingEncoding:NSUTF8StringEncoding];
-        NSData *lib=[@"fake-lib" dataUsingEncoding:NSUTF8StringEncoding];
-        assert(!micCommand(MicLive,dex,nil));
-        assert(!micCommand(-1,dex,lib));
-        NSString *sim=micCommand(MicSimulation,dex,nil);
-        assert([sim containsString:@"MicSession simulate"] && ![sim containsString:@"MIPAD LIB"]);
-        assert(![sim containsString:@"MicSession live"]);
-        for (NSInteger mode=MicSimulation; mode<=MicLive;mode++) {
-            NSString *s=micCommand(mode,dex,lib);
-            assert([s containsString:@"trap cleanup EXIT"] && [s containsString:@"sha256sum"]);
-            for (NSString *forbidden in @[@"su -c",@"setenforce",@"appops",@"pm grant",@"tcpip",@"push ",@"logcat -c"])
-                assert(![s containsString:forbidden]);
-            assert([s containsString:@"MIPAD LIB"]==(mode!=MicSimulation));
-        }
-        puts("Mac USB selection, simulated-only payload, no permissions or implicit capture OK");
-        testTransport();
+        check(Normal,@"STOP",1,1);
+        check(Abort,@"STOP",0,0);
+        check(Denied,@"PRIVACY",1,0);
+        check(Disconnect,@"LOST",1,0);
+        check(LostReply,@"STOP",1,1);
+        check(WrongModule,@"NEED_MODULE",0,0);
+        check(FailedRestore,@"CHECK_OUTPUT",1,1);
+        for (int i=MP_STOP;i<MP_LIMIT;i++) assert(micMessage(micState(i)).length);
+        puts("Mac and tablet: probe, cancel, two-way USB, loss, old module, privacy and restore warning OK");
     }
-    return 0;
 }

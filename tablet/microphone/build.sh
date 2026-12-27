@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the tablet-side helpers as bundled data, never as an APK.
+# Build the local worker for the tablet module. The Mac contains no Android payload.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 top="$(cd "$here/../.." && pwd)"
@@ -24,4 +24,4 @@ else
 fi
 "${d8[@]}" --release --min-api 34 --output "$resources" "$work/dex/"*.class
 "$cc" -fPIC -shared -fvisibility=hidden -std=c17 -O2 -Wall -Wextra -Werror \
-    -Wl,-z,max-page-size=16384 "$src/mic-source.c" -laaudio -o "$resources/mic-source.bin"
+    -Wl,-z,max-page-size=16384 "$src/mic-source.c" -laaudio -o "$resources/libmic-source.so"

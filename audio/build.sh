@@ -37,13 +37,7 @@ clang -O3 -Wall -Wextra -Werror -I. Alignment.c tests/alignment.c -o "$tmp/align
 "$tmp/alignment"
 clang -O2 -Wall -Wextra -Werror -I. tests/demand.c -o "$tmp/demand"
 "$tmp/demand"
-mode="${DPT_USB_MIC:-auto}"
-if [[ "$mode" == "1" ]] || { [[ "$mode" == "auto" ]] &&
-    [[ -d "${ANDROID_NDK_HOME:-$HOME/android-ndk-r27c}" ]] &&
-    { [[ -n "${R8_JAR:-}" ]] || command -v "${D8:-d8}" >/dev/null; }; }; then
-    bash mic/build.sh "$tmp/payload"
-    mkdir -p "$out/sound"
-    cp "$tmp/payload/"{classes.dex,mic-source.bin} "$out/sound/"
-else
-    echo "未构建平板麦克风组件。需要本机 JDK、NDK 和 D8，可指定 DPT_USB_MIC=1 严格检查。"
+if LC_ALL=C strings "$out/$lib" | grep -E 'platform-tools|\.android/adbkey|\.local/bin/adb|classes\.dex|mic-source\.bin|/system/bin/su|/data/local/tmp'; then
+    echo "Unexpected Android transport dependency in $lib" >&2
+    exit 1
 fi

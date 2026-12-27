@@ -71,6 +71,8 @@ act_previous_split() {
   1c124937e8315228c8dfb96f01485a29266838aa38d78285c2c1ef3d22ec8ae4) echo '2.4.1';;
   640611aea891fd69f595334b291accfdff662e8b8f2892e0315c256c37f1721d) echo '2.4.1 (bc02b2a)';;
   034b11a3aa82c95d8aafc3c0fdb246201c522e00960cd8da50f33e5ea0e07f13) echo '2.4.2-test1 / 2.4.1 (874c6cf)';;
+  1d2c508fb897d58d2aa3ac522914229b5f11bd29ec105b89caebc37522c862f7|\
+  ec3eacb5a57ca817b4b628675cb41638e96993d7c6700512bac52d6a758c2e0a) echo '2.6.0';;
   *) return 1;;
  esac
 }
@@ -91,10 +93,21 @@ act_auto_running() (
  ! "$MIPAD_PLATFORM_BUSYBOX" flock -n 8
 )
 
+# Start the module-local HID listener only after the verified microphone
+# profile was committed. No inherited installation/activation locks or pipes.
+# The executable takes its own singleton lock and exits on disable or upgrade.
+act_listen() {
+ case "$1" in mic|inkmic) ;; *) return 0;; esac
+ [ "${MODDIR:-}" = /data/adb/modules/mipad_dptouch_fullsplit_local ] &&
+ act_module_current && [ -x "$MODDIR/bin/usb-listener" ] || return 0
+ "$MODDIR/bin/usb-listener" 8>&- 9>&- </dev/null >/dev/null 2>&1 &
+}
+
 act_mic_status() {
  local label='普通双接口'
  [ "$1" != inkmic ] || label='笔优先'
- if [ "$(readlink "$ACT_GADGET/configs/b.1/function4")" = '../../../../usb_gadget/g1/functions/uac2.mipad_mic' ]; then
+ if [ "$(readlink "$ACT_GADGET/configs/b.1/function4")" = '../../../../usb_gadget/g1/functions/uac2.mipad_mic' ] &&
+    [ "$(readlink "$ACT_GADGET/configs/b.1/function5")" = '../../../../usb_gadget/g1/functions/hid.mipad_mic' ]; then
   act_msg "${label}已加载。USB 麦克风接口已连接。请在 Mac 的 Mipad DP Touch → 设置 → 声音中开启自动开麦。"
  else
   act_msg "${label}已加载，未确认 USB 麦克风接口。请检查连接，触控可单独使用。"
@@ -189,6 +202,8 @@ act_disconnected() {
  [ -d "$ACT_GADGET/configs/b.1" ] && [ -d "$ACT_GADGET/functions" ] &&
  [ ! -e "$ACT_GADGET/configs/b.1/function3" ] && [ ! -L "$ACT_GADGET/configs/b.1/function3" ] &&
  [ ! -e "$ACT_GADGET/configs/b.1/function4" ] && [ ! -L "$ACT_GADGET/configs/b.1/function4" ] &&
+ [ ! -e "$ACT_GADGET/configs/b.1/function5" ] && [ ! -L "$ACT_GADGET/configs/b.1/function5" ] &&
+ [ ! -e "$ACT_GADGET/functions/hid.mipad_mic" ] && [ ! -L "$ACT_GADGET/functions/hid.mipad_mic" ] &&
  [ ! -e "$ACT_GADGET/functions/uac2.mipad_mic" ] && [ ! -L "$ACT_GADGET/functions/uac2.mipad_mic" ] &&
  [ ! -e "$ACT_GADGET/functions/hid.mipad_pen" ] && [ ! -L "$ACT_GADGET/functions/hid.mipad_pen" ]
 }
@@ -502,11 +517,13 @@ activate() {
  esac
  if act_loaded "$mode" && act_mode_ready "$mode"; then
   act_mic_preference "$choice" || { act_msg '无法保存 USB 麦克风偏好。'; return 1; }
+  act_listen "$mode"
   act_msg '所选模式已加载。'; return 0
  fi
  act_disconnected || { act_msg '请拔掉平板 USB‑C 线，等 DP‑in 退出后再试。当前模式未变。'; return 1; }
  if act_prepared "$mode"; then
   act_mic_preference "$choice" || { act_msg '无法保存 USB 麦克风偏好。'; return 1; }
+  act_listen "$mode"
   act_msg '已准备，请接回 Mac。'; return 0
  fi
  previous=$(act_snapshot) || { act_msg '无法确认 DP‑in 服务状态，未修改。'; return 1; }
@@ -518,6 +535,7 @@ activate() {
  fi
  if act_install "$mode" && act_disconnected && act_save_mode "$mode" "$choice"; then
   ACT_COMMITTED=1
+  act_listen "$mode"
   act_cleanup; act_msg '已准备，请接回 Mac 并进入 DP-in。'; return 0
  fi
  if act_restore; then

@@ -11,5 +11,6 @@ if [ "$#" -gt 2 ] || [ ! -f "$BASE" ]; then
     exit 2
 fi
 "$HERE/native/build_android.sh" "$HERE/native/build"
+bash "$HERE/microphone/build.sh" "$HERE/native/build"
 exec python3 "$HERE/package_pen_split.py" --base "$BASE" \
     --dso "$HERE/native/build/fullsplit-pen-split.so" --output-dir "$OUT"

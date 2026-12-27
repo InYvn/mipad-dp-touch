@@ -38,6 +38,8 @@ printf 'hot_run=%s\n' "${MODULE_HOT_RUN_SCRIPT:-none}"
                     'perm=uninstall.sh 0755', 'perm=hal-patch 0755'}
         if (root / 'mic.sh').exists():
             expected.update({'perm=mic.sh 0755', 'perm=usb-writer 0755'})
+            if (root / 'bin/usb-listener').exists():
+                expected.add('perm=usb-listener 0755')
             if '自动提供 USB 麦克风' not in result.stdout or 'USB 麦克风默认关闭' in result.stdout:
                 raise AssertionError('Installer must explain automatic USB input and Mac opt-in')
         if not expected.issubset(result.stdout.splitlines()) or '无需打开模块页' not in result.stdout:
@@ -99,6 +101,19 @@ def check(package):
             raise AssertionError('Missing automatic activation scripts')
         if len(listed) != len(installed) or set(listed) != installed:
             raise AssertionError('Runtime manifest must cover every retained member exactly once')
+        if int(props["versionCode"]) >= 20601:
+            assert {'bin/classes.dex', 'bin/usb-listener', 'lib/libmic-source.so'} <= installed
+            assert not any(k.endswith('.apk') or k.endswith('/adb') for k in installed)
+            for name in ('bin/classes.dex', 'bin/usb-listener', 'lib/libmic-source.so'):
+                blob = archive.read(name)
+                assert b'/data/local/tmp' not in blob and b'/system/bin/su' not in blob
+                expected = 0o755 if name == 'bin/usb-listener' else 0o644
+                assert (archive.getinfo(name).external_attr >> 16) & 0o777 == expected
+            assert b'AAudio' not in archive.read('bin/usb-listener')
+            assert b'AAudio' in archive.read('lib/libmic-source.so')
+            assert b'LMicSession;' in archive.read('bin/classes.dex')
+            assert b'hid.mipad_mic' in archive.read('bin/usb-listener')
+            assert b'usb-listener' in archive.read('activation.sh')
         if 'mic.sh' in installed:
             for name in ('bin/usb-writer', 'mic.sh', 'lib/fullsplit-pen-mic.so', 'lib/fullsplit-pen-guard-mic.so'):
                 expected = 0o644 if name.endswith('.so') else 0o755

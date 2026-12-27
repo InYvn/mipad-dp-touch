@@ -1,6 +1,6 @@
 id=mipad_dptouch_fullsplit_local
 name=Mipad DP Touch 触控解锁
-version=2.6.0
-versionCode=20600
+version=2.6.1
+versionCode=20601
 author=InYvn
-description=让小米平板 9 Pro Max 通过 DP-in 成为 Mac 的触控副屏。支持多点触控、压感笔、悬浮键盘和笔优先。适配的固件自动提供 USB 麦克风，在 Mac 开启后按需使用。
+description=让小米平板 9 Pro Max 通过 DP-in 成为 Mac 的触控副屏。配合 Mipad DP Touch 使用多点触控、压感笔、悬浮键盘功能键和触控板手势，写画时可选笔优先防误触。

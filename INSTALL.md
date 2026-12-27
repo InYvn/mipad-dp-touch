@@ -25,13 +25,13 @@
 
 ## 安装
 
-只用扬声器无需更新平板模块。要用平板输入，请按[平板 USB 麦克风指南](audio/mic/README.md)安装 2.6.0 模块。支持的固件自动提供 USB 输入，无需在模块页切换。已有有线调试和 KernelSU 授权时，在 Mac 上打开一次「设置 → 声音 → 应用调用时自动开麦」。macOS 可能将新设备选为默认输入。
+只用扬声器时，原有模块可以继续使用。要用[平板麦克风](audio/mic/README.md)，请把 Mac App 和平板模块都更新到 2.6.1，在 Mac 上打开「设置 → 声音 → 应用调用时自动开麦」。macOS 可能将平板选为默认输入。
 
-1. 从 [GitHub 最新正式版](https://github.com/InYvn/mipad-dp-touch/releases/latest) 下载 Mac 端的 `Mipad-DP-Touch-2.6.0.dmg`，核对校验值后双击打开。
+1. 从 [GitHub 最新正式版](https://github.com/InYvn/mipad-dp-touch/releases/latest) 下载 Mac 端的 `Mipad-DP-Touch-2.6.1.dmg`，核对校验值后双击打开。
 2. 把里面的 **Mipad DP Touch** 拖到旁边的 **「应用程序」**。
 3. 从「应用程序」里双击打开。
 
-> **Mac 版使用本地临时签名，未经过 Apple 公证。** 下载后可在终端运行 `shasum -a 256 ~/Downloads/Mipad-DP-Touch-2.6.0.dmg`，核对 [2.6.0 发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.0) 中 DMG 的 SHA-256。文件名或保存位置不同时，请改用实际路径。
+> **Mac 版使用本地临时签名，未经过 Apple 公证。** 下载后可在终端运行 `shasum -a 256 ~/Downloads/Mipad-DP-Touch-2.6.1.dmg`，核对 [2.6.1 发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.1) 中 DMG 的 SHA-256。文件名或保存位置不同时，请改用实际路径。
 >
 > 如果系统只提示无法验证开发者，且已确认来源、摘要和文件完整性，可以在「系统设置 → 隐私与安全性 → 安全性」核对本次拦截，选择「仍要打开」。若提示「已损坏」或摘要不一致，请停止安装并重新下载核对。
 

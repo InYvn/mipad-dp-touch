@@ -1,5 +1,5 @@
 /*
- * Sink only. Runs inside the module. No microphone API, no ALSA capture
+ * Module-local USB sink and lifetime guard. No microphone API, ALSA capture
  * device, no network, no general device selection and no persistent data.
  * The only possible target is this module's single UAC2 gadget playback PCM.
  */
@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sound/asound.h>
+#include "worker.h"
 
 #define ROOT "/config/usb_gadget/g1"
 #define FUNC ROOT "/functions/uac2.mipad_mic"
@@ -167,66 +168,92 @@ static int send_period(int pcm, int ctl, int16_t *buf) {
 }
 
 static void status(const char *value) {
-    puts(value);
+    printf("MIPAD %s\n",value);
     fflush(stdout);
 }
 
-static int stream(int pcm,int ctl) {
+/* The listener sends exactly one '+' per current USB heartbeat. Its exit
+ * closes this pipe. The worker only receives pulses while UAC is active. */
+static int pulse(void) {
+    unsigned char buf[16];
+    ssize_t n=read(STDIN_FILENO,buf,sizeof buf);
+    if (n<=0) return 0;
+    for (ssize_t i=0;i<n;i++) if (buf[i]!='+') return 0;
+    return 1;
+}
+
+static const char *state_error(int state) {
+    return state<0 ? "CONTROL" : state==2 ? "MUTED" : "IDLE";
+}
+
+static const char *stream(int pcm,int ctl,int voice,int beat) {
     int16_t data[Period]={0};
-    int used=0, sent=0, rc=1;
-    int64_t until=now_ms()+6000;
-    status("READY");
-    while (now_ms()<until) {
+    int64_t born=now_ms(), until=born+7500, expires=born+1150;
+    if (host(ctl)!=1 || write(beat,"+",1)!=1) return "IDLE";
+    while (now_ms()<until && now_ms()<expires && now_ms()-born<3610000) {
+        struct pollfd p[2]={{.fd=STDIN_FILENO,.events=POLLIN},{.fd=voice,.events=POLLIN}};
+        int r=poll(p,2,35);
+        if (r<0 && errno==EINTR) continue;
+        if (r<0 || (p[0].revents&(POLLHUP|POLLERR|POLLNVAL))) return "STOP";
         int state=host(ctl);
-        if (state!=1) {
-            status(state<0 ? "CONTROL" : state==2 ? "MUTED" : "IDLE");
-            rc=state<0;
-            break;
+        if (state!=1) return state_error(state);
+        if (p[0].revents&POLLIN) {
+            if (!pulse() || write(beat,"+",1)!=1) return "STOP";
+            expires=now_ms()+1150;
         }
-        struct pollfd p={.fd=STDIN_FILENO,.events=POLLIN};
-        int r=poll(&p,1,35);
-        if (!r || (r<0 && errno==EINTR)) continue;
-        if (r<0 || (p.revents&(POLLHUP|POLLERR|POLLNVAL))) { rc=0;break; }
-        ssize_t n=read(STDIN_FILENO,(char *)data+used,(size_t)(Bytes-used));
-        if (n<=0) {rc=n<0;break;}
-        used+=(int)n;
-        if (used!=Bytes) continue;
-        if (send_period(pcm,ctl,data)) break;
-        memset(data,0,sizeof data);
-        used=0;
-        if (!sent) {status("SENDING");sent=1;}
-        until=now_ms()+850;
+        if (p[1].revents&(POLLHUP|POLLERR|POLLNVAL)) return "STOP";
+        if (p[1].revents&POLLIN) {
+            ssize_t n=recv(voice,data,Bytes,MSG_TRUNC|MSG_DONTWAIT);
+            int ok=n==Bytes && send_period(pcm,ctl,data)==0;
+            for (int i=0;i<Period;i++) ((volatile int16_t *)data)[i]=0;
+            if (!ok) return n==0 ? "STOP" : "CONTROL";
+            until=now_ms()+850;
+        }
     }
-    for(int i=0;i<Period;i++) ((volatile int16_t *)data)[i]=0;
-    return rc;
+    return now_ms()>=until ? "TIMEOUT" : "STOP";
 }
 
 int main(int argc,char **argv) {
     struct rlimit limit={0,0};
     if (argc!=1 || !argv || getuid()!=0 || setrlimit(RLIMIT_CORE,&limit)) return 64;
-    alarm(7500);
+    signal(SIGPIPE,SIG_IGN);
+    alarm(3640);
     if (!own_endpoint()) {status("NO_ENDPOINT");return 2;}
     int card=device_number();
     if (card<=0) {status("NO_CARD");return 3;}
     int ctl=card_controls(card);
     if (ctl<0) {status("CARD");return 4;}
-    int lock=open("/data/adb/mipad_dptouch_v102/activation.lock",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    int lock=open(MIC_STATE "/activation.lock",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
     if (lock<0 || flock(lock,LOCK_NB|LOCK_EX)) {status("BUSY");return 5;}
     status("WAIT");
-    int64_t until=now_ms()+120000;
-    for (;;) {
-        int state=host(ctl);
-        if (state<0) {status("CONTROL");return 6;}
-        if (state==2) {status("MUTED");return 7;}
-        if (state==1) break;
-        if (now_ms()>=until) {status("TIMEOUT");return 8;}
-        struct pollfd p={.fd=STDIN_FILENO,.events=POLLIN};
-        if (poll(&p,1,100)!=0) return 9;
-    }
+    struct pollfd p={.fd=STDIN_FILENO,.events=POLLIN};
+    if (poll(&p,1,1000)!=1 || p.revents!=POLLIN || !pulse()) return 6;
+    /* Never start Android audio on a control command alone. */
+    int state=host(ctl);
+    if (state!=1) {status(state_error(state));return 7;}
     int pcm=playback(card);
-    if (pcm<0) {status("FORMAT");return 10;}
-    int rc=stream(pcm,ctl);
+    if (pcm<0) {status("FORMAT");return 8;}
+    int beat,voice;
+    pid_t worker=new_worker(&beat,&voice);
+    if (worker<0) {status("MODULE");return 9;}
+    const char *code=stream(pcm,ctl,voice,beat);
+    close(beat);
+    close(voice);
     (void)ioctl(pcm,SNDRV_PCM_IOCTL_DROP);
-    close(pcm); close(ctl); close(lock);
-    return rc;
+    close(pcm);
+    close(ctl);
+    if (strcmp(code,"STOP")) status(code);
+    /* The Java worker must be allowed to restore its own pause. */
+    int result;
+    int64_t deadline=now_ms()+5600;
+    while (now_ms()<deadline) {
+        pid_t done=waitpid(worker,&result,WNOHANG);
+        if (done==worker) return WIFEXITED(result) ? WEXITSTATUS(result) : 10;
+        if (done<0 && errno!=EINTR) return 11;
+        usleep(25000);
+    }
+    kill(worker,SIGKILL);
+    (void)waitpid(worker,NULL,0);
+    status("CHECK_OUTPUT");
+    return 12;
 }

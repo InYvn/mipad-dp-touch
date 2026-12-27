@@ -23,3 +23,6 @@ done
 "$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android34-clang" \
   -std=c17 -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 \
   "$HERE/../microphone/usb-writer.c" -o "$OUT/usb-writer"
+"$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android34-clang" \
+  -std=c17 -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 \
+  "$HERE/../microphone/usb-listener.c" -o "$OUT/usb-listener"

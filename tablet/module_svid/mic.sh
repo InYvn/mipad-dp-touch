@@ -1,6 +1,6 @@
 #!/system/bin/sh
-# Called once per Mipad DP Touch session. Only the UAC2 *playback* writer runs here.
-# Never load a program, arguments, a configuration path or code from the sender.
+# Fixed local entry for one USB session. No executable, path, arguments or
+# configuration can be provided by the host. Revalidate before every start.
 set -eu
 umask 077
 export PATH=/system/bin:/system/xbin
@@ -18,6 +18,9 @@ box=/data/adb/ksu/bin/busybox
 cd "$mod"
 "$box" sha256sum -c files.sha256 >/dev/null || exit 71
 state=/data/adb/mipad_dptouch_v102
+[ ! -e "$state/off" ] && [ ! -L "$state/off" ] &&
+[ "$(readlink /config/usb_gadget/g1/configs/b.1/function5)" = '../../../../usb_gadget/g1/functions/hid.mipad_mic' ] &&
+[ ! -L "$mod/bin/classes.dex" ] && [ ! -L "$mod/lib/libmic-source.so" ] &&
 [ ! -e "$state/usb-mic-off" ] && [ ! -L "$state/usb-mic-off" ] &&
 [ -f "$state/pen-mode" ] && [ ! -L "$state/pen-mode" ] || exit 72
 case "$(cat "$state/pen-mode")" in

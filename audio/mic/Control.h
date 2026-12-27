@@ -1,15 +1,15 @@
 #import <Foundation/Foundation.h>
+#import "../../tablet/microphone/UsbControl.h"
 
-// All operations except lostServer run on the sound host's serial USB queue.
-// Preparing a transport never runs an Android shell or opens an audio stream.
+// Operations are scoped to a single block on the host's serial USB queue.
+// A readiness probe never requests a session and keeps no HID device open.
 @interface MicControl : NSObject
-@property(nonatomic, readonly, copy) NSString *tool;
-@property(nonatomic, readonly, copy) NSArray<NSString *> *destination;
 - (NSString *)prepareWhile:(BOOL (^)(void))wanted;
-- (BOOL)lostServer;
+- (NSString *)openWhile:(BOOL (^)(void))wanted;
+- (int)exchange:(MPReport)request;
 - (void)close;
 @end
 
-NSString *micTransportID(NSString *devices, NSString *serial);
-NSTask *micProcess(NSString *tool, NSArray *arguments, NSPipe *out, NSPipe *in);
-void finishMicTask(NSTask *task);
+BOOL micInterface(NSDictionary *properties);
+uint32_t micRequestID(void);
+NSString *micState(int state);

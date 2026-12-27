@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2.6.1 — 2026-12-27（App + 模块）
+
+[下载 Mac App 与平板模块](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.1) · [平板麦克风](audio/mic/README.md) · [安装与升级](README.md#快速开始)
+
+* Mac 通过同一根 USB-C 线向平板模块发送麦克风启停请求。请将两端一起更新到 2.6.1。首次使用在「设置 → 声音」打开「应用调用时自动开麦」，升级保留原有选择。
+* 仅接线和检查就绪状态时保持停麦。应用释放输入、锁屏或连接中断后，模块结束采音并检查是否能恢复平板播放。开麦期间请使用 Mac 扬声器或耳机。[查看实机验证](docs/dp-in-microphone.md)
+* 补齐了官网设置页的声音图标，更新了麦克风使用说明。
+
 ## 2.6.0 — 2026-12-27（App + 模块）
 
 [下载 Mac App 与平板模块](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.0) · [声音与同步](audio/README.md) · [平板麦克风](audio/mic/README.md) · [安装与升级](README.md#快速开始)

@@ -6,7 +6,7 @@
 static atomic_uint reading, calls, writes;
 static atomic_bool awake = true;
 static atomic_uint prepares, closes;
-static atomic_bool connected = true, hold, lost, fail;
+static atomic_bool connected = true, hold, fail;
 static atomic_int savedLayout = Split;
 static atomic_bool denySide;
 static atomic_uint sideWrites, verified;
@@ -20,20 +20,18 @@ NSString *micMessage(NSString *s) {return s;}
 @implementation MicControl
 - (NSString *)prepareWhile:(BOOL (^)(void))wanted {
     atomic_fetch_add(&prepares, 1);
-    atomic_store(&lost, false);
     while (wanted() && atomic_load(&hold)) usleep(1000);
     if (!wanted()) return @"STOP";
     return atomic_load(&fail) ? @"USB" : @"READY";
 }
-- (BOOL)lostServer { return atomic_load(&lost); }
+- (NSString *)openWhile:(BOOL (^)(void))wanted { (void)wanted;abort(); }
+- (int)exchange:(MPReport)request { (void)request;abort(); }
 - (void)close { atomic_fetch_add(&closes, 1); }
 @end
 @implementation MicBridge
-- (NSString *)run:(MicMode)mode control:(MicControl *)control resources:(NSURL *)resources progress:(void (^)(NSString *))progress {
-    assert(control);
-    (void)resources;
+- (NSString *)runWithControl:(MicControl *)control wanted:(BOOL (^)(void))wanted progress:(void (^)(NSString *))progress {
+    assert(control && wanted());
     atomic_fetch_add(&calls,1);
-    assert(mode == MicLive);
     progress(@"LIVE");
     for (int i=0; i<600 && !self.stopped; ++i) usleep(10000);
     assert(self.stopped);
@@ -123,12 +121,7 @@ static void settings(DPTSoundHost *host, BOOL automatic, BOOL visible) {
 
 int main(void) {
     @autoreleasepool {
-        NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-        NSFileManager *fm = NSFileManager.defaultManager;
-        assert([fm createDirectoryAtPath:dir withIntermediateDirectories:NO attributes:nil error:NULL]);
-        for (NSString *n in @[@"classes.dex",@"mic-source.bin"])
-            assert([fm createFileAtPath:[dir stringByAppendingPathComponent:n] contents:nil attributes:nil]);
-        DPTSoundHost *host = [[DPTSoundHost alloc] initWithResources:dir];
+        DPTSoundHost *host = [DPTSoundHost new];
         settings(host,NO,YES);
         observe(host,InputIdle); observe(host,InputRead);
         waitCode(host,@"device",@"test USB");
@@ -139,7 +132,10 @@ int main(void) {
         waitCode(host,@"control",@"READY");
         for (int i=0; i<20; ++i) observe(host,InputRead);
         assert(!atomic_load(&calls) && atomic_load(&prepares)==1);
-        atomic_store(&lost,true);
+        @synchronized(host) {
+            [host setValue:@0 forKey:@"nextCheck"];
+            [host setValue:nil forKey:@"controlStatus"];
+        }
         observe(host,InputRead);
         waitCode(host,@"control",@"READY");
         assert(atomic_load(&prepares)==2);
@@ -157,7 +153,10 @@ int main(void) {
         assert(atomic_load(&prepares)==4 && !atomic_load(&calls));
         // A disconnect in the middle of a retry cancels the old attempt.
         atomic_store(&hold,true);
-        atomic_store(&lost,true);
+        @synchronized(host) {
+            [host setValue:@0 forKey:@"nextCheck"];
+            [host setValue:nil forKey:@"controlStatus"];
+        }
         observe(host,InputIdle);
         waitCode(host,@"control",@"PREPARING");
         atomic_store(&connected,false);
@@ -202,7 +201,7 @@ int main(void) {
         observe(host,InputRead);
         // Stale UI actions cannot start a microphone, even with an active
         // USB client and an otherwise valid request.
-        for (NSInteger mode=MicSimulation; mode<=MicLive; ++mode)
+        for (NSInteger mode=0; mode<=2; ++mode)
             [host command:@{@"key":@"mic",@"mode":@(mode),@"level":@(-22)}];
         assert(![[host snapshot][@"micBusy"] boolValue]);
         settings(host,NO,NO);
@@ -244,7 +243,7 @@ int main(void) {
         assert(![[host snapshot][@"control"] length]);
         // A missing aggregate must not make the switch create or select one.
         atomic_store(&savedLayout,0);
-        host = [[DPTSoundHost alloc] initWithResources:dir];
+        host = [DPTSoundHost new];
         [host configure:@{@"enabled":@YES,@"visible":@YES,@"tabletRight":@YES}];
         [host command:@{@"key":@"add",@"level":@(-22)}]; // mock, does not create devices
         waitCode(host,@"busy",@"");
@@ -254,7 +253,6 @@ int main(void) {
         assert(![[host snapshot][@"tabletRight"] boolValue] && [[host snapshot][@"sideVersion"] intValue]==1);
         assert(!atomic_load(&savedLayout) && atomic_load(&sideWrites)==1);
         [host suspend:@YES];
-        assert([fm removeItemAtPath:dir error:NULL]);
         puts("Host: auto-only, page hide, stop, lock, opt out, retired commands, stereo swap, manual sync and quit OK");
     }
 }

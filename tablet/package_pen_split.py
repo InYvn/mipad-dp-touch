@@ -53,7 +53,7 @@ def module_files(dso, legacy):
     for name, guarded in (('fullsplit-pen-mic.so', False), ('fullsplit-pen-guard-mic.so', True)):
         data = dso.with_name(name).read_bytes()
         require_arm64_dso(data)
-        if (b'MipadUsbMic\0' not in data or b'MipadPenSplit\0' not in data or
+        if (b'MipadUsbMic\0' not in data or b'MipadPenSplit\0' not in data or b'hid.mipad_mic' not in data or
                 (b'MipadPenGuard\0' in data) != guarded):
             raise ValueError('Wrong USB microphone build for ' + name)
         contents['lib/' + name] = data
@@ -64,6 +64,21 @@ def module_files(dso, legacy):
     if b'Playback Rate\0' not in writer or b'AAudio' in writer or b'UAC2_Gadget' not in writer:
         raise ValueError('Expected only the UAC2 playback sink')
     contents['bin/usb-writer'] = writer
+    listener = dso.with_name('usb-listener').read_bytes()
+    require_arm64_dso(listener)
+    if b'hid.mipad_mic' not in listener or b'AAudio' in listener or b'/system/bin/su' in listener:
+        raise ValueError('Expected the fixed USB HID control listener')
+    contents['bin/usb-listener'] = listener
+    source = dso.with_name('libmic-source.so').read_bytes()
+    require_arm64_dso(source)
+    if b'Java_MicSession_send' not in source or b'AAudio' not in source:
+        raise ValueError('Missing local microphone source')
+    contents['lib/libmic-source.so'] = source
+    dex = dso.with_name('classes.dex').read_bytes()
+    if (not dex.startswith(b'dex\n') or b'LMicSession;' not in dex or b'LSessionPolicy;' not in dex
+            or b'/system/bin/su' in dex or b'/data/local/tmp' in dex):
+        raise ValueError('Expected a module-local session without a shell escalation or staging path')
+    contents['bin/classes.dex'] = dex
     contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
                                       sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
     return versions[0].decode(), contents
@@ -79,7 +94,8 @@ def verify_archive(archive, contents):
 
 
 def file_mode(name):
-    return stat.S_IFREG | (0o755 if name.endswith('.sh') or name in {'bin/hal-patch','bin/usb-writer'} else 0o644)
+    return stat.S_IFREG | (0o755 if name.endswith('.sh') or
+                          name in {'bin/hal-patch', 'bin/usb-writer', 'bin/usb-listener'} else 0o644)
 
 
 def package(base, dso, directory):

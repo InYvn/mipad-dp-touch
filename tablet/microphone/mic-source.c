@@ -1,13 +1,30 @@
-/* Loaded only for a user-initiated microphone session by the wired Android
- * shell. JNI exchanges one 10 ms block with the tablet's local USB writer. */
+/* Loaded by the unprivileged module worker. PCM never crosses the
+ * control channel. Only the module's USB writer inherits the peer socket. */
 #include <aaudio/AAudio.h>
 #include <jni.h>
 #include <stdint.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <errno.h>
+#include <poll.h>
 
 static AAudioStream *stream;
 static int32_t port;
+enum { PCM_SOCKET=3 };
+
+/* One SOCK_SEQPACKET message per 10 ms period. Never block capture on USB. */
+JNIEXPORT jboolean JNICALL Java_MicSession_send(JNIEnv *env,jclass cls,jbyteArray src) {
+    (void)cls;
+    int16_t block[480];
+    if (!stream || !src || (*env)->GetArrayLength(env,src)!=(jsize)sizeof block) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env,src,0,sizeof block,(jbyte *)block);
+    struct pollfd p={.fd=PCM_SOCKET,.events=POLLOUT};
+    int ok=poll(&p,1,75)>0 && (p.revents&POLLOUT) &&
+        send(PCM_SOCKET,block,sizeof block,MSG_DONTWAIT|MSG_NOSIGNAL)==sizeof block;
+    for (size_t i=0;i<480;++i) ((volatile int16_t *)block)[i]=0;
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
 
 static void finish(void) {
     if (stream) {
@@ -22,6 +39,9 @@ JNIEXPORT jboolean JNICALL Java_MicSession_begin(JNIEnv *env,jclass cls,jint id)
     (void)env; (void)cls;
     struct rlimit no_core={0,0};
     if (id<=0 || getuid()!=2000 || stream || setrlimit(RLIMIT_CORE,&no_core)) return JNI_FALSE;
+    int type=0;
+    socklen_t len=sizeof type;
+    if (getsockopt(PCM_SOCKET,SOL_SOCKET,SO_TYPE,&type,&len) || type!=SOCK_SEQPACKET) return JNI_FALSE;
     AAudioStreamBuilder *builder=NULL;
     if (AAudio_createStreamBuilder(&builder)!=AAUDIO_OK) return JNI_FALSE;
     AAudioStreamBuilder_setDirection(builder,AAUDIO_DIRECTION_INPUT);

@@ -56,8 +56,8 @@ auto_try() {
   auto_remember_error '无法确认上次选择的模式，请手动选择。'; return 1;
  }
  if act_mode_ready "$mode"; then
-  if act_loaded "$mode"; then act_msg '当前版本已加载。'; return 0; fi
-  if [ "$(act_snapshot)" = stopped ]; then act_msg '已准备，请接回 Mac。'; return 0; fi
+  if act_loaded "$mode"; then act_listen "$mode"; act_msg '当前版本已加载。'; return 0; fi
+  if [ "$(act_snapshot)" = stopped ]; then act_listen "$mode"; act_msg '已准备，请接回 Mac。'; return 0; fi
  fi
  act_disconnected || return 75
  act_snapshot >/dev/null || return 75

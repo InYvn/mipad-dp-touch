@@ -3,6 +3,7 @@
  * This file never opens an audio device or starts a microphone. */
 #ifndef MIPAD_USB_MIC_GADGET_H
 #define MIPAD_USB_MIC_GADGET_H
+#include "../microphone/UsbControl.h"
 
 #define MIC_NAME "uac2.mipad_mic"
 #define MIC_FUNC GADGET "/functions/" MIC_NAME
@@ -10,7 +11,9 @@
 #define MIC_LABEL "Mipad Microphone"
 #define MIC_TAG "MipadUsbMic"
 
-static int mic_owned;
+#define CONTROL_FUNC GADGET "/functions/" MP_HID_NAME
+#define CONTROL_LINK CONFIG "/function5"
+static int mic_owned, control_owned;
 
 static int mic_matches(const char *file, const char *expected) {
     char value[80];
@@ -44,14 +47,42 @@ static int mic_profile(void) {
     return 1;
 }
 
+/* Keep control off the input devices. The host can only address this private
+ * collection. Use interrupt OUT so the kernel can queue a short burst. */
+static const struct mic_attr control_attrs[] = {
+    {CONTROL_FUNC "/protocol", "0"},
+    {CONTROL_FUNC "/subclass", "0"},
+    {CONTROL_FUNC "/no_out_endpoint", "0"},
+    {CONTROL_FUNC "/report_length", MP_HID_LENGTH}
+};
+
+static int control_profile(void) {
+    for (size_t i = 0; i < sizeof control_attrs / sizeof control_attrs[0]; ++i) {
+        if (!mic_matches(control_attrs[i].file, control_attrs[i].value)) return 0;
+    }
+    unsigned char desc[sizeof MPDescriptor + 1];
+    return gadget_read(CONTROL_FUNC "/report_desc", desc, sizeof desc) == sizeof MPDescriptor &&
+           !memcmp(desc, MPDescriptor, sizeof MPDescriptor);
+}
+
 /* A previous process may have gone away before the vendor unbound.
  * Only adopt the exact labelled profile alongside a verified pen split. */
 static void mic_recover(void) {
     if (!mic_owned && owns_pen && link_is(PEN_LINK, LINK_PREFIX PEN_NAME) &&
         link_is(MIC_LINK, LINK_PREFIX MIC_NAME) && mic_profile()) mic_owned = 1;
+    if (!control_owned && mic_owned && link_is(CONTROL_LINK, LINK_PREFIX MP_HID_NAME) &&
+        control_profile()) control_owned = 1;
 }
 
 static int mic_remove(void) {
+    if (control_owned) {
+        if (!udc_unbound()) { errno = EBUSY; return -1; }
+        if (link_is(CONTROL_LINK, LINK_PREFIX MP_HID_NAME)) {
+            if (unlink(CONTROL_LINK)) return -1;
+        } else if (!mic_missing(CONTROL_LINK)) { errno = EBUSY; return -1; }
+        if (!udc_unbound() || (rmdir(CONTROL_FUNC) && errno != ENOENT)) return -1;
+        control_owned = 0;
+    }
     if (!mic_owned) return 0;
     if (!udc_unbound()) { errno = EBUSY; return -1; }
     if (link_is(MIC_LINK, LINK_PREFIX MIC_NAME)) {
@@ -64,7 +95,8 @@ static int mic_remove(void) {
 }
 
 static int mic_add(void) {
-    if (!udc_unbound() || !mic_missing(MIC_LINK) || !mic_missing(MIC_FUNC)) return -1;
+    if (!udc_unbound() || !mic_missing(MIC_LINK) || !mic_missing(MIC_FUNC) ||
+        !mic_missing(CONTROL_LINK) || !mic_missing(CONTROL_FUNC)) return -1;
     if (mkdir(MIC_FUNC, 0755)) return -1;
     mic_owned = 1;
     for (size_t i = 0; i < sizeof mic_attrs / sizeof mic_attrs[0]; ++i) {
@@ -73,6 +105,15 @@ static int mic_add(void) {
     }
     if (!mic_profile() || !udc_unbound() || symlink(MIC_FUNC, MIC_LINK)) return -1;
     if (!link_is(MIC_LINK, LINK_PREFIX MIC_NAME)) { errno = EIO; return -1; }
+    if (!udc_unbound() || mkdir(CONTROL_FUNC, 0755)) return -1;
+    control_owned = 1;
+    for (size_t i = 0; i < sizeof control_attrs / sizeof control_attrs[0]; ++i) {
+        const struct mic_attr *a = &control_attrs[i];
+        if (gadget_write(a->file, a->value, strlen(a->value))) return -1;
+    }
+    if (gadget_write(CONTROL_FUNC "/report_desc", MPDescriptor, sizeof MPDescriptor) ||
+        !control_profile() || !udc_unbound() || symlink(CONTROL_FUNC, CONTROL_LINK) ||
+        !link_is(CONTROL_LINK, LINK_PREFIX MP_HID_NAME)) return -1;
     return 0;
 }
 
@@ -87,7 +128,8 @@ static ssize_t mic_bind(int fd, const void *buf, size_t n) {
         if (r >= 0 || !udc_unbound()) { errno = EIO; return -1; }
     }
     int saved = errno;
-    if (mic_remove() || !udc_unbound() || !mic_missing(MIC_LINK)) return -1;
+    if (mic_remove() || !udc_unbound() || !mic_missing(MIC_LINK) ||
+        !mic_missing(CONTROL_LINK)) return -1;
     __android_log_print(ANDROID_LOG_INFO, MIC_TAG, "UAC2 unavailable (%d), retrying HID only", saved);
     return bind_udc(fd, buf, n);
 }

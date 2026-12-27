@@ -15,16 +15,16 @@ def _native():
     frozen = getattr(sys, "frozen", False)
     if frozen:
         root = Path(sys.executable).parent.parent
-        native, data = root / "Frameworks", root / "Resources"
+        native = root / "Frameworks"
     else:
-        native = data = Path(__file__).resolve().parents[1] / "build/native"
+        native = Path(__file__).resolve().parents[1] / "build/native"
     lib = native / "libDPTSound.dylib"
     if (not lib.is_file() or lib.is_symlink()
             or not NSProcessInfo.processInfo().isOperatingSystemAtLeastVersion_((14, 4, 0))):
         return None
     if _handle is None:
         _handle = ctypes.CDLL(str(lib))
-    return objc.lookUpClass("DPTSoundHost").alloc().initWithResources_(str(data / "sound"))
+    return objc.lookUpClass("DPTSoundHost").alloc().init()
 
 
 def timing_text(value):
@@ -99,9 +99,8 @@ class Sound:
     def update(self, state):
         control = state.get("control", "")
         if control and control != self.state.get("control"):
-            label = {"PREPARING": "正在准备", "READY": "已就绪", "USB": "等待有线调试授权或连接",
-                     "ADB": "未找到 adb", "SERVER": "本机服务启动失败", "PORT": "本机端口占用或无响应",
-                     "NO_KEY": "缺少调试密钥"}.get(control)
+            label = {"PREPARING": "正在检查 USB 接口", "READY": "已就绪", "USB": "等待 USB 连接",
+                     "NEED_MODULE": "请更新平板模块并重连", "BUSY": "平板麦克风使用中"}.get(control)
             if label:
                 self._log("平板麦克风控制服务: " + label)
         self.state = state

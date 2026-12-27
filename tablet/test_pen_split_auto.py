@@ -29,6 +29,8 @@ printf compat > "$MODDIR/lib/fullsplit-v4.so"
 saved=split; desired=mic
 case "$CASE" in
  ink|old_guard) saved=ink; desired=inkmic;;
+ old_mic) saved=mic; desired=mic;;
+ old_inkmic) saved=inkmic; desired=inkmic;;
  mic|inkmic) saved=$CASE; desired=$CASE;;
  from_mic|from_inkmic) touch "$STATE/usb-mic-off"; desired=split;;
  disabled_ink) saved=ink; desired=ink; touch "$STATE/usb-mic-off";;
@@ -62,6 +64,8 @@ _i_sha() {
   "$DSO_TARGET")
    if [ -z "$lib" ]; then echo "$ACT_STOCK_LIB"
    elif [ "$lib" = "$prior/dso.so" ] && { [ "$CASE" = from_ink ] || [ "$CASE" = old_guard ]; }; then echo guard
+   elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = old_mic ]; then echo 1d2c508fb897d58d2aa3ac522914229b5f11bd29ec105b89caebc37522c862f7
+   elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = old_inkmic ]; then echo ec3eacb5a57ca817b4b628675cb41638e96993d7c6700512bac52d6a758c2e0a
    elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = from_mic ]; then echo microphone
    elif [ "$lib" = "$prior/dso.so" ] && [ "$CASE" = from_inkmic ]; then echo protectedmic
    elif [ "$lib" = "$prior/dso.so" ] && { [ "$CASE" = ink ] || [ "$CASE" = old_split ]; }; then echo candidate
@@ -321,7 +325,7 @@ class AutoActivationTests(unittest.TestCase):
             self.assertFalse(list(Path(directory).glob('.pen-mode.*')))
 
     def test_real_upgrade_transaction_or_recovery(self):
-        for case in ('stock', 'old_split', 'old_guard', 'success', 'fail', 'ink', 'from_ink',
+        for case in ('stock', 'old_split', 'old_guard', 'old_mic', 'old_inkmic', 'success', 'fail', 'ink', 'from_ink',
                      'mic', 'inkmic', 'from_mic', 'from_inkmic', 'disabled_ink'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 result = subprocess.run(['/bin/sh', '-c', UPGRADE, 'test', str(HERE), directory],

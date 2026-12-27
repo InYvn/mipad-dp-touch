@@ -3,9 +3,9 @@
   <h1>Mipad DP Touch</h1>
   <p><strong>用一根 USB-C 线，把小米平板 9 Pro Max 变成 Mac 触控副屏。</strong></p>
   <p>用笔点按、拖拽或写画。搭配平板模块，macOS 27.3 起支持原生多点触控。</p>
-  <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.0"><strong>下载 2.6.0</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
+  <p><a href="https://inyvn.github.io/mipad-dp-touch/">项目官网</a> · <a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.1"><strong>下载 2.6.1</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://inyvn.github.io/mipad-dp-touch/settings.html">配置说明</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#交流">QQ 交流群</a></p>
   <a href="https://inyvn.github.io/mipad-dp-touch/settings.html#device"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-overview-dark.webp"><img src="docs/assets/settings-overview.webp" width="790" alt="设备工作台 · MacBook 与小米平板连接，分列显示器、手指触控和触控笔状态"></picture></a>
-  <p><sub>2.6.0 设备工作台 · 设备和授权状态为示例</sub></p>
+  <p><sub>2.6.1 设备工作台 · 设备和授权状态为示例</sub></p>
 </div>
 
 <details>
@@ -41,16 +41,16 @@
 
 ## 准备
 
-**2.6.0** 新增[声音设置](audio/README.md)和[平板 USB 麦克风](audio/mic/README.md)，改进了悬浮键盘的双指滚动。Mac mini 和平板可以同时播放，也可以各负责一个声道。
+**2.6.1** 改用同一根 USB-C 线控制[平板麦克风](audio/mic/README.md)。两端升级后，在 Mac 的「设置 → 声音」打开一次「应用调用时自动开麦」，以后由通话或录音应用按需调用。
 
 七个 [DP-in 插件](#dp-in-插件)可以在 App 内按需安装、独立更新。[查看更新日志](CHANGELOG.md)
 
 | 下载 | 适用场景 |
 | --- | --- |
-| [Mac App 2.6.0 · DMG](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.0/Mipad-DP-Touch-2.6.0.dmg) | Apple 芯片 Mac。只用触控笔、调整显示器、设置扬声器或使用插件时，装这一项即可。 |
-| [平板模块 2.6.0 · ZIP](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.0/mipad-dp-touch-module-v2.6.0.zip) | 要用手指触控、悬浮键盘或平板麦克风时，在平板上通过 KernelSU 安装。先核对[机型与固件要求](tablet/README.md#安装与启用)。 |
+| [Mac App 2.6.1 · DMG](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.1/Mipad-DP-Touch-2.6.1.dmg) | Apple 芯片 Mac。只用触控笔、调整显示器、设置扬声器或使用插件时，装这一项即可。 |
+| [平板模块 2.6.1 · ZIP](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.1/mipad-dp-touch-module-v2.6.1.zip) | 要用手指触控、悬浮键盘或平板麦克风时，在平板上通过 KernelSU 安装。先核对[机型与固件要求](tablet/README.md#安装与启用)。 |
 
-只用扬声器或改进的双指滚动时，原有模块可以继续使用。要用麦克风，请更新两端，确认[设备和授权要求](audio/mic/README.md#准备)，再打开「设置 → 声音 → 应用调用时自动开麦」。开麦期间平板暂停播放。
+只用扬声器或双指滚动时，原有模块可以继续使用。要用麦克风，请先核对[机型与固件](audio/mic/README.md#准备)。开麦期间平板暂停播放，可使用 Mac 扬声器或耳机。
 
 **只需要某个工具？** [10 款独立 Mac 应用及权限说明](docs/standalone-apps.md)提供各自的 DMG，普通显示器也能用。无需先安装主程序。
 
@@ -104,8 +104,8 @@
 | 逐步揭晓答案，制作练习页 | [扩展 → 双屏演示 → 分步讲解](docs/dp-in-plugins.md#分步讲解) | 控场屏看答案，观众按顺序揭开。支持 PDF 和白板，可导出编号留白的练习版。 |
 | 让平板暗一点 | 显示器 → 亮度与声音 → 平板画面亮度 | 独立显示时可单独调暗到 25%。「读取亮度」只尝试查询 DDC/CI，硬件背光保持原样。 |
 | 让声音跟着平板 | 显示器 → 亮度与声音 → DP 音频 | 默认关闭。可选择 DP 或 HDMI 输出，断开时尝试切回。手动改用耳机后保留你的选择。 |
-| 平板和 Mac mini 一起发声 | [设置 → 声音 → 扬声器（2.6.0）](audio/README.md) | 支持同时播放、左右立体声和中文报位。平板在右边时打开「交换左右」。展开「音量与同步」可手动调节时差。 |
-| 使用平板麦克风 | [设置 → 声音 → 平板麦克风（2.6.0）](audio/mic/README.md) | 2.6.0 模块在支持的固件上自动提供输入，无需手动切换。已有有线调试和 KernelSU 授权时，在 Mac 开启一次「应用调用时自动开麦」。开麦期间用 Mac 扬声器或耳机。 |
+| 平板和 Mac mini 一起发声 | [设置 → 声音 → 扬声器](audio/README.md) | 支持同时播放、左右立体声和中文报位。平板在右边时打开「交换左右」。展开「音量与同步」可手动调节时差。 |
+| 使用平板麦克风 | [设置 → 声音 → 平板麦克风](audio/mic/README.md) | 两端更新到 2.6.1，在 Mac 开启自动开麦，再在通话应用中选择平板输入。应用释放输入后自动停麦。 |
 | 按自己的力度调笔感 | [触控笔 → 专业笔模式 → 笔感向导](docs/dp-in-preview.md#笔感向导) | 各写一笔轻、常用和稍重的线，对比原笔感与建议曲线，再决定是否应用。可继续用 9 档软硬和 5 档稳笔微调。 |
 | 修正笔尖落点 | 触控笔 → 专业笔模式 → 五点对齐 | 扩展屏的落点修正和镜像的画面范围分别保存。 |
 | 看着 Mac 画画，手在平板上写 | [触控笔 → 专业笔模式 → 设置书写区](docs/dp-in-preview.md#数位板模式) | 使用双屏扩展桌面，让专业笔等比映射到另一屏或圈选的画布。平板可作主屏，手指沿用原设置。 |
@@ -137,7 +137,7 @@
 - 在「设置 → 悬浮键盘 → 查看功能键」点「开始检测」，松开 Fn，依次单按 F1–F6。勾号表示 App 收到了对应图标键。检测期间 App 暂停这六个动作，Fn 备用组合不计入结果。离开该页或切换窗口会清空结果。
 - 双指捏合时如果整个桌面也跟着放大，可在「系统设置 → 无障碍 → 缩放」关闭「配合修饰键使用滚动手势缩放」。App 检测到该选项开启时，会在「双指捏合」旁显示「打开系统缩放设置…」按钮。关闭后提示自动消失，App 不会代你修改设置。
 - **单按图标键没反应**时，先确认模块页显示「当前版本的双接口模块已加载」，并检查 App 是否在运行且已获辅助功能与输入监控权限。使用旧模块或其他键盘固件时，可在「设置 → 悬浮键盘 → 查看功能键」开启「用 Fn + F1–F6 触发图标功能」。此开关只影响备用组合，关闭即可恢复标准 Fn + F1–F6。带其他修饰键的标准功能键和 Fn + F7–F12 保持原样。
-- **Mac 内建屏不可调时**，App 只对唯一识别且未镜像的小米平板进行软件调光。画面亮度范围为 25%–100%，每次调节 5 个百分点。按 F2 调回 100%、暂停桥接、断开平板或退出 App 即可恢复。此功能不修改平板背光和自动亮度设置，无需 ADB。
+- **Mac 内建屏不可调时**，App 只对唯一识别且未镜像的小米平板进行软件调光。画面亮度范围为 25%–100%，每次调节 5 个百分点。按 F2 调回 100%、暂停桥接、断开平板或退出 App 即可恢复。此功能不修改平板背光和自动亮度设置。
 - F3 需要默认输入设备支持系统静音。F5 需要启用 Siri。F6 通过控制中心识别并切换「勿扰模式」，会短暂打开专注模式面板。如果其他专注模式已开启，App 会保留当前设置。「设置 → 悬浮键盘 → 查看功能键 → 检查勿扰」可检查 App 能否读到开关，不会切换模式。
 - F7–F12 和标准 Fn 功能键可沿用 2.4.1 模块。2.5.0 起模块支持自动启用，仅在管理器显示「待更新」时需要拔线热重启。
 
@@ -145,7 +145,7 @@
 
 ### 1. 安装 Mac App
 
-下载 [Mac App 2.6.0](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.0/Mipad-DP-Touch-2.6.0.dmg)，核对[发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.0)的 SHA-256。打开 DMG，将 **Mipad DP Touch.app** 拖入「应用程序」，然后打开 App。已装旧版时也可以在菜单栏点「检查更新…」。如果之前安装过同版本号的测试包，请用 DMG 手动覆盖。
+下载 [Mac App 2.6.1](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.1/Mipad-DP-Touch-2.6.1.dmg)，核对[发布页](https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.1)的 SHA-256。打开 DMG，将 **Mipad DP Touch.app** 拖入「应用程序」，然后打开 App。已装旧版时也可以在菜单栏点「检查更新…」。如果之前安装过同版本号的测试包，请用 DMG 手动覆盖。
 
 App 使用本地临时签名，未经 Apple 公证。如果仅提示无法验证开发者，核对来源与校验值后，可在「系统设置 → 隐私与安全性 → 安全性」选择「仍要打开」。若提示已损坏或摘要不符，请停止安装并查看[安装指南](INSTALL.md#安装)。
 
@@ -155,7 +155,7 @@ App 使用本地临时签名，未经 Apple 公证。如果仅提示无法验证
 
 只用笔或调整显示器时可跳过。安装前请核对 [KernelSU、root 和固件要求](tablet/README.md#安装与启用)。仍使用 v1.0 的用户请先在管理器卸载旧模块并热重启。若提示旧模块冲突或运行时异常，请暂停安装并保留提示。
 
-1. 下载 [`mipad-dp-touch-module-v2.6.0.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.0/mipad-dp-touch-module-v2.6.0.zip)，原样保存到平板，在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。
+1. 下载 [`mipad-dp-touch-module-v2.6.1.zip`](https://github.com/InYvn/mipad-dp-touch/releases/download/v2.6.1/mipad-dp-touch-module-v2.6.1.zip)，原样保存到平板，在 KernelSU 的「模块 → 从存储安装」中选择 ZIP。
 2. **模块生效后自动启用，无需进入模块页操作。** 已经接线时会等到拔线后再切换。只有管理器显示「待更新」时才需拔线并按设备原有方式热重启。
 3. 用全功能 USB-C 线接回 Mac，在平板进入 DP-in。检查方法及可选的「笔优先」见[平板侧说明](tablet/README.md)。
 
@@ -281,10 +281,10 @@ cd mipad-dp-touch
 .venv/bin/python tools/probe_preview_packages.py "dist-pyi/Mipad DP Touch.app"
 ```
 
-含平板 USB 麦克风的 Mac App 需要[麦克风构建工具链](audio/mic/README.md#从源码构建)和 `DPT_USB_MIC=1 ./build_app.sh`。要构建包含平板模块的完整试用包，先按[平板构建说明](tablet/README.md#从源码构建当前模块)构建模块，再运行以下命令。
+平板采音组件随模块构建，详见[麦克风构建说明](audio/mic/README.md#从源码构建)。要构建包含平板模块的完整试用包，先按[平板构建说明](tablet/README.md#从源码构建当前模块)构建模块，再运行以下命令。
 
 ```bash
-.venv/bin/python tools/package_dp_preview.py --module tablet/dist/mipad-dp-touch-module-v2.6.0.zip
+.venv/bin/python tools/package_dp_preview.py --module tablet/dist/mipad-dp-touch-module-v2.6.1.zip
 ```
 
 省略 `--module` 可仅打包 Mac App、练习和图文说明。脚本核对 App 签名、插件仓库目录及所选平板模块，解压复核后将 `Mipad-DP-Touch-Preview-*.zip` 放入 `build/dp-preview/`。试用包内不附带插件。

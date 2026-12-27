@@ -15,7 +15,7 @@ APP_NAME="Mipad DP Touch"
 # bundle id 保持稳定 (改名字不改 id): TCC 的输入监控/辅助功能授权是按 id 匹配的,
 # 换了 id 用户就得重新授权一遍。
 BUNDLE_ID="io.github.inyvn.xiaomi-dptouch"
-VER="2.6.0"
+VER="2.6.1"
 ICON="AppIcon.icns"
 
 if [ ! -x "$VENV/bin/python" ]; then
@@ -114,9 +114,6 @@ if xcrun --show-sdk-version | awk -F. '{exit !($1>14 || ($1==14 && $2>=4))}' && 
   echo "==> 内置声音设置和离线信号测试"
   bash audio/build.sh
   SOUND_ARG=(--add-binary "$PWD/$NATIVE_OUT/libDPTSound.dylib:.")
-  if [ -f "$NATIVE_OUT/sound/classes.dex" ]; then
-    SOUND_ARG+=(--add-data "$PWD/$NATIVE_OUT/sound:sound")
-  fi
 fi
 
 # 单窗镜像与画布返显需要 ScreenCaptureKit。旧 SDK 仍可构建其余功能。
@@ -231,11 +228,12 @@ BUILT="dist-pyi/MipadDPTouch.app"
 "$BUILT/Contents/Frameworks/ink-text" selftest
 if [ "${#SOUND_ARG[@]}" -gt 0 ]; then
   test -s "$BUILT/Contents/Frameworks/libDPTSound.dylib"
-  if [ -f "$NATIVE_OUT/sound/classes.dex" ]; then
-    for file in classes.dex mic-source.bin; do
-      cmp "$NATIVE_OUT/sound/$file" "$BUILT/Contents/Resources/sound/$file"
-    done
-  fi
+  for file in classes.dex mic-source.bin adb; do
+    if [ -n "$(find "$BUILT/Contents" -name "$file" -print -quit)" ]; then
+      echo "!! Mac 安装包不应包含 $file" >&2
+      exit 1
+    fi
+  done
 fi
 if [ "${#FEED_ARG[@]}" -gt 0 ] && [ ! -f "$BUILT/Contents/Frameworks/libDPTWindowFeed.dylib" ]; then
   echo "!! 缺少单窗预览组件" >&2
