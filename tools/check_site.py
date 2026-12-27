@@ -15,12 +15,23 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.chapter_icons = {}
+        self._chapter_nav = False
+        self._chapter = None
         self.file = source
         self.feed(source.read_text(encoding='utf-8'))
         self.close()
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if tag == 'nav' and 'chapter-nav' in values.get('class', '').split():
+            self._chapter_nav = True
+        if self._chapter_nav and tag == 'a' and values.get('href', '').startswith('#'):
+            self._chapter = values['href'][1:]
+            self.chapter_icons[self._chapter] = 0
+        if self._chapter and tag == 'svg':
+            assert values.get('aria-hidden') == 'true' and values.get('viewbox') == '0 0 24 24', self._chapter
+            self.chapter_icons[self._chapter] += 1
         if 'id' in values:
             target = values['id']
             assert target and target not in self.ids, (self.file, 'duplicate or empty id', target)
@@ -40,6 +51,12 @@ class Page(HTMLParser):
         if values.get('property') == 'og:image':
             self.links.append(Path(urlsplit(values['content']).path).relative_to('/mipad-dp-touch').as_posix())
 
+    def handle_endtag(self, tag):
+        if tag == 'a':
+            self._chapter = None
+        elif tag == 'nav':
+            self._chapter_nav = False
+
 
 def check_screens(guide):
     """Guard against missing sections, stale images and mismatched README links."""
@@ -49,6 +66,9 @@ def check_screens(guide):
     required = {'device', 'extensions', 'general', 'appearance', 'display', 'sound', 'touch',
                 'pen-input', 'keyboard', 'permissions', 'bridge', 'privacy'}
     assert required <= set(links) <= guide.ids, (required - set(links), set(links) - guide.ids)
+    assert required - {'privacy'} <= guide.chapter_icons.keys(), 'missing chapter link'
+    for chapter, count in guide.chapter_icons.items():
+        assert count == 1, ('missing or duplicate settings icon', chapter)
 
     assets = DOCS / 'assets'
     manifest = json.loads((assets / 'settings-manifest.json').read_text(encoding='utf-8'))

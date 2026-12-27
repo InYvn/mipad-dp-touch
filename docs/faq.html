@@ -131,6 +131,10 @@
         <summary>平板在右边，怎样交换声道和调节时差？</summary>
         <div class="answer"><p>在<a href="settings.html#sound">设置 → 声音</a>选择「左右立体声」，打开「交换左右」。先点「试听」确认位置，再点「使用」。两边有时差时，展开「音量与同步」，把先响的设备延后，再点「应用到组合」。</p></div>
       </details>
+      <details class="fold" id="adb" data-terms="Android SDK Platform Tools adb 有线调试 麦克风 安装">
+        <summary>使用声音功能都要装 adb 吗？</summary>
+        <div class="answer"><p>不用。扬声器、同时播放和左右立体声都不需要 adb。触控、触控笔和悬浮键盘也不依赖它。</p><p>2.6.0 只有平板麦克风需要 Mac 上的 adb 来控制开麦和停麦。App 会自动启动已安装的 adb，音频走 USB。若尚未安装，可单独下载 <a href="https://developer.android.com/tools/releases/platform-tools">Android SDK 平台工具</a>，无需安装 Android Studio。使用前请核对<a href="https://github.com/InYvn/mipad-dp-touch/blob/v2.6.0/audio/mic/README.md#准备">工具位置和授权要求</a>。</p></div>
+      </details>
       <details class="fold" id="microphone" data-terms="Capture Inactive USB 输入 静音 麦克风 录音 开麦 扬声器 播放 adb KernelSU">
         <summary>如何用平板麦克风？开麦后为什么平板不再播放声音？</summary>
         <div class="answer"><p>两端升级到 2.6.0，确认<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/audio/mic/README.md">固件与有线调试授权</a>符合要求。在 Mac 的「设置 → 声音」打开一次「应用调用时自动开麦」，再在通话应用中选择平板输入。设备名可能显示为 Capture Inactive。首次调用可能要等几秒才有电平。</p><p>已验证的固件在 DP 播放时会将麦克风静音。开麦期间请使用 Mac 扬声器或耳机。最后一个应用释放输入后会自动停麦并尝试恢复平板播放。系统输入电平表也可能持续占用麦克风。</p></div>
