@@ -46,14 +46,14 @@ def check_screens(guide):
     readme = Page(DOCS.parent / 'README.md')
     links = re.findall(r'https://inyvn\.github\.io/mipad-dp-touch/settings\.html#([\w-]+)',
                        readme.file.read_text(encoding='utf-8'))
-    required = {'device', 'extensions', 'general', 'appearance', 'display', 'touch',
+    required = {'device', 'extensions', 'general', 'appearance', 'display', 'sound', 'touch',
                 'pen-input', 'keyboard', 'permissions', 'bridge', 'privacy'}
     assert required <= set(links) <= guide.ids, (required - set(links), set(links) - guide.ids)
 
     assets = DOCS / 'assets'
     manifest = json.loads((assets / 'settings-manifest.json').read_text(encoding='utf-8'))
     assert (DOCS.parent / manifest['renderer']).is_file()
-    expected = {'overview', 'plugins', 'general', 'appearance', 'display', 'touch',
+    expected = {'overview', 'plugins', 'general', 'appearance', 'display', 'sound', 'touch',
                 'gestures', 'professional', 'keyboard', 'permissions', 'runtime'}
     seen = set()
     for row in manifest['images']:

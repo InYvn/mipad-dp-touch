@@ -376,9 +376,11 @@ def build_audio(owner, v, x, w, y):
         return sw
 
     def route(parent, top, inner_w):
-        parent.addSubview_(_label("平板音频", owner._r(x + 20, top + 10, w - 190, 18), 13.5))
+        parent.addSubview_(_label("平板音频", owner._r(x + 20, top + 10, w - 314, 18), 13.5))
         _add(owner, parent, "dp_audio_status", _label(
-            "", owner._r(x + 20, top + 31, w - 190, 18), size=11.5, dim=True))
+            "", owner._r(x + 20, top + 31, w - 314, 18), size=11.5, dim=True))
+        _add(owner, parent, "open_sound", _button(
+            "声音设置", owner._r(x + w - 272, top + 16, 114, 26), owner, "onOpenSound:", small=True))
         _add(owner, parent, "dp_audio_choices", _button(
             "选择输出…", owner._r(x + w - 148, top + 16, 128, 26), owner, "onPanelAudioChoices:", small=True))
 

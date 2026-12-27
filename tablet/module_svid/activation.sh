@@ -9,10 +9,53 @@ ACT_GADGET=/config/usb_gadget/g1
 ACT_TYPEC=/sys/class/typec
 
 act_msg() { ACT_MESSAGE=$*; printf 'Mipad DP Touch：%s\n' "$ACT_MESSAGE"; }
+
+# The split HAL may also match other firmware revisions. Only expose UAC2
+# on the revision tested with the microphone bridge. act_preflight still
+# verifies the device, HAL, init contract, namespace and module manifest.
+act_mic_supported() {
+ [ "$(getprop ro.build.version.incremental)" = OS4.0.100.1.XBMCNXM ]
+}
+
+act_saved_mode() {
+ local saved=split
+ [ ! -L "$STATE/pen-mode" ] || return 1
+ if [ -e "$STATE/pen-mode" ]; then
+  [ -f "$STATE/pen-mode" ] && saved=$(cat "$STATE/pen-mode") || return 1
+ fi
+ case "$saved" in
+  split|ink|mic|inkmic|compat) printf '%s\n' "$saved";;
+  *) return 1;;
+ esac
+}
+
+# Keep the old five pen-mode values readable on downgrade. An old split or
+# ink record indicates touch preference, not an explicit UAC2 opt-out.
+act_resolve_mode() {
+ local enabled=0
+ [ "$1" != compat ] || { echo compat; return 0; }
+ case "${2:-auto}" in
+  auto)
+   if [ ! -e "$STATE/usb-mic-off" ] && [ ! -L "$STATE/usb-mic-off" ] && act_mic_supported; then
+    enabled=1
+   fi;;
+  on) enabled=1;;
+  off) ;;
+  *) return 1;;
+ esac
+ case "$1" in
+  split|mic) if [ "$enabled" = 1 ]; then echo mic; else echo split; fi;;
+  ink|inkmic) if [ "$enabled" = 1 ]; then echo inkmic; else echo ink; fi;;
+  *) return 1;;
+ esac
+}
+
 act_dso() {
  case "$1" in
   split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so";;
   ink) printf '%s\n' "$MODDIR/lib/fullsplit-pen-guard.so";;
+  mic) printf '%s\n' "$MODDIR/lib/fullsplit-pen-mic.so";;
+  inkmic) printf '%s\n' "$MODDIR/lib/fullsplit-pen-guard-mic.so";;
   compat) printf '%s\n' "$MODDIR/lib/fullsplit-v4.so";;
   *) return 1;;
  esac
@@ -48,6 +91,16 @@ act_auto_running() (
  ! "$MIPAD_PLATFORM_BUSYBOX" flock -n 8
 )
 
+act_mic_status() {
+ local label='普通双接口'
+ [ "$1" != inkmic ] || label='笔优先'
+ if [ "$(readlink "$ACT_GADGET/configs/b.1/function4")" = '../../../../usb_gadget/g1/functions/uac2.mipad_mic' ]; then
+  act_msg "${label}已加载。USB 麦克风接口已连接。请在 Mac 的 Mipad DP Touch → 设置 → 声音中开启自动开麦。"
+ else
+  act_msg "${label}已加载，未确认 USB 麦克风接口。请检查连接，触控可单独使用。"
+ fi
+}
+
 act_status() {
  local previous reason ACT_LEGACY=0
  if act_module_current && act_auto_running; then
@@ -70,6 +123,12 @@ act_status() {
   else
    act_msg '此固件仅支持兼容模式，未确认模块已加载。'
   fi
+ elif act_loaded mic && act_mode_ready mic; then
+  act_mic_status mic
+ elif act_loaded inkmic && act_mode_ready inkmic; then
+  act_mic_status inkmic
+ elif act_prepared mic || act_prepared inkmic; then
+  act_msg '触控和 USB 麦克风已准备。接回后可在 Mac 的 Mipad DP Touch → 设置 → 声音中开启自动开麦。'
  elif act_loaded ink && act_mode_ready ink; then
   act_msg '笔优先双接口已加载。笔靠近时拦截新增触点，移开笔并抬手后恢复。'
  elif act_prepared ink; then
@@ -129,6 +188,8 @@ act_disconnected() {
  # from shell. Factory HAL must have completed its own disconnect cleanup.
  [ -d "$ACT_GADGET/configs/b.1" ] && [ -d "$ACT_GADGET/functions" ] &&
  [ ! -e "$ACT_GADGET/configs/b.1/function3" ] && [ ! -L "$ACT_GADGET/configs/b.1/function3" ] &&
+ [ ! -e "$ACT_GADGET/configs/b.1/function4" ] && [ ! -L "$ACT_GADGET/configs/b.1/function4" ] &&
+ [ ! -e "$ACT_GADGET/functions/uac2.mipad_mic" ] && [ ! -L "$ACT_GADGET/functions/uac2.mipad_mic" ] &&
  [ ! -e "$ACT_GADGET/functions/hid.mipad_pen" ] && [ ! -L "$ACT_GADGET/functions/hid.mipad_pen" ]
 }
 
@@ -211,11 +272,15 @@ act_stage() {
  digest=$(_i_sha "$DSO_TARGET")
  legacy=$(_i_sha "$(act_dso compat)"); new=$(_i_sha "$(act_dso split)")
  guard=$(_i_sha "$(act_dso ink)")
- [ -n "$legacy" ] && [ -n "$new" ] && [ -n "$guard" ] || return 1
+ [ -n "$legacy" ] && [ -n "$new" ] && [ -n "$guard" ] && [ -n "$digest" ] || return 1
  if [ -n "$ACT_OLD_LIB" ]; then
   case "$digest" in
    "$legacy"|"$new"|"$guard") ;;
-   *) [ -n "$ACT_OLD_HAL" ] && act_previous_split "$digest" >/dev/null || return 1;;
+   *) [ -n "$ACT_OLD_HAL" ] && {
+       act_previous_split "$digest" >/dev/null ||
+       [ "$digest" = "$(_i_sha "$(act_dso mic)")" ] ||
+       [ "$digest" = "$(_i_sha "$(act_dso inkmic)")" ]
+      } || return 1;;
   esac
   ACT_OLD_LIB_SHA=$digest
  else
@@ -349,11 +414,29 @@ act_restore() {
  act_mount_matches "$DSO_TARGET" "$ACT_OLD_LIB"
 }
 
+# Only an explicit WebUI choice changes this marker. All writers hold the
+# activation lock. Creating an empty file is enough; never follow a link.
+act_mic_preference() {
+ local flag="$STATE/usb-mic-off"
+ [ "$1" != auto ] || return 0
+ [ ! -L "$flag" ] && { [ ! -e "$flag" ] || [ -f "$flag" ]; } || return 1
+ case "$1" in
+  on) rm -f "$flag";;
+  off) [ -f "$flag" ] || (set -C; : > "$flag");;
+  *) return 1;;
+ esac
+}
+
 act_save_mode() {
- local tmp
+ local tmp prior=on choice=${2:-auto}
  ACT_STEP=保存模式
+ [ ! -L "$STATE/pen-mode" ] && { [ ! -e "$STATE/pen-mode" ] || [ -f "$STATE/pen-mode" ]; } || return 1
  tmp=$(mktemp "$STATE/.pen-mode.XXXXXXXX") || return 1
- if printf '%s\n' "$1" > "$tmp" && mv -f "$tmp" "$STATE/pen-mode"; then return 0; fi
+ [ ! -e "$STATE/usb-mic-off" ] || prior=off
+ if printf '%s\n' "$1" > "$tmp" && act_mic_preference "$choice"; then
+  if mv -f "$tmp" "$STATE/pen-mode"; then return 0; fi
+  if [ "$choice" != auto ] && ! act_mic_preference "$prior"; then ACT_STEP=恢复麦克风偏好; fi
+ fi
  rm -f "$tmp"
  return 1
 }
@@ -387,15 +470,45 @@ act_interrupted() {
  exit 1
 }
 
+# Called under the activation lock. Touch and USB input are independent.
+# Cached test1 pages still send the four explicit combined-mode commands.
+act_select() {
+ local selected choice=auto mode
+ case "$1" in
+  touch) selected=split;;
+  pen) selected=ink;;
+  compat) selected=compat;;
+  mic-on|mic-off)
+   selected=$(act_saved_mode) || { act_msg '请先选择触控模式。'; return 1; }
+   [ "$selected" != compat ] || { act_msg '兼容模式不提供 USB 麦克风。请先选择普通双接口或笔优先。'; return 1; }
+   choice=${1#mic-};;
+  split|ink) selected=$1; choice=off;;
+  mic|inkmic) selected=$1; choice=on;;
+  *) return 64;;
+ esac
+ mode=$(act_resolve_mode "$selected" "$choice") || return 1
+ activate "$mode" "$choice"
+}
+
 activate() {
- local mode="$1" previous ACT_STEP=切换
- case "$mode" in split|ink|compat) ;; *) return 64;; esac
+ local mode="$1" choice=${2:-auto} previous ACT_STEP=切换
+ case "$mode" in split|ink|mic|inkmic|compat) ;; *) return 64;; esac
  act_preflight || return 1
+ case "$mode" in
+  mic|inkmic)
+   act_mic_supported || {
+    act_msg '此系统版本尚未验证 USB 麦克风，保留原模式。'; return 1;
+   };;
+ esac
  if act_loaded "$mode" && act_mode_ready "$mode"; then
+  act_mic_preference "$choice" || { act_msg '无法保存 USB 麦克风偏好。'; return 1; }
   act_msg '所选模式已加载。'; return 0
  fi
  act_disconnected || { act_msg '请拔掉平板 USB‑C 线，等 DP‑in 退出后再试。当前模式未变。'; return 1; }
- if act_prepared "$mode"; then act_msg '已准备，请接回 Mac。'; return 0; fi
+ if act_prepared "$mode"; then
+  act_mic_preference "$choice" || { act_msg '无法保存 USB 麦克风偏好。'; return 1; }
+  act_msg '已准备，请接回 Mac。'; return 0
+ fi
  previous=$(act_snapshot) || { act_msg '无法确认 DP‑in 服务状态，未修改。'; return 1; }
  trap act_interrupted HUP INT TERM
  if ! act_stage "$mode"; then act_cleanup; act_msg '准备或挂载归属检查失败，未停止服务。'; return 1; fi
@@ -403,7 +516,7 @@ activate() {
  if ! act_stop "$previous" || ! act_disconnected; then
   act_cleanup; act_msg '未确认服务已退出或线已重新接入，未切换模块。'; return 1
  fi
- if act_install "$mode" && act_disconnected && act_save_mode "$mode"; then
+ if act_install "$mode" && act_disconnected && act_save_mode "$mode" "$choice"; then
   ACT_COMMITTED=1
   act_cleanup; act_msg '已准备，请接回 Mac 并进入 DP-in。'; return 0
  fi

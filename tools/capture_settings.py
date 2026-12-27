@@ -13,10 +13,11 @@ import tempfile
 from unittest.mock import patch
 
 from selftest_settings_studio import A, D, DP, Host, W
+from dptouch_sound import Sound
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "docs" / "assets"
-PAGES = ("overview", "plugins", "general", "appearance", "display", "touch",
+PAGES = ("overview", "plugins", "general", "appearance", "display", "sound", "touch",
          "gestures", "professional", "keyboard", "permissions", "runtime")
 
 
@@ -41,6 +42,13 @@ def capture(folder, theme, name):
     appearance = A.NSAppearance.appearanceNamed_(name)
     A.NSApp.setAppearance_(appearance)
     host = Host()
+    host.cfg.update(smooth_scroll=True)
+    host.sound = Sound(print)
+    assert host.sound._test
+    host.sound.update(dict(available=True, mac=True, tablet=True, pair=True, hasPair=True,
+                           device="Capture Inactive", mic="OFF", micBusy=False,
+                           mode=3, level=70, muted=False, tabletRight=False,
+                           current="平板左 · Mac mini 右", splitMS=76, togetherMS=76))
     host.st.update(pen_interfaces=(1, 1))
     host.edid.status = lambda: dict(state="applied", helper_ok=True, readback_after=(280, 190))
     host._quick_screen = "extended"

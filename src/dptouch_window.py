@@ -33,8 +33,10 @@ import dptouch_display_ui as DISPLAY_UI
 import dptouch_scale_ui as SCALE
 import dptouch_resolution_ui as MODE_TRIAL
 import dptouch_gesture_guide as GUIDE
+import dptouch_scroll as SCROLL
 import dptouch_pen_settings as PEN
 import dptouch_panel_settings as PANEL
+import dptouch_sound_settings as SOUND_PAGE
 import dptouch_workbench as WB
 import objc
 from dptouch_previews import SettingPreview
@@ -1015,7 +1017,8 @@ SCROLL_ROWS = (("nat", "滚动方向"), ("gain", "滚动速度"))
 # 顶部目的地与设置分类独立；插件自定义页面留在扩展。
 SETTINGS_GROUPS = (
     ("应用", (("general", "gearshape", "通用"), ("appearance", "sun.max", "外观"))),
-    ("设备", (("display", "display", "显示器"), ("touch", "hand.tap", "手指触控"),
+    ("设备", (("display", "display", "显示器"), ("sound", "speaker.wave.2", "声音"),
+              ("touch", "hand.tap", "手指触控"),
               ("gestures", "pencil.tip", "触控笔"),
               ("keyboard", "keyboard", "悬浮键盘"))),
     ("系统", (("permissions", "checkmark.shield", "权限"), ("runtime", "waveform.path", "诊断"))),
@@ -1751,6 +1754,8 @@ class SettingsWindow(_Pane):
         for notice in (NSWindowDidResignKeyNotification, NSWindowWillCloseNotification):
             NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
                 self, "stopIconCheck:", notice, self.win)
+        NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self, "closeSound:", NSWindowWillCloseNotification, self.win)
         NAV.observe(self)
         self.win.center()
         self._layout()
@@ -1779,6 +1784,10 @@ class SettingsWindow(_Pane):
             self.stopIconCheck_(None)
         if self.page != "display":
             SCALE.close(self)
+        if self.page != "sound" and "sound_modes" in self.c:
+            self.closeSound_(None)
+            self._sound_selection = None
+            self._sound_expanded = False
         v = self.win.contentView()
         # Theme changes and live updates rebuild the native views. Preserve a
         # top-relative position on the same page even when its height changes.
@@ -2011,6 +2020,7 @@ class SettingsWindow(_Pane):
             scroll.setAutohidesScrollers_(True)
             doc = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, W - pane_x, H))
             builders = {"gestures": self._page_gestures, "keyboard": self._page_keyboard,
+                        "sound": self._page_sound,
                         "touch": self._page_touch,
                         "display": self._page_display, "runtime": self._page_runtime,
                         "general": self._page_general, "appearance": self._page_appearance,
@@ -2210,10 +2220,48 @@ class SettingsWindow(_Pane):
             self.c["open_zoom_settings"] = button
             return hint
 
+        def scroll_feel(parent, top, inner_w):
+            right = x + 20 + inner_w
+            modes = _TouchModeSegments.alloc().initWithFrame_(self._r(right-286, top+14, 224, 28))
+            modes.setSegmentCount_(len(SCROLL.PROFILES))
+            modes.setSegmentStyle_(5)
+            modes.setTrackingMode_(0)
+            for i, profile in enumerate(SCROLL.PROFILES.values()):
+                modes.setLabel_forSegment_(profile.title, i)
+                modes.setWidth_forSegment_(72, i)
+            modes.setAccessibilityLabel_("双指滚动手感")
+            modes.setTarget_(self)
+            modes.setAction_("onScrollFeel:")
+            self.c["smooth_profile"] = modes
+            parent.addSubview_(modes)
+            parent.addSubview_(switch(self._r(right-36, top+15, 36, 26), "smooth", "smooth_scroll",
+                                      "平滑滚动", "onSmoothScroll:", "使平板传来的滚动更连贯"))
+
+        def scroll_speed(parent, top, inner_w):
+            right = x + 20 + inner_w
+            speed = _ThresholdSlider.alloc().initWithFrame_(self._r(right-286, top+14, 154, 28))
+            speed.setMinValue_(0)
+            speed.setMaxValue_(len(SCROLL.SPEEDS)-1)
+            speed.setNumberOfTickMarks_(len(SCROLL.SPEEDS))
+            speed.setAllowsTickMarkValuesOnly_(True)
+            speed.setContinuous_(False)
+            speed.setAccessibilityLabel_("双指滚动速度")
+            speed.setTarget_(self)
+            speed.setAction_("onScrollFeel:")
+            self.c["smooth_speed"] = speed
+            self.c["smooth_value"] = _label("", self._r(right-130, top+18, 51, 19),
+                                            size=12.5, bold=True, right=True)
+            self.c["smooth_reset"] = _button("默认", self._r(right-62, top+14, 62, 27),
+                                              self, "onScrollReset:", small=True)
+            self.c["smooth_reset"].setToolTip_("恢复顺滑手感和 1× 速度")
+            for key in ("smooth_speed", "smooth_value", "smooth_reset"):
+                parent.addSubview_(self.c[key])
+
         y = self._group(v, x, y, w, [
-            {"title": "平滑滚动", "desc": "只调整平板触控板的滚动，其他鼠标不受影响。",
-             "cw": 36, "control": lambda r: switch(r, "smooth", "smooth_scroll", "平滑滚动",
-                                                   "onSmoothScroll:", "使平板传来的滚动更连贯")},
+            {"title": "平滑滚动", "desc": "精准适合细调位置，惯性适合浏览长网页。",
+             "cw": 286, "full": scroll_feel},
+            {"title": "双指滚动速度", "desc": "只调整悬浮键盘触控板，不影响触控笔和鼠标。",
+             "cw": 286, "full": scroll_speed},
         ])
         y = GUIDE.build(self, v, x, w, y)
         # Keep the warning in the same slot so toggling system zoom never moves
@@ -2356,6 +2404,10 @@ class SettingsWindow(_Pane):
                                               self, "onOpenDispSettings:")
         v.addSubview_(self.c["disp_settings_btn"])
         return y+132
+
+    @objc.python_method
+    def _page_sound(self, v, x, w, y):
+        return SOUND_PAGE.build(self, v, x, w, y)
 
     @objc.python_method
     def _page_display(self, v, x, w, y):
@@ -3189,6 +3241,17 @@ class SettingsWindow(_Pane):
             self.app.set_panel_audio(bool(sender.state()), self.app.cfg.get("dp_audio_output", "auto"))
             PANEL.refresh_audio(self)
 
+    def closeSound_(self, notification):
+        if "sound_modes" in self.c and hasattr(self.app, "_sync_sound"):
+            self.app._sync_sound(closing=True)
+
+    def onSound_(self, sender):
+        if not self._syncing:
+            SOUND_PAGE.activate(self, sender)
+
+    def onOpenSound_(self, sender):
+        self.onNav_(self.c["nav_sound"])
+
     def onPanelAudioChoices_(self, sender):
         menu = PANEL.audio_menu(self)
         menu.popUpMenuPositioningItem_atLocation_inView_(
@@ -3556,6 +3619,14 @@ class SettingsWindow(_Pane):
                            ("edid_correct", 1 if a.cfg.get("edid_correct") else 0)):
                 if _k in self.c:
                     self.c[_k].setState_(_v)
+            if "smooth_profile" in self.c:
+                profile, speed = SCROLL.settings(a.cfg.get("smooth_profile"), a.cfg.get("smooth_speed"))
+                self.c["smooth_profile"].setSelectedSegment_(list(SCROLL.PROFILES).index(profile))
+                self.c["smooth_speed"].selectItemAtIndex_(SCROLL.SPEEDS.index(speed))
+                self.c["smooth_speed"].setAccessibilityValueDescription_("%g 倍" % speed)
+                self.c["smooth_value"].setStringValue_("%g×" % speed)
+                for key in ("smooth_profile", "smooth_speed", "smooth_reset"):
+                    self.c[key].setEnabled_(a.cfg.get("smooth_scroll") is True)
             if "target" in self.c:
                 AdvancedWindow._sync_target_popup(self, a)
             if "touch_mode" in self.c:
@@ -3664,6 +3735,8 @@ class SettingsWindow(_Pane):
             if "state_" + key in self.c:
                 on = bool(self.c[key].state())
                 self.c["state_" + key].update("state", (on, symbol), key + (" 已开启" if on else " 已关闭"))
+        if "sound_modes" in self.c:
+            SOUND_PAGE.refresh(self)
         if "monitor_preview" in self.c:
             PANEL.refresh_mapping(self)
             PANEL.refresh_dimming(self)
@@ -4261,6 +4334,20 @@ class SettingsWindow(_Pane):
             return
         self.app.set_smooth_scroll(bool(sender.state()))
         self.refresh(force=True)
+
+    def onScrollFeel_(self, sender):
+        if self._syncing or not sender.isEnabled():
+            return
+        profile = self.c["smooth_profile"].selectedSegment()
+        speed = self.c["smooth_speed"].indexOfSelectedItem()
+        if 0 <= profile < len(SCROLL.PROFILES) and 0 <= speed < len(SCROLL.SPEEDS):
+            self.app.set_scroll_feel(list(SCROLL.PROFILES)[profile], SCROLL.SPEEDS[speed])
+            self.refresh(force=True)
+
+    def onScrollReset_(self, sender):
+        if not self._syncing and sender.isEnabled():
+            self.app.set_scroll_feel(SCROLL.DEFAULT_PROFILE, 1.)
+            self.refresh(force=True)
 
     def onShowFunctionKeys_(self, sender):
         scroll = self.c.get("settings_scroll")

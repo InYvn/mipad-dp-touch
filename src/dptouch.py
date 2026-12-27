@@ -48,6 +48,8 @@ from Foundation import (NSObject, NSTimer, NSRunLoop, NSDate, NSMakeRect,
 
 import dptouch_autostart as AS
 import dptouch_audio as AUDIO
+import dptouch_sound as SOUND
+import dptouch_scroll as SCROLL
 from dptouch_brightness import BrightnessProbe
 import dptouch_display as DP
 import dptouch_mapping as MAP
@@ -82,7 +84,7 @@ import dptouch_window as UI
 import hid_bridge as HB
 
 APP_NAME = "Mipad DP Touch"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 
 
 def _sync_system_appearance(mode=None):
@@ -125,7 +127,9 @@ DEFAULTS = {
     "smooth_scroll": False,
     "keyboard_fn_icons": False,   # 仅对已识别的悬浮键盘启用备用图标功能
     # 每个滚轮步对应的像素距离（内置平滑引擎）
-    "smooth_px": 28.0,
+    "smooth_px": SCROLL.PX_PER_NOTCH,
+    "smooth_profile": SCROLL.DEFAULT_PROFILE,
+    "smooth_speed": 1.0,
     # 手势 -> 动作 的按键绑定。默认 = 本工具一直以来的行为, 窗口里的「恢复默认」
     # 就是把这一份写回去; 唯一出处是 hid_bridge 顶部的 BIND_GESTURES 表。
     **{HB.bind_key(g): a for g, a in HB.DEFAULT_BINDS.items()},
@@ -163,6 +167,8 @@ DEFAULTS = {
     "mirror_viewports": {},
     "dp_audio_follow": False,
     "dp_audio_output": AUDIO.AUTO,
+    "dp_mic_auto": False,
+    "dp_tablet_right": False,
     # 输入模式: auto(两种接口都认, 默认) | pen(只认笔接口, 老行为) | touch(只认触摸+笔接口)
     #   「Mac 触控解锁」是在平板侧跑的脚本, 见仓库 tablet/mac-touch.sh —— 没跑过的用户
     #   平板上只会出现笔接口, auto 与 pen 对他们完全等价。
@@ -280,6 +286,8 @@ def load_cfg():
         cfg["target_display"] = _clean_target(cfg.get("target_display"))
     from dptouch_mode import migrate
     cfg["touch_mode"] = migrate(raw)
+    cfg["smooth_profile"], cfg["smooth_speed"] = SCROLL.settings(
+        cfg["smooth_profile"], cfg["smooth_speed"])
     cfg["pro_pen"] = cfg.get("pro_pen") is True
     feel = PP.PenFeel.from_config(cfg)
     cfg.update(feel.settings())
@@ -292,6 +300,8 @@ def load_cfg():
     output = AUDIO.binding(cfg.get("dp_audio_output"))
     cfg["dp_audio_output"] = output or AUDIO.AUTO
     cfg["dp_audio_follow"] = cfg.get("dp_audio_follow") is True and output is not None
+    cfg["dp_mic_auto"] = raw.get("dp_mic_auto") is True
+    cfg["dp_tablet_right"] = raw.get("dp_tablet_right") is True
     cfg.pop("native_touch", None)
     if "native_touch" in raw and "touch_mode" not in raw:
         log("触控模式迁移: 旧布尔值无手动来源标记，不能区分手动与版本默认 -> 自动；如需手动模式请重新选择")
@@ -479,6 +489,8 @@ class DPApp(NSObject):
         self.enabled = bool(self.cfg.get("enabled", True))
         self._quitting = False
         self.dp_audio = AUDIO.AudioFollow()
+        self.sound = SOUND.Sound(log, tablet_right=self.cfg["dp_tablet_right"], on_side=self._save_stereo_side)
+        self._sound_timer = None
         self.mirror_preview = MIRROR.Preview()
         self.brightness_probe = BrightnessProbe()
         self.icon_check = IconCheck()
@@ -491,6 +503,10 @@ class DPApp(NSObject):
             NSApplicationDidChangeScreenParametersNotification, None)
         NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self, "audioWillTerminate:", NSApplicationWillTerminateNotification, None)
+        from AppKit import NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification
+        workspace = NSWorkspace.sharedWorkspace().notificationCenter()
+        workspace.addObserver_selector_name_object_(self, "soundSleep:", NSWorkspaceWillSleepNotification, None)
+        workspace.addObserver_selector_name_object_(self, "soundWake:", NSWorkspaceDidWakeNotification, None)
         # 位置校正控制器 (EDID 几何 B): 状态/备份/日志落 CFG_DIR; 助手路径不写死。
         # 位置修正以平板屏身份和应用开关为准，不依赖触摸接口的枚举顺序。
         self.edid = EDID.EDIDController(state_dir=CFG_DIR, log=log,
@@ -512,14 +528,21 @@ class DPApp(NSObject):
         # Mac 端平滑滚动：HID 滚轮是量化步进，内置引擎做像素级插值。
         self.smoother = None
         try:
-            import dptouch_scroll as _ss
-            self.smoother = _ss.ScrollSmoother(log, self._tablet_event, px=self.cfg.get("smooth_px", 28.0))
+            self.smoother = SCROLL.ScrollSmoother(
+                log, self._tablet_event, px=self.cfg["smooth_px"], connected=self._keyboard_connected,
+                profile=self.cfg["smooth_profile"], speed=self.cfg["smooth_speed"])
             if (self.cfg.get("smooth_scroll") is True and not os.environ.get("DPTOUCH_SELFTEST_WINDOW")
                     and not os.environ.get("DPTOUCH_SELFTEST_PLUGIN")):
                 self.smoother.start()
         except Exception as _e:
             log("平滑滚动初始化失败: %r" % (_e,))
         self._boot()
+        if "--sound-settings" in sys.argv[1:] and self.win._onboarding is None:
+            self.win.page = self.win._settings_page = "sound"
+            self.win._relayout(animate=False)
+            self.open_settings()
+            self._sync_sound(inspect=True)
+            log("打开声音设置")
         self._timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "tick:", None, True)
         return self
@@ -1079,7 +1102,7 @@ class DPApp(NSObject):
                     _bad.append("%s=%s" % (_k, _t))
             _p("  " + ("；".join(sorted(_bad)) if _bad else "一处都没有"))
             assert [p[0] for p in UI.PAGES] == [
-                "overview", "plugins", "general", "appearance", "display",
+                "overview", "plugins", "general", "appearance", "display", "sound",
                 "touch", "gestures", "keyboard", "permissions", "runtime"]
             assert self.win.win.isOpaque(), "native titlebar requires opaque window backing"
             assert self.win.win.backgroundColor().alphaComponent() == 1
@@ -1098,7 +1121,7 @@ class DPApp(NSObject):
                 assert _b.keyEquivalent() in ("1", "2", "3")
                 assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
                 assert self.win.page == _dest, (self.win.page, _dest)
-            for _key in ("appearance", "display", "touch", "gestures", "keyboard", "permissions", "runtime"):
+            for _key in ("appearance", "display", "sound", "touch", "gestures", "keyboard", "permissions", "runtime"):
                 _b = self.win.c["nav_" + _key]
                 assert NSApplication.sharedApplication().sendAction_to_from_(_b.action(), _b.target(), _b)
                 assert self.win.page == _key
@@ -1136,6 +1159,18 @@ class DPApp(NSObject):
                                for k in ("display", "touch", "pen"))
                 if _pg == "permissions":
                     assert "prefs_perm_ax_status" in self.win.c
+                if _pg == "sound":
+                    assert "dp_mic_auto" in self.win.c and self.sound._driver is None
+                    assert not self.win.c["sound_swap"].isEnabled()
+                    assert self.win.c["sound_sides"].stringValue()
+                    assert "sound_measure" not in self.win.c and "sound_once" not in self.win.c
+                    assert self.win.c["sound_modes"].segmentCount() == 4
+                    for expanded in (True, False):
+                        details = self.win.c["sound_details"]
+                        assert NSApplication.sharedApplication().sendAction_to_from_(
+                            details.action(), details.target(), details)
+                        assert ("sound_ms" in self.win.c) == expanded
+                        assert not UI.check_layout(self.win.c["settings_scroll"].documentView())
                 if _pg == "gestures":
                     assert "prefs_pen_nav" in self.win.c and "prefs_pen_pro" in self.win.c
                 if _pg == "gestures":
@@ -1874,6 +1909,8 @@ class DPApp(NSObject):
         m = NSMenu.alloc().init()
         m.setAutoenablesItems_(False)
         self.mi_status = self._mk(m, "正在启动…")
+        self.mi_mic_stop = self._mk(m, "停止本次平板麦克风", "actEndMic:")
+        self.mi_mic_stop.setHidden_(True)
         self.mi_grant = self._mk(m, "完成授权…", "actOpenWindow:")   # 权限不齐时才露面
         self.mi_enable = self._mk(m, "启用笔桥接", "actToggleEnable:", check=self.enabled)
         self.mi_pro_pen = self._mk(m, "触控笔专业模式（绘画）", "actToggleProPen:")
@@ -2247,6 +2284,7 @@ class DPApp(NSObject):
             self.brightness_probe.tick(self.function_keys.panel_display_id() if self.enabled else None)
         PEN_GUIDE.tick(self)
         self._tick_panel_audio(panel_infos)
+        self._sync_sound(inspect=True)
         self._tick_wake(st)
         self._tick_unlock(st)
         self._tick_lock(st)
@@ -2336,6 +2374,69 @@ class DPApp(NSObject):
     # ---------------- 动作 ----------------
 
     @objc.python_method
+    def _sync_sound(self, *, inspect=False, closing=False):
+        visible = (not closing and self.win.page == "sound" and self.win.is_visible()
+                   and not self.win.win.isMiniaturized())
+        automatic = self.cfg.get("dp_mic_auto") is True
+        self.sound.sync(self.enabled and not self._quitting, automatic, visible, inspect=inspect)
+        state = self.sound.state
+        active = state.get("micBusy", False)
+        if not getattr(self, "_menu_open", False):
+            label = ({"LIVE": "平板开麦", "WAIT": "等待输入", "START": "连接麦克风",
+                      "CLOSING": "正在停麦"}.get(state.get("mic"), "平板麦克风") if active else "")
+            title = "\u270e" + ("  " + label if label else "")
+            if self.item.button().title() != title:
+                self.item.button().setTitle_(title)
+                self.item.button().setToolTip_(state.get("micText") if active else APP_NAME)
+            self.mi_mic_stop.setHidden_(not active)
+        # Keep polling until a pending layout change is saved, even if the
+        # user leaves Sound immediately and automatic mic mode is disabled.
+        quick = (visible or active or state.get("busy") == "side" or automatic and self.enabled)
+        quick = quick and not self._quitting and not self.sound.sleeping
+        if quick and self._sound_timer is None:
+            self._sound_timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                .3, self, "soundStatus:", None, True)
+        elif not quick and self._sound_timer is not None:
+            self._sound_timer.invalidate()
+            self._sound_timer = None
+
+    def soundStatus_(self, timer):
+        try:
+            self._sync_sound()
+            if self.win.page == "sound" and self.win.is_visible():
+                UI.SOUND_PAGE.refresh(self.win)
+        except Exception as exc:
+            timer.invalidate()
+            self._sound_timer = None
+            log("声音页面刷新失败: %r" % (exc,))
+
+    def soundSleep_(self, notification):
+        self.sound.sleeping = True
+        self.sound.suspend()
+
+    def soundWake_(self, notification):
+        self.sound.sleeping = False
+        self._sync_sound(inspect=True)
+
+    def actEndMic_(self, sender):
+        self.sound.command("endMic")
+
+    @objc.python_method
+    def _save_stereo_side(self, right):
+        self.cfg["dp_tablet_right"] = bool(right)
+        if not save_cfg(self.cfg):
+            self.win.toast("左右声道已切换，但未能保存偏好。重建组合时请检查平板位置。")
+
+    @objc.python_method
+    def set_auto_mic(self, enabled):
+        enabled = enabled is True
+        self.cfg["dp_mic_auto"] = enabled
+        if not save_cfg(self.cfg):
+            self.cfg["dp_mic_auto"] = False
+            self.win.toast("开关保存失败，本次运行已关闭自动开麦。请检查配置后再重启。")
+        self._sync_sound()
+
+    @objc.python_method
     def _tick_panel_audio(self, panel_infos=None):
         enabled = self.enabled and not self._quitting and self.cfg.get("dp_audio_follow") is True
         connected = False
@@ -2361,6 +2462,11 @@ class DPApp(NSObject):
         # A failed window cleanup must not prevent other independent handbacks.
         EXT.notify(self, "exit" if exiting else "pause", log)
         self.icon_check.stop()
+        if getattr(self, "sound", None):
+            try:
+                self.sound.suspend(exiting)
+            except Exception as e:
+                log("停止声音组件失败: %r" % (e,))
         for name, cleanup, args in (("对齐窗口", PEN_GUIDE.discard, (self,)),
                                     ("触控检查", INPUT_CHECK.close, (self,)),
                                     ("画面检查", PICTURE.close, (self,)),
@@ -2865,6 +2971,14 @@ class DPApp(NSObject):
             else:
                 sm.stop()
         log("平滑滚动 -> %s" % ("开" if on else "关"))
+
+    @objc.python_method
+    def set_scroll_feel(self, profile, speed):
+        profile, speed = SCROLL.settings(profile, speed)
+        if self.smoother is not None:
+            self.smoother.feel = (profile, speed)
+        self.cfg.update(smooth_profile=profile, smooth_speed=speed)
+        save_cfg(self.cfg)
 
     @objc.python_method
     def set_gain(self, g):

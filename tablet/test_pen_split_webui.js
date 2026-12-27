@@ -4,7 +4,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-const ids = ['status', 'split', 'ink', 'compat', 'status-button'];
+const ids = ['status', 'split', 'ink', 'mic-on', 'mic-off', 'compat', 'status-button'];
+const html = fs.readFileSync(path.join(__dirname, 'module_svid/webroot/index.html'), 'utf8');
+for (const id of ids) assert(html.includes('id="' + id + '"'));
+assert(html.includes('自动提供 USB 麦克风'));
+assert(!html.includes('普通双接口 + 麦克风'));
 const nodes = Object.fromEntries(ids.map(id => [id, {
   textContent: '', disabled: true,
   addEventListener(event, fn) { this[event] = fn; },
@@ -48,7 +52,7 @@ nodes.split.click();
 nodes.compat.click();
 assert.equal(pending.length, 1);
 pending.shift()();
-assert.match(calls.at(-1), /action\.sh split /);
+assert.match(calls.at(-1), /action\.sh touch /);
 assert.equal(nodes.status.textContent, '已准备，请接回 Mac。');
 reconnect();
 reply(1, '切换失败，回退未确认。');
@@ -91,15 +95,26 @@ nodes.split.click();
 assert(nodes.ink.disabled && nodes.split.disabled);
 assert.equal(pending.length, 1);
 pending.shift()();
-assert.match(calls.at(-1), /action\.sh ink /);
+assert.match(calls.at(-1), /action\.sh pen /);
 assert.equal(nodes.status.textContent, '笔优先双接口已准备。');
 assert(!nodes.ink.disabled);
 for (let i = 0; i < 30; i++) poll('笔优先双接口已准备。');
 assert.equal(pending.length, 0);
-assert.equal(calls.filter(cmd => /action\.sh ink /.test(cmd)).length, 1);
+assert.equal(calls.filter(cmd => /action\.sh pen /.test(cmd)).length, 1);
+for (const mode of ['mic-off','mic-on']) {
+  const enabled = mode === 'mic-on';
+  reply(0, enabled ? '触控和 USB 麦克风已准备。' : '双接口已准备，请接回 Mac。');
+  nodes[mode].click();
+  nodes[mode].click();
+  assert(nodes[mode].disabled);
+  pending.shift()();
+  assert.match(calls.at(-1), new RegExp('action\\.sh ' + mode + ' '));
+  assert.equal(calls.filter(cmd => cmd.includes('action.sh ' + mode + ' ')).length, 1);
+  poll(enabled ? 'USB 麦克风接口已连接' : '双接口模块已加载。');
+}
 reply(0, '兼容模块已加载');
 vm.runInNewContext(source, { ...context, document: { ...context.document,
-  getElementById: id => id === 'ink' ? null : nodes[id] } });
+  getElementById: id => ['ink','mic-on','mic-off'].includes(id) ? null : nodes[id] } });
 pending.shift()();
 assert.match(calls.at(-1), /action\.sh status /);
 vm.runInNewContext(source, { ...context, window: {} });

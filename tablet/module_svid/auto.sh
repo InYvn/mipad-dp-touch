@@ -44,7 +44,7 @@ auto_timeout() {
 # Retry only before a transaction, while the cable, gadget or factory
 # service is still settling. Do not retry any failed switch or rollback.
 auto_try() {
- local mode=split ACT_MESSAGE=
+ local mode saved ACT_MESSAGE=
  auto_current || return 1
  if ! pen_split_profile_check; then
   auto_legacy
@@ -52,13 +52,9 @@ auto_try() {
  fi
  act_preflight || return 1
  rm -f "$STATE/auto-error" || return 1
- if [ -s "$STATE/pen-mode" ]; then
-  mode=$(cat "$STATE/pen-mode") || return 1
-  case "$mode" in
-   split|ink|compat) ;;
-   *) auto_remember_error '无法确认上次选择的模式，请手动选择。'; return 1;;
-  esac
- fi
+ saved=$(act_saved_mode) && mode=$(act_resolve_mode "$saved") || {
+  auto_remember_error '无法确认上次选择的模式，请手动选择。'; return 1;
+ }
  if act_mode_ready "$mode"; then
   if act_loaded "$mode"; then act_msg '当前版本已加载。'; return 0; fi
   if [ "$(act_snapshot)" = stopped ]; then act_msg '已准备，请接回 Mac。'; return 0; fi

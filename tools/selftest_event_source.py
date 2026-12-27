@@ -192,7 +192,7 @@ class TabletSource(unittest.TestCase):
         self.assertIsNotNone(self.wheel(1, tag=MAGIC))
         self.bridge._notify_center.assert_not_called()
         self.bridge._media.assert_not_called()
-        self.assertEqual(self.scroll._vel_v, 0)
+        self.assertFalse(self.scroll._vertical)
 
     def test_connected_tablet_only(self):
         self.key(1, keys.F13_KEYCODE)
@@ -201,7 +201,7 @@ class TabletSource(unittest.TestCase):
             self.key(1, code)
             self.bridge._media.assert_called_with(command)
         self.assertIsNone(self.wheel(1))
-        self.assertGreater(self.scroll._vel_v, 0)
+        self.assertTrue(self.scroll._vertical)
         self.engine.running = False
         self.key(1, keys.F13_KEYCODE)
         self.assertIsNotNone(self.wheel(1))

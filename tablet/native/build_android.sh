@@ -14,3 +14,12 @@ echo "built: $OUT/fullsplit-pen-split.so"
 "$CC" -shared -fPIC -O2 -Wall -DMIPAD_PEN_SPLIT -DMIPAD_INK_GUARD \
   -o "$OUT/fullsplit-pen-guard.so" "$HERE/fullsplit-interposer-v4.c" -llog
 echo "built: $OUT/fullsplit-pen-guard.so"
+for name in pen-mic pen-guard-mic; do
+  ink=
+  if [ "$name" = pen-guard-mic ]; then ink=-DMIPAD_INK_GUARD; fi
+  "$CC" -shared -fPIC -O2 -Wall -Werror -DMIPAD_PEN_SPLIT -DMIPAD_USB_MIC $ink \
+    -o "$OUT/fullsplit-$name.so" "$HERE/fullsplit-interposer-v4.c" -llog
+done
+"$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android34-clang" \
+  -std=c17 -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 \
+  "$HERE/../microphone/usb-writer.c" -o "$OUT/usb-writer"

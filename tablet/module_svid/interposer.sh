@@ -12,6 +12,7 @@ _i_selected_dso() {
   case "$(cat "$STATE/pen-mode" 2>/dev/null)" in
    split) printf '%s\n' "$MODDIR/lib/fullsplit-pen-split.so"; return;;
    ink) printf '%s\n' "$MODDIR/lib/fullsplit-pen-guard.so"; return;;
+   mic|inkmic) act_dso "$(cat "$STATE/pen-mode")"; return;;
   esac
  fi
  printf '%s\n' "$DSO"

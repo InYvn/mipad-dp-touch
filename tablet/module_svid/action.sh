@@ -18,6 +18,6 @@ fi
 
 case "${1:-status}" in
  status) act_status;;
- split|ink|compat) with_activation_lock activate "$1";;
+ touch|pen|compat|mic-on|mic-off|split|ink|mic|inkmic) with_activation_lock act_select "$1";;
  *) exit 64;;
 esac

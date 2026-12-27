@@ -17,6 +17,7 @@ import dptouch_workbench as WB
 TINTS = {
     'general': (0x606E80, 0xABBACD), 'appearance': (0xBF6322, 0xFFB46C),
     'display': (0x5F5CC9, 0xACA7FF), 'touch': (0x087F80, 0x6EDDD4),
+    'sound': (0x166C9A, 0x79CEFA),
     'gestures': (0xC94A36, 0xFF9480), 'keyboard': (0x306DB9, 0x86BFFF),
     'permissions': (0x167454, 0x61D9A9), 'runtime': (0x9C5279, 0xFFA9CD),
     'brand': (0xC5442D, 0xFF8D75),

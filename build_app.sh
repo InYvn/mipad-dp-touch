@@ -15,7 +15,7 @@ APP_NAME="Mipad DP Touch"
 # bundle id 保持稳定 (改名字不改 id): TCC 的输入监控/辅助功能授权是按 id 匹配的,
 # 换了 id 用户就得重新授权一遍。
 BUNDLE_ID="io.github.inyvn.xiaomi-dptouch"
-VER="2.5.0"
+VER="2.6.0"
 ICON="AppIcon.icns"
 
 if [ ! -x "$VENV/bin/python" ]; then
@@ -72,7 +72,7 @@ PLUGIN_REGISTRY_SHA=$(shasum -a 256 src/dptouch_display_plugins.py | awk '{print
 "$VENV/bin/python" -m py_compile src/dptouch.py src/dptouch_engine.py src/dptouch_pro_pen.py src/dptouch_display.py \
   src/dptouch_pen_alignment.py src/dptouch_pen_guide.py src/dptouch_pen_settings.py \
   src/dptouch_mapping.py src/dptouch_mirror.py src/dptouch_viewport.py src/dptouch_panel_settings.py \
-  src/dptouch_audio.py src/dptouch_brightness.py \
+  src/dptouch_audio.py src/dptouch_sound.py src/dptouch_sound_settings.py src/dptouch_brightness.py \
   src/dptouch_event_source.py src/dptouch_gesture_bridge.py src/dptouch_function_keys.py src/dptouch_focus.py \
   src/dptouch_mode.py src/dptouch_edid.py src/dptouch_calibration.py src/dptouch_window.py src/dptouch_touchviz.py \
   src/dptouch_workbench.py src/dptouch_workbench_art.py src/dptouch_preferences.py src/hid_bridge.py src/dptouch_autostart.py src/dptouch_update.py src/dptouch_plugin.py src/dptouch_display_plugins.py src/tool_icons.py src/dptouch_markdown.py
@@ -107,6 +107,17 @@ fi
 
 echo "==> 离线笔迹取字组件与数据边界检查"
 bash tools/native/build-ink-text.sh
+
+SOUND_ARG=()
+if xcrun --show-sdk-version | awk -F. '{exit !($1>14 || ($1==14 && $2>=4))}' && \
+    sw_vers -productVersion | awk -F. '{exit !($1>14 || ($1==14 && $2>=4))}'; then
+  echo "==> 内置声音设置和离线信号测试"
+  bash audio/build.sh
+  SOUND_ARG=(--add-binary "$PWD/$NATIVE_OUT/libDPTSound.dylib:.")
+  if [ -f "$NATIVE_OUT/sound/classes.dex" ]; then
+    SOUND_ARG+=(--add-data "$PWD/$NATIVE_OUT/sound:sound")
+  fi
+fi
 
 # 单窗镜像与画布返显需要 ScreenCaptureKit。旧 SDK 仍可构建其余功能。
 FEED_ARG=()
@@ -210,6 +221,7 @@ echo "==> PyInstaller 打包"
   --add-data "$PWD/assets/workbench:assets/workbench" \
   --add-binary "$PWD/$NATIVE_OUT/vedid:." \
   --add-binary "$PWD/$NATIVE_OUT/ink-text:." \
+  ${SOUND_ARG[@]+"${SOUND_ARG[@]}"} \
   ${FEED_ARG[@]+"${FEED_ARG[@]}"} \
   --distpath dist-pyi --workpath build-pyi --specpath build-pyi \
   src/dptouch.py 2>&1 | tail -4
@@ -217,6 +229,14 @@ echo "==> PyInstaller 打包"
 BUILT="dist-pyi/MipadDPTouch.app"
 [ -d "$BUILT" ] || { echo "!! 打包失败: $BUILT 不存在" >&2; exit 1; }
 "$BUILT/Contents/Frameworks/ink-text" selftest
+if [ "${#SOUND_ARG[@]}" -gt 0 ]; then
+  test -s "$BUILT/Contents/Frameworks/libDPTSound.dylib"
+  if [ -f "$NATIVE_OUT/sound/classes.dex" ]; then
+    for file in classes.dex mic-source.bin; do
+      cmp "$NATIVE_OUT/sound/$file" "$BUILT/Contents/Resources/sound/$file"
+    done
+  fi
+fi
 if [ "${#FEED_ARG[@]}" -gt 0 ] && [ ! -f "$BUILT/Contents/Frameworks/libDPTWindowFeed.dylib" ]; then
   echo "!! 缺少单窗预览组件" >&2
   exit 1

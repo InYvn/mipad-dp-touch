@@ -33,6 +33,8 @@ class PreviewKit(unittest.TestCase):
         self.assertIn("b"*64, guide)
         self.assertIn("此包只包含 Mac 端", guide)
         self.assertIn("docs/dp-in-exercises.txt", data)
+        self.assertTrue({"audio/README.md", "audio/mic/README.md", "docs/dp-in-microphone.md"} <= data.keys())
+        self.assertFalse(any(s.endswith((".dex", ".so", ".jar")) for s in data))
         self.assertIn("a"*40, data["tablet/README.md"].decode())
         self.assertEqual({s for s in data if s.endswith((".mdpnotes", ".mdpboard", ".mdpproof",".pdf"))},
                          set(kit.SAMPLES))
@@ -50,6 +52,22 @@ class PreviewKit(unittest.TestCase):
             digest, filename = line.split("  ", 1)
             self.assertEqual(kit.digest(data.pop(filename)), digest)
         self.assertFalse(data)
+
+    def test_preview_filenames_are_portable(self):
+        folder = self.root / "Preview"
+        folder.mkdir()
+        archive = self.root / "preview.zip"
+        with ZipFile(archive, "w") as z:
+            z.writestr("Preview/Test.app/Contents/app", b"unchanged")
+        docs = self.data()
+        kit.append_documents(archive, folder, docs)
+        with ZipFile(archive) as z:
+            self.assertEqual(z.read("Preview/Test.app/Contents/app"), b"unchanged")
+            for name, blob in docs.items():
+                info = z.getinfo("Preview/" + name)
+                self.assertEqual(z.read(info), blob)
+                if not name.isascii():
+                    self.assertTrue(info.flag_bits & 0x800)
 
     def test_combined_kit_pairs_app_and_tablet_only(self):
         module = self.root / "mipad-dp-touch-module-v2.5.0.zip"
@@ -71,6 +89,9 @@ class PreviewKit(unittest.TestCase):
             self.assertIn(kit.digest(data[path]) + "  " + path, data["SHA256SUMS"].decode())
             self.assertIn(path, data["先读我.txt"].decode())
             self.assertIn("无需打开模块页", data["先读我.txt"].decode())
+            self.assertIn("自动提供 USB 麦克风", data["先读我.txt"].decode())
+            self.assertIn("自动开麦默认关闭", data["先读我.txt"].decode())
+            self.assertNotIn("选择带麦克风的模式", data["先读我.txt"].decode())
             self.assertEqual([s for s in data if s.endswith(".zip")], [path])
             with self.assertRaises(ValueError):
                 kit.module_bytes(module, "2.4.1")

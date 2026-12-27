@@ -14,7 +14,7 @@ BASE_SHA = '03aef66fff78f290250ad0cbc7b1d5a7aee5c14353e628a2799b5f7bb44c67be'
 PATCH_SHA = '6ad15e8129fcd9a98809b7bf31821c685be5aa8898ecdc51d65e73fa2dc6a613'
 LEGACY_SHA = '4a7eda77814e38c4fbd82cd414061049f5e84466c7bd614c26c9d163e920fc57'
 SOURCE = ('action.sh', 'activation.sh', 'auto.sh', 'bin/hal-patch', 'common.sh', 'customize.sh', 'interposer.sh',
-          'module.prop', 'profile.sh', 'service.sh', 'skip_mount', 'uninstall.sh',
+          'module.prop', 'profile.sh', 'service.sh', 'skip_mount', 'uninstall.sh', 'mic.sh',
           'webroot/index.html', 'webroot/ui.js')
 INSTALL_ONLY = {'customize.sh'}  # KernelSU removes it after installation.
 
@@ -50,6 +50,20 @@ def module_files(dso, legacy):
     contents['lib/fullsplit-v4.so'] = legacy
     contents['lib/fullsplit-pen-split.so'] = candidate
     contents['lib/fullsplit-pen-guard.so'] = guard
+    for name, guarded in (('fullsplit-pen-mic.so', False), ('fullsplit-pen-guard-mic.so', True)):
+        data = dso.with_name(name).read_bytes()
+        require_arm64_dso(data)
+        if (b'MipadUsbMic\0' not in data or b'MipadPenSplit\0' not in data or
+                (b'MipadPenGuard\0' in data) != guarded):
+            raise ValueError('Wrong USB microphone build for ' + name)
+        contents['lib/' + name] = data
+    if b'MipadUsbMic\0' in candidate or b'MipadUsbMic\0' in guard:
+        raise ValueError('HID-only fallback libraries must not expose USB audio')
+    writer = dso.with_name('usb-writer').read_bytes()
+    require_arm64_dso(writer)  # Android position-independent executable
+    if b'Playback Rate\0' not in writer or b'AAudio' in writer or b'UAC2_Gadget' not in writer:
+        raise ValueError('Expected only the UAC2 playback sink')
+    contents['bin/usb-writer'] = writer
     contents['files.sha256'] = ''.join(f'{sha(data)}  {name}\n' for name, data in
                                       sorted(contents.items()) if name not in INSTALL_ONLY).encode('ascii')
     return versions[0].decode(), contents
@@ -65,7 +79,7 @@ def verify_archive(archive, contents):
 
 
 def file_mode(name):
-    return stat.S_IFREG | (0o755 if name.endswith('.sh') or name == 'bin/hal-patch' else 0o644)
+    return stat.S_IFREG | (0o755 if name.endswith('.sh') or name in {'bin/hal-patch','bin/usb-writer'} else 0o644)
 
 
 def package(base, dso, directory):

@@ -910,6 +910,26 @@ def verify_native_controls(app, report):
             config = Path(td) / 'config.json'
             with patch.object(module, 'CFG_PATH', str(config)), patch.object(module, '_migrate_legacy_paths'):
                 smooth = app.cfg['smooth_scroll']
+                saved_feel = app.smoother.feel
+                try:
+                    app.cfg['smooth_scroll'] = True
+                    win.refresh(force=True)
+                    profile, speed = win.c['smooth_profile'], win.c['smooth_speed']
+                    profile.setSelectedSegment_(2)
+                    fire(profile)
+                    speed.selectItemAtIndex_(1)
+                    fire(speed)
+                    assert app.smoother.feel == ('glide', .75)
+                    saved = module.load_cfg()
+                    assert (saved['smooth_profile'], saved['smooth_speed']) == app.smoother.feel
+                    fire(win.c['smooth_reset'])
+                    assert app.smoother.feel == ('smooth', 1.)
+                    assert not app.smoother._running
+                finally:
+                    app.cfg['smooth_scroll'] = smooth
+                    app.set_scroll_feel(*saved_feel)
+                    win.refresh(force=True)
+                report('双指滚动手感、速度、恢复默认与保存通过')
                 for on in (True, False):
                     icons.setState_(int(on))
                     fire(icons)

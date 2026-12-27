@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 
 APP = "Mipad DP Touch.app"
@@ -22,7 +22,8 @@ sys.path.insert(0, str(ROOT / "tablet"))
 import package_pen_split as tablet
 
 ARTIFACTS = ROOT / "build/dp-preview"
-GUIDES = ("docs/dp-in-preview.md", "docs/dp-in-plugins.md", "tablet/README.md", "docs/dp-in-exercises.txt")
+GUIDES = ("docs/dp-in-preview.md", "docs/dp-in-plugins.md", "tablet/README.md", "docs/dp-in-exercises.txt",
+          "audio/README.md", "audio/mic/README.md", "docs/dp-in-microphone.md")
 SAMPLES = ("assets/plugin-previews/沿海笔记.mdpnotes", "assets/plugin-previews/勾股练习.mdpboard",
            "assets/plugin-previews/山间校对.mdpproof",
            "assets/plugin-previews/沿江漫步-A.pdf","assets/plugin-previews/沿江漫步-B.pdf")
@@ -92,7 +93,7 @@ def contents(version, arch, revision, binary_hash, module=None):
     if module is not None:
         data["tablet/" + module.name] = module_bytes(module, version)
         tablet_step = ("在平板上用 KernelSU 安装 tablet/" + module.name + "，保留 ZIP 原样。\n"
-                       "   模块会自动启用，首次默认普通双接口，升级保留上次选择。无需打开模块页。\n"
+                       "   模块会自动启用，首次默认普通双接口，升级保留触控模式。无需打开模块页。\n"
                        "   已接线时会等拔线后再切换。仅当显示「待更新」时，拔线后按原方式热重启。")
     else:
         tablet_step = "此包只包含 Mac 端。平板可沿用现有模块，安装方法见 tablet/README.md。"
@@ -104,6 +105,17 @@ def contents(version, arch, revision, binary_hash, module=None):
         "%s  %s\n" % (digest(blob), name) for name, blob in sorted(data.items())
     ).encode()
     return data
+
+
+def append_documents(archive, kit, data):
+    # ditto preserves the signed bundle, but does not set the ZIP UTF-8 flag
+    # on Chinese filenames. Write the guides and samples with explicit names.
+    with ZipFile(archive, "a", compression=ZIP_DEFLATED) as z:
+        for relative, blob in data.items():
+            path = kit / relative
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(blob)
+            z.write(path, kit.name + "/" + relative)
 
 
 def publish(output, revision=None, module=None):
@@ -125,17 +137,17 @@ def publish(output, revision=None, module=None):
         kit = Path(tmp) / name
         archive = Path(tmp) / target.name
         check = Path(tmp) / "unpacked"
-        for relative, blob in data.items():
-            path = kit / relative
-            path.parent.mkdir(exist_ok=True, parents=True)
-            path.write_bytes(blob)
+        kit.mkdir()
         subprocess.run(["/usr/bin/ditto", bundle, kit / APP], check=True)
         subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
                         kit, archive], check=True)
+        append_documents(archive, kit, data)
         with ZipFile(archive) as z:
             bad = z.testzip()
             if bad:
                 raise ValueError("Invalid ZIP entry: " + bad)
+            if not {name + "/" + relative for relative in data}.issubset(z.namelist()):
+                raise ValueError("Preview document filename did not round-trip through ZIP")
         subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, check], check=True)
         restored = check / name
         verify_host(restored / APP, registry)

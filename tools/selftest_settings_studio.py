@@ -68,6 +68,9 @@ class Host:
     def set_smooth_scroll(self, active):
         self.cfg["smooth_scroll"] = active
 
+    def set_scroll_feel(self, profile, speed):
+        self.cfg.update(smooth_profile=profile, smooth_speed=speed)
+
     def log(self, msg):
         if "失败" in msg or "异常" in msg:
             self.log_errors.append(msg)
@@ -127,6 +130,113 @@ class SettingsStudio(unittest.TestCase):
             self.assertEqual(self.app.cfg["appearance"], key)
             for mode in ("light", "dark", "system"):
                 self.assertEqual(c["prefs_appearance_" + mode].state(), int(mode == key))
+
+    def test_sound_sections_and_commands_with_no_hardware(self):
+        import dptouch_sound as sound
+        from unittest.mock import Mock
+        self.app.sound = host = sound.Sound(print)
+        host.command = Mock()
+        self.app.set_auto_mic = lambda v: self.app.cfg.update(dp_mic_auto=v)
+        state = dict(available=True, mac=True, tablet=True, pair=True, mode=0,
+                     device="Capture Inactive", mic="OFF", micBusy=False, level=79, muted=False,
+                     splitMS=76, togetherMS=76, current="Mac mini 扬声器")
+        host.update(state)
+        self.goto("display")
+        self.dispatch(self.w.c["open_sound"])
+        self.assertEqual(self.w.page, "sound")
+        c = self.w.c
+        self.assertEqual(c["sound_modes"].selectedSegment(), 0)
+        self.assertTrue(c["sound_swap"].isHidden())
+        self.assertIn("76", c["sound_saved"].stringValue())
+        retired = {"sound_once", "sound_brief", "sound_simulate", "sound_measure", "sound_input", "sound_tabs"}
+        self.assertFalse(retired.intersection(c))
+        self.assertNotIn("sound_delay", c)
+        self.assertFalse(c["dp_mic_auto"].state())
+        c["dp_mic_auto"].performClick_(None)
+        self.assertTrue(self.app.cfg["dp_mic_auto"])
+        host.update(dict(state, micReady=True))
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertIn("Capture Inactive", c["sound_mic_note"].stringValue())
+        self.assertEqual(c["sound_mic_state"].stringValue(), "已就绪")
+        self.assertLayout()
+        for i in (1, 2, 0, 3):
+            c["sound_modes"].setSelectedSegment_(i)
+            self.dispatch(c["sound_modes"])
+            self.assertEqual(c["sound_swap"].isHidden(), i != 3)
+            self.assertEqual(c["sound_use"].isEnabled(), i != 0)
+            self.assertEqual(c["sound_use"].isHidden(), i == 0)
+            self.assertEqual(c["sound_current"].isHidden(), i != 0)
+            self.assertLayout()
+        host.command.assert_not_called()
+        self.dispatch(c["sound_play"])
+        host.command.assert_called_once_with("preview", 3)
+        self.dispatch(c["sound_use"])
+        host.command.assert_called_with("choose", 3)
+        host.command.reset_mock()
+        swap = c["sound_swap"]
+        self.assertTrue(swap.isEnabled())
+        self.assertFalse(swap.state())
+        self.assertEqual(c["sound_sides"].stringValue(), "左声道在平板，右声道在 Mac mini")
+        swap.performClick_(None)
+        host.command.assert_called_once_with("side", value=1)
+        host.update(dict(state, mode=3, tabletRight=True, current="Mac mini 左 · 平板右", restore=True))
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertLayout()
+        self.assertTrue(swap.state())
+        self.assertTrue(swap.isEnabled())
+        self.assertFalse(c["sound_use"].isEnabled())
+        self.assertFalse(c["sound_restore"].isHidden())
+        self.assertEqual(c["sound_sides"].stringValue(), "左声道在 Mac mini，右声道在平板")
+        swap.performClick_(None)
+        host.command.assert_called_with("side", value=0)
+        host.command.reset_mock()
+        for busy in (dict(pair=False), dict(busy="preview"), dict(busy="side"), dict(micBusy=True)):
+            host.update(dict(state, mode=3, **busy))
+            W.SOUND_PAGE.refresh(self.w)
+            self.assertFalse(swap.isEnabled())
+        host.update(dict(state, micBusy=True, mic="LIVE"))
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertFalse(c["head_btn"].isHidden())
+        self.assertTrue(c["dp_mic_auto"].isEnabled())
+        self.assertFalse(c["sound_play"].isEnabled())
+        self.dispatch(c["head_btn"])
+        host.command.assert_called_once_with("endMic")
+        host.update(dict(state, tabletRight=False))
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertTrue(c["head_btn"].isHidden())
+        self.assertFalse(swap.state())
+        self.dispatch(c["sound_details"])
+        c = self.w.c
+        self.assertFalse(retired.intersection(c))
+        self.assertLayout()
+        self.assertEqual(c["sound_delay"].integerValue(), 76)
+        self.dispatch(c["sound_plus"])
+        self.assertEqual(c["sound_delay"].integerValue(), 77)
+        host.update(dict(state, busy="pulses"))
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertFalse(c["sound_sync_stop"].isHidden())
+        self.assertTrue(c["sound_zero"].isHidden())
+        self.assertLayout()
+        self.dispatch(c["sound_sync_stop"])
+        host.command.assert_called_with("cancel")
+        host.update(state)
+        W.SOUND_PAGE.refresh(self.w)
+        self.assertTrue(c["sound_sync_stop"].isHidden())
+        self.assertEqual(c["sound_delay"].integerValue(), 77)
+        c["sound_ms"].setStringValue_("−35")
+        self.dispatch(c["sound_ms"])
+        self.assertEqual(host.delay, -35)
+        self.assertEqual(c["sound_delay_label"].stringValue(), "延后平板")
+        self.dispatch(c["sound_apply"])
+        host.command.assert_called_with("apply")
+        self.dispatch(c["sound_details"])
+        self.assertNotIn("sound_delay", self.w.c)
+        self.assertLayout()
+        self.dispatch(self.w.c["sound_details"])
+        self.assertEqual(self.w.c["sound_delay"].integerValue(), -35)
+        self.goto("general")
+        self.assertNotIn("sound_ms", self.goto("sound"))
+        self.assertTrue(self.app.cfg["dp_mic_auto"])
 
     def test_permissions_only_one_action_and_no_premature_success(self):
         c = self.goto("permissions")
@@ -192,6 +302,23 @@ class SettingsStudio(unittest.TestCase):
             c["smooth"].performClick_(None)
             self.assertEqual(self.app.cfg["smooth_scroll"], active)
             self.assertEqual(bool(c["smooth"].state()), active)
+            for key in ("smooth_profile", "smooth_speed", "smooth_reset"):
+                self.assertEqual(c[key].isEnabled(), active)
+            if active:
+                for i, profile in enumerate(W.SCROLL.PROFILES):
+                    c["smooth_profile"].setSelectedSegment_(i)
+                    self.dispatch(c["smooth_profile"])
+                    self.assertEqual(self.app.cfg["smooth_profile"], profile)
+                for i, speed in enumerate(W.SCROLL.SPEEDS):
+                    c["smooth_speed"].selectItemAtIndex_(i)
+                    self.dispatch(c["smooth_speed"])
+                    self.assertEqual(c["smooth_value"].stringValue(), "%g×" % speed)
+                    self.assertEqual(self.app.cfg["smooth_speed"], speed)
+                    self.assertEqual(self.app.cfg["gain"], 1.)
+                self.dispatch(c["smooth_reset"])
+                self.assertEqual(self.app.cfg["smooth_profile"], "smooth")
+                self.assertEqual(self.app.cfg["smooth_speed"], 1.)
+                self.assertLayout()
         images = set()
         with patch.object(W, "reduce_motion", return_value=True):
             for idx, (_, title, detail, _, _) in enumerate(guide.GESTURES):

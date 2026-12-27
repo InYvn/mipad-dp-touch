@@ -36,6 +36,10 @@ printf 'hot_run=%s\n' "${MODULE_HOT_RUN_SCRIPT:-none}"
         expected = {'hot_install=true', 'hot_run=service.sh',
                     'perm=service.sh 0755', 'perm=action.sh 0755',
                     'perm=uninstall.sh 0755', 'perm=hal-patch 0755'}
+        if (root / 'mic.sh').exists():
+            expected.update({'perm=mic.sh 0755', 'perm=usb-writer 0755'})
+            if '自动提供 USB 麦克风' not in result.stdout or 'USB 麦克风默认关闭' in result.stdout:
+                raise AssertionError('Installer must explain automatic USB input and Mac opt-in')
         if not expected.issubset(result.stdout.splitlines()) or '无需打开模块页' not in result.stdout:
             raise AssertionError('Missing live activation request or executable:\n' + result.stdout)
         if ('已请求热安装' in result.stdout) != (hot == 'true'):
@@ -51,9 +55,14 @@ set -eu
 act_status() { echo status; }
 with_activation_lock() { printf '%s %s\n' "$1" "$2"; }
 '''
-    for argv, code, expected in (([], 0, 'status'), (['status'], 0, 'status'),
-                                 (['ink'], 0, 'activate ink'), (['split'], 0, 'activate split'),
-                                 (['compat'], 0, 'activate compat'), (['other'], 64, '')):
+    modes = ['split', 'ink', 'compat']
+    handler = 'activate'
+    if (root / 'mic.sh').exists():
+        handler = 'act_select'
+        modes += ['mic', 'inkmic', 'touch', 'pen', 'mic-on', 'mic-off']
+    variants = [([mode], 0, f'{handler} {mode}') for mode in modes]
+    for argv, code, expected in (*variants, ([], 0, 'status'), (['status'], 0, 'status'),
+                                 (['other'], 64, ''), (['mic-on-extra'], 64, '')):
         result = subprocess.run(['/bin/sh', '-c', hooks + dispatch, 'test', *argv],
                                 capture_output=True, text=True, timeout=3)
         if result.returncode != code or result.stdout.strip() != expected:
@@ -90,8 +99,18 @@ def check(package):
             raise AssertionError('Missing automatic activation scripts')
         if len(listed) != len(installed) or set(listed) != installed:
             raise AssertionError('Runtime manifest must cover every retained member exactly once')
+        if 'mic.sh' in installed:
+            for name in ('bin/usb-writer', 'mic.sh', 'lib/fullsplit-pen-mic.so', 'lib/fullsplit-pen-guard-mic.so'):
+                expected = 0o644 if name.endswith('.so') else 0o755
+                assert (archive.getinfo(name).external_attr >> 16) & 0o777 == expected
+                data = (root / name).read_bytes()
+                if name.endswith('.so'):
+                    assert b'MipadUsbMic\0' in data and b'MipadPenSplit\0' in data
+                    assert (b'MipadPenGuard\0' in data) == ('-guard-' in name)
+                assert b'AAudio' not in data
         for name in ('lib/fullsplit-pen-split.so', 'lib/fullsplit-pen-guard.so', 'lib/fullsplit-v4.so'):
             lib = root / name
+            assert b'MipadUsbMic\0' not in lib.read_bytes()
             if (b'MipadPenGuard\0' in lib.read_bytes()) != name.endswith('-guard.so'):
                 raise AssertionError('Pen priority must be confined to the opt-in build')
             lib.unlink()

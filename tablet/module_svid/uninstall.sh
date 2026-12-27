@@ -44,6 +44,6 @@ remove_overlays() {
  act_mount_matches "$HAL" "" &&
  act_mount_matches "$DSO_TARGET" "" &&
  run_locked restore-none || return 1
- rm -f "$STATE/pen-mode" "$STATE/off"
+ rm -f "$STATE/pen-mode" "$STATE/usb-mic-off" "$STATE/off"
 }
 with_activation_lock remove_overlays

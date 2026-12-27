@@ -9,11 +9,20 @@ const actions = {
 // A cached page may not have the ink button yet.
 const inkButton = document.getElementById('ink');
 if (inkButton) actions.ink = inkButton;
+for (const mode of ['mic-off', 'mic-on', 'mic', 'inkmic']) {
+  const button = document.getElementById(mode);
+  if (button) actions[mode] = button;
+}
 const mod = '/data/adb/modules/mipad_dptouch_fullsplit_local';
 // Never call the older action.sh from a cached page after a downgrade:
 // old actions ignored the status argument and made changes instead.
 const entry = 'test -r ' + mod + '/activation.sh && /data/adb/ksu/bin/busybox sh -o standalone ' + mod + '/action.sh ';
-const verbs = Object.freeze({ split: 'split', ink: 'ink', compat: 'compat', status: 'status' });
+// The test1 page used its plain touch buttons to explicitly remove UAC2.
+const verbs = Object.freeze({
+  split: actions.mic ? 'split' : 'touch', ink: actions.mic ? 'ink' : 'pen',
+  'mic-off': 'mic-off', 'mic-on': 'mic-on', mic: 'mic', inkmic: 'inkmic',
+  compat: 'compat', status: 'status',
+});
 let busy = false;
 let request = 0;
 let waiting = false;

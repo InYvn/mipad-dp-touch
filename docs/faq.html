@@ -46,6 +46,7 @@
       <a href="#setup">安装与连接</a>
       <a href="#stylus">笔与书写</a>
       <a href="#fingers">手指与键盘</a>
+      <a href="#audio">声音与麦克风</a>
       <a href="#monitors">显示与多屏</a>
       <a href="#maintain">更新与诊断</a>
     </div>
@@ -75,7 +76,7 @@
       </details>
       <details class="fold" id="blocked" data-terms="打不开 已损坏 开发者 无法验证 签名">
         <summary>首次打开安装包后被系统拦下怎么办？</summary>
-        <div class="answer"><p>项目使用本地临时签名，未经 Apple 公证。请先核对<a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.5.0">发布页</a>的 SHA-256。若提示已损坏或摘要不符，请停止安装。若只提示无法验证开发者，可到「系统设置 → 隐私与安全性 → 安全性」找到这次拦截，选择「仍要打开」。详情见<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">安装指南</a>。</p></div>
+        <div class="answer"><p>项目使用本地临时签名，未经 Apple 公证。请先核对<a href="https://github.com/InYvn/mipad-dp-touch/releases/tag/v2.6.0">发布页</a>的 SHA-256。若提示已损坏或摘要不符，请停止安装。若只提示无法验证开发者，可到「系统设置 → 隐私与安全性 → 安全性」找到这次拦截，选择「仍要打开」。详情见<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/INSTALL.md">安装指南</a>。</p></div>
       </details>
     </section>
     <section id="stylus" class="ref-section faq-group">
@@ -105,7 +106,7 @@
       <h2>手指与键盘</h2>
       <details class="fold" id="no-touch" data-terms="未检测到手指接口 手指没反应 触摸没反应 触屏没反应 手点不动 触摸失灵 触屏不灵 原生 多点 模块 Magisk">
         <summary>笔能点击，手指触控没反应怎么办？</summary>
-        <div class="answer"><p>仅安装 App 不提供手指接口。先<a href="tutorial.html#module">检查平板模块 2.5.0</a>。模块生效后自动启用，已接线时需拔线后再接回。只有管理器显示「待更新」时才需要拔线热重启。在「设备」查看当前模式，并把「手指触控」保持为「自动 · 推荐」。</p><p>macOS 27.0 至 27.2 使用兼容模式。27.3 及以上需到「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」完成引导，保持触控调节开启。安装 App 和完成系统引导的顺序不限。</p></div>
+        <div class="answer"><p>仅安装 App 不提供手指接口。先<a href="tutorial.html#module">检查平板模块 2.6.0</a>。模块生效后自动启用，已接线时需拔线后再接回。只有管理器显示「待更新」时才需要拔线热重启。在「设备」查看当前模式，并把「手指触控」保持为「自动 · 推荐」。</p><p>macOS 27.0 至 27.2 使用兼容模式。27.3 及以上需到「系统设置 → 无障碍 → 触控 → 触控调节 → 设置」完成引导，保持触控调节开启。安装 App 和完成系统引导的顺序不限。</p></div>
       </details>
       <details class="fold" id="touch-main-display" data-terms="手指 触控 主屏 副屏 扩展屏 另一块屏幕 双屏 点错屏 平板摆放">
         <summary>为什么手指点平板，另一块屏幕却响应了？</summary>
@@ -117,11 +118,22 @@
       </details>
       <details class="fold" id="keys" data-terms="F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Fn 亮度 音量 键盘 打字">
         <summary>悬浮键盘的功能键怎么用？</summary>
-        <div class="answer"><p>请将 Mac App 和平板双接口模块都更新到 2.5.0。单按 F1 到 F6 可调节亮度、切换麦克风静音、截屏、打开 Siri 和切换勿扰。F7 到 F12 控制播放和音量。Fn 加功能键默认发送标准 F1 到 F12。单按无反应时，在「悬浮键盘 → 查看功能键」检测或打开 Fn 备用方式。<a href="settings.html#keyboard">查看按键对照</a>。</p></div>
+        <div class="answer"><p>请将 Mac App 和平板双接口模块都更新到 2.5.0 或更高版本。单按 F1 到 F6 可调节亮度、切换麦克风静音、截屏、打开 Siri 和切换勿扰。F7 到 F12 控制播放和音量。Fn 加功能键默认发送标准 F1 到 F12。单按无反应时，在「悬浮键盘 → 查看功能键」检测或打开 Fn 备用方式。<a href="settings.html#keyboard">查看按键对照</a>。</p></div>
       </details>
       <details class="fold" id="zoom" data-terms="触控板 键盘 缩放控制器 缩放 放大 放大镜">
         <summary>双指捏合时整个屏幕都放大了怎么办？</summary>
         <div class="answer"><p>出现系统缩放控制器时，可从「悬浮键盘 → 双指捏合」旁的提示打开系统缩放设置，检查「系统设置 → 无障碍 → 缩放 → 配合修饰键使用滚动手势缩放」。不需要这项功能时可关闭，改动会同时影响其他鼠标和触控板。使用原生触控时请保持「触控调节」开启。</p></div>
+      </details>
+    </section>
+    <section id="audio" class="ref-section faq-group">
+      <h2>声音与麦克风</h2>
+      <details class="fold" id="stereo" data-terms="扬声器 立体声 同时播放 声道 左右互换 同步 延迟">
+        <summary>平板在右边，怎样交换声道和调节时差？</summary>
+        <div class="answer"><p>在<a href="settings.html#sound">设置 → 声音</a>选择「左右立体声」，打开「交换左右」。先点「试听」确认位置，再点「使用」。两边有时差时，展开「音量与同步」，把先响的设备延后，再点「应用到组合」。</p></div>
+      </details>
+      <details class="fold" id="microphone" data-terms="Capture Inactive USB 输入 静音 麦克风 录音 开麦 扬声器 播放 adb KernelSU">
+        <summary>如何用平板麦克风？开麦后为什么平板不再播放声音？</summary>
+        <div class="answer"><p>两端升级到 2.6.0，确认<a href="https://github.com/InYvn/mipad-dp-touch/blob/main/audio/mic/README.md">固件与有线调试授权</a>符合要求。在 Mac 的「设置 → 声音」打开一次「应用调用时自动开麦」，再在通话应用中选择平板输入。设备名可能显示为 Capture Inactive。首次调用可能要等几秒才有电平。</p><p>已验证的固件在 DP 播放时会将麦克风静音。开麦期间请使用 Mac 扬声器或耳机。最后一个应用释放输入后会自动停麦并尝试恢复平板播放。系统输入电平表也可能持续占用麦克风。</p></div>
       </details>
     </section>
     <section id="monitors" class="ref-section faq-group">

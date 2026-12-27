@@ -130,7 +130,14 @@ static int detach_touch(void) {
 static int write_touch_desc(int split) { return gadget_write(TOUCH_FUNC "/report_desc", combined_desc, split ? TOUCH_LEN : COMBINED_LEN); }
 static int attach_touch(void) { return symlink(TOUCH_FUNC, TOUCH_LINK); }
 static int link_pen(void) { return symlink(PEN_FUNC, PEN_LINK); }
+static ssize_t bind_udc(int fd, const void *buf, size_t n) { return syscall(SYS_write, fd, buf, n); }
+#ifdef MIPAD_USB_MIC
+#include "usb-mic-gadget.h"
+#endif
 static int unlink_pen(void) {
+#ifdef MIPAD_USB_MIC
+    if (mic_remove()) return -1;
+#endif
     if (!udc_unbound() || !link_is(PEN_LINK, LINK_PREFIX PEN_NAME)) {
         errno = EBUSY;
         return -1;
@@ -140,10 +147,14 @@ static int unlink_pen(void) {
 static void discard_pen(void) {
     if (owns_pen && (!rmdir(PEN_FUNC) || errno == ENOENT)) owns_pen = 0;
 }
-static ssize_t bind_udc(int fd, const void *buf, size_t n) { return syscall(SYS_write, fd, buf, n); }
 static const struct split_ops gadget_ops = {
     prepare_pen, detach_touch, write_touch_desc, attach_touch,
-    link_pen, unlink_pen, discard_pen, bind_udc,
+    link_pen, unlink_pen, discard_pen,
+#ifdef MIPAD_USB_MIC
+    mic_bind,
+#else
+    bind_udc,
+#endif
 };
 
 static void close_pen(void) {
@@ -170,6 +181,10 @@ static void recover_split(void) {
 static int cleanup_split(void) {
     close_pen();
     split_active = 0;
+#ifdef MIPAD_USB_MIC
+    mic_recover();
+    if (mic_remove()) return -1;
+#endif
     if (link_is(PEN_LINK, LINK_PREFIX PEN_NAME) && unlink_pen()) return -1;
     /* Vendor setup normally replaces the touch collection itself after unbind.
      * Restore it too if the same config is still intact (e.g. teardown/retry). */
